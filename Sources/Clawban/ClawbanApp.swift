@@ -83,7 +83,7 @@ struct ClawbanApp: App {
             UIZoomCommands()
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateController.shared.checkForUpdates() }
-                    .disabled(!UpdateController.shared.enabled || !UpdateController.shared.canCheck)
+                    .disabled(!UpdateController.shared.enabled)
             }
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
