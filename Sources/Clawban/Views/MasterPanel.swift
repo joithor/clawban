@@ -560,6 +560,8 @@ struct MasterConversation: View {
         return Dictionary(latest.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
     }
 
+    private struct ScrollMetrics: Equatable { var offset: CGFloat; var content: CGFloat; var container: CGFloat }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -606,10 +608,16 @@ struct MasterConversation: View {
                 .padding(12)
             }
             .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 60
-            } action: { _, atBottom in
-                pinnedToBottom = atBottom
+            .onScrollGeometryChange(for: ScrollMetrics.self) { g in
+                ScrollMetrics(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
+            } action: { old, m in
+                let atBottom = m.offset + m.container >= m.content - 60
+                if m.content > old.content, pinnedToBottom, !atBottom {
+                    // The content grew under us (streamed text, a new row), not the user scrolling away: keep following.
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                } else {
+                    pinnedToBottom = atBottom
+                }
             }
             .onChange(of: chat.items.last) { _, _ in
                 if pinnedToBottom { proxy.scrollTo("bottom", anchor: .bottom) }
