@@ -187,12 +187,14 @@ enum InboxActions {
         store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .master ? "Master dismissed it" : "Dismissed")
     }
 
-    /// Brings an item to the master as an `[Inbox]` message, to talk it through with the user. Leaves it open.
+    /// Brings an item to the master as an `[Inbox]` message, to talk it through with the user. Leaves it open, but
+    /// "with the master": out of the user's count and notifications until it is resolved.
     @MainActor
     static func discuss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send) async throws {
         guard let master = store.board(boardID)?.master else { throw Failure.noMaster }
         let card = item.linkedCardID.flatMap { store.card($0) }
         try await send(master.threadID, discussMessage(item, card: card))
+        store.holdInboxItem(item.id, boardID: boardID)
     }
 
     // MARK: Lulls
@@ -212,7 +214,7 @@ enum InboxActions {
     /// Whether the user should hear about an open decision or action now: the master has had it for `triageGrace` and
     /// didn't settle it, or it has waited `notifyAnywayAfter` unseen.
     static func shouldNotify(_ item: InboxItem, now: Date) -> Bool {
-        guard item.isOpen, item.kind.needsUser, item.notifiedAt == nil else { return false }
+        guard item.isOpen, !item.isHeld, item.kind.needsUser, item.notifiedAt == nil else { return false }
         if let digested = item.digestedAt, now.timeIntervalSince(digested) >= triageGrace { return true }
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }

@@ -341,6 +341,9 @@ final class ToolRouter {
                  + "(the minion hears \"dismissed\" for decisions and actions).",
                  ["item": str("The item's id (ib-…)."),
                   "answer": str("The user's answer, in their words or the option they chose; or yours when by is master."),
+                  "hold": ["type": "boolean", "description": "Master: you're raising this item with the user in chat yourself "
+                           + "(or they're discussing it with you). Moves it out of their inbox count and notifications without "
+                           + "resolving it or telling the minion; resolve it for real once they've decided."],
                   "by": enumStr(["user", "master"], "user (default): the user decided in chat. master: you settled it "
                                 + "yourself while triaging the Inbox; the minion is told it was you, not the user.")],
                  required: ["item"]),
@@ -1684,6 +1687,11 @@ final class ToolRouter {
             let why = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
             store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why)
             return result("Withdrew \(item.id) from the user's inbox.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
+        }
+        if (args["hold"] as? Bool) == true {
+            store.holdInboxItem(item.id, boardID: b.id)
+            return result("\(item.id) is with you now: out of the user's inbox count and notifications. Resolve it "
+                          + "with clawban_inbox_resolve once they've decided.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
         }
         let answer = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
         let by: InboxActions.Responder = (args["by"] as? String) == "master" ? .master : .user

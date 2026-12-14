@@ -58,6 +58,23 @@ final class InboxTests: XCTestCase {
                   pick: 0, createdAt: created)
     }
 
+    func testHoldMovesItemOutOfTheUsersCountWithoutResolving() async throws {
+        let (store, b, _) = makeStore()
+        let (r, box) = router(store)
+        _ = await r.call(name: "clawban_tell_master", arguments: ["message": "Post the notice", "summary": "Post it", "kind": "action"], context: minion)
+        let it = try XCTUnwrap(store.board(b.id)?.openInbox.first)
+        XCTAssertEqual(store.board(b.id)?.openInboxCount, 1)
+        XCTAssertTrue(InboxActions.shouldNotify(it, now: it.createdAt.addingTimeInterval(3600)))
+        let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": it.id, "hold": true], context: master)
+        XCTAssertFalse(res.isError, res.text)
+        let held = try XCTUnwrap(store.board(b.id)?.openInbox.first)
+        XCTAssertTrue(held.isOpen && held.isHeld)
+        XCTAssertEqual(store.board(b.id)?.openInboxCount, 0)
+        XCTAssertFalse(InboxActions.shouldNotify(held, now: held.createdAt.addingTimeInterval(3600)))
+        XCTAssertEqual(InboxTray.countsText([held]), "1 with master")
+        XCTAssertTrue(box.sent.isEmpty, "The minion isn't told anything")
+    }
+
     // MARK: clawban_tell_master
 
     func testTellMasterStructured() async throws {

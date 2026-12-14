@@ -23,12 +23,15 @@ struct InboxTray: View, Equatable {
 
     /// Open items, newest first.
     static func sorted(_ items: [InboxItem]) -> [InboxItem] {
-        items.filter(\.isOpen).sorted { $0.createdAt > $1.createdAt }
+        items.filter(\.isOpen).sorted {
+            if $0.isHeld != $1.isHeld { return !$0.isHeld }   // the master's items last
+            return $0.createdAt > $1.createdAt
+        }
     }
 
     /// How many open items need the user, and how many are FYIs.
     static func split(_ items: [InboxItem]) -> (needYou: Int, fyi: Int) {
-        let open = items.filter(\.isOpen)
+        let open = items.filter { $0.isOpen && !$0.isHeld }
         let need = open.filter { $0.kind.needsUser }.count
         return (need, open.count - need)
     }
@@ -39,6 +42,8 @@ struct InboxTray: View, Equatable {
         var parts: [String] = []
         if need > 0 { parts.append("\(need) need you") }
         if fyi > 0 { parts.append("\(fyi) fyi") }
+        let held = items.filter(\.isHeld).count
+        if held > 0 { parts.append("\(held) with master") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -81,6 +86,7 @@ struct InboxTray: View, Equatable {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(sortedOpen) { item in
                             InboxRow(item: item, boardID: boardID, onDiscussed: { expanded = false })
+                                .opacity(item.isHeld ? 0.6 : 1)
                                 .id(item.id)
                         }
                         if !recent.isEmpty { resolvedSection(recent) }

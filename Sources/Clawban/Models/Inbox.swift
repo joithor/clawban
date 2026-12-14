@@ -54,6 +54,9 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var digestedAt: Date?
     /// When the user was notified about it (decisions and actions only, and only if the master didn't settle it).
     var notifiedAt: Date?
+    /// When the user took it to the master to talk through (or the master raised it with them in chat). While set the
+    /// item is still open, but the master has it: it leaves the user's count and notifications until it's resolved.
+    var discussedAt: Date?
 
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
     /// leaves `card` out and just links it).
@@ -71,6 +74,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var displaySummary: String { InboxActions.stripKindTag(summary) }
 
     var isOpen: Bool { resolvedAt == nil }
+    /// Open, and being talked through with the master.
+    var isHeld: Bool { resolvedAt == nil && discussedAt != nil }
     var choices: [Option] { options ?? [] }
 
     static func newID() -> String { "ib-" + String(UUID().uuidString.lowercased().prefix(6)) }
@@ -84,5 +89,5 @@ extension Board {
         (inbox ?? []).filter { !$0.isOpen }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }
     }
     /// The sidebar's badge: open items, read from the board value the row already has.
-    var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen ? 1 : 0) } ?? 0 }
+    var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld ? 1 : 0) } ?? 0 }
 }

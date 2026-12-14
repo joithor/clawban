@@ -175,7 +175,8 @@ enum MasterSession {
             + "and decisions the user's standing instructions or what they've already told you cover, or where the "
             + "minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, "
             + "production, deleting or other irreversible steps, a real preference you can't know, and every `action` item "
-            + "(only they can do it). Then tell the user in one or two sentences what you settled and what's still "
+            + "(only they can do it). When you take an item to the user in chat yourself, call `clawban_inbox_resolve` "
+            + "{item, hold: true} so it leaves their inbox count while you talk it through (resolve it once they've decided). Then tell the user in one or two sentences what you settled and what's still "
             + "waiting (\(inboxLink)). Don't draw a page for what you settled; for what's left, a dead-simple `html_render` "
             + "page, one card per item, if there are more than one."
     }

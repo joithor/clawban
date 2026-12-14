@@ -778,6 +778,17 @@ final class AppStore {
         save()
     }
 
+    /// Moves an open item to (or back from) "with the master": still open, but out of the user's count and notifications.
+    func holdInboxItem(_ itemID: String, boardID: UUID, held: Bool = true, at date: Date = .now) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var items = live.boards[i].inbox,
+              let j = items.firstIndex(where: { $0.id == itemID && $0.isOpen }),
+              (items[j].discussedAt != nil) != held else { return }
+        items[j].discussedAt = held ? date : nil
+        live.boards[i].inbox = items
+        save()
+    }
+
     /// Records that these items went out in a digest to the master.
     func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
