@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      # The project signs with a personal Apple Development cert that CI doesn't have, so sign ad hoc here.
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
+            | tail -n 60
+
+      - name: Build Release
+        run: |
+          xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
+            -derivedDataPath build/DerivedData build -quiet \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+
+      - name: Zip the app
+        run: |
+          cd build/DerivedData/Build/Products/Release
+          ditto -c -k --keepParent Clawban.app "$GITHUB_WORKSPACE/Clawban-ci.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Clawban-ci
+          path: Clawban-ci.zip
+          retention-days: 14
