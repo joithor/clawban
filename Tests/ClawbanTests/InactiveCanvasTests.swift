@@ -9,7 +9,7 @@ final class InactiveCanvasTests: XCTestCase {
     }
 
     private func canvas(_ store: AppStore, board: Board, active: Bool) -> BoardCanvas {
-        BoardCanvas(board: board, drag: BoardDragController(), panelLayout: CardPanelLayout(), search: "", showDone: true,
+        BoardCanvas(board: board, drag: BoardDragController(), search: "", showDone: true,
                     isActive: active, addRequest: .constant(nil), onImport: { _ in }, onNewSession: { _ in }, onImportSession: { _ in })
     }
 

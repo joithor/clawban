@@ -86,13 +86,6 @@ struct BoardView: View {
             }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
-        .overlay {
-            // The panel uses the selected board's scroll view.
-            CardPanelHost(layout: panelLayout) { [drags, panelLayout, boardID = board.id] in
-                guard let sv = drags.drag(for: boardID).scrollView, let doc = sv.documentView else { return true }
-                return sv.contentView.bounds.maxX <= doc.frame.width - panelLayout.inset + 1
-            }
-        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 BoardStatsBar(board: board, openPRs: { prPanelOpen = true })
@@ -207,7 +200,7 @@ struct BoardView: View {
                     // Each canvas runs in its own view graph, so animations elsewhere (the master panel
                     // sliding) don't tick the hidden canvases' attributes every frame.
                     IsolatedCanvasHost(active: active, content:
-                        BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
+                        BoardCanvas(board: b, drag: drags.drag(for: id),
                                     search: f.search, showDone: f.showDone, isActive: active,
                                     addRequest: $addRequest,
                                     onImport: { importTarget = ColumnTarget(columnID: $0) },
@@ -641,6 +634,13 @@ struct CardRowView: View {
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
                                         removal: .scale(scale: 0.94).combined(with: .opacity)))
                 .onTapGesture { store.selectedCardID = cardID }
+                // The card's details open as a popover on the card itself; Esc or a click elsewhere closes it.
+                .popover(isPresented: floating ? .constant(false) : Binding(
+                    get: { store.selectedCardID == cardID },
+                    set: { if !$0, store.selectedCardID == cardID { store.selectedCardID = nil } }),
+                         arrowEdge: .trailing) {
+                    CardDetailView(cardID: cardID)
+                }
                 .gesture(
                     DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
                         .onChanged { value in

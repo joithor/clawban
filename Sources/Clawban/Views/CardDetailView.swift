@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The card panel's content. Plain stacks of rounded sections instead of a grouped Form: a Form on
-/// macOS is table-backed and costs several frames to build, which is what made opening feel slow.
+/// The card popover: dense, and built around the one thing that's usually wanted, getting to the agent's chat.
+/// Open chat is the big default button (Return); status, priority and due are chips; everything rarely used
+/// (settle, detach, labels, delete…) sits in the ⋯ menu. No follow-up box: you talk to the agent in T3.
 struct CardDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -12,58 +13,26 @@ struct CardDetailView: View {
     @State private var useTicketPrompt = true
     @State private var fetchingTicket = false
     @State private var ticketError: String?
-    @State private var followUp = ""
-    @State private var sending = false
     @State private var replyExpanded = false
-    @State private var settling = false
     @State private var settleError: String?
     @State private var showingDuePicker = false
-    @State private var linkTarget: LinkTarget?
-    @State private var prLabelsTarget: PRLabelsTarget?
-    @FocusState private var followUpFocused: Bool
+    @State private var showingNotes = false
+    @State private var showingStartOptions = false
+
+    static let width: CGFloat = 340
 
     var body: some View {
         if let card = store.card(cardID), let board = store.board(card.boardID) {
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 14) {
-                    header(card)
-                    PanelSection {
-                        PanelRow(label: "Status") { statusPicker(card, board) }
-                        PanelRow(label: "Priority") { priorityPicker(card) }
-                        PanelRow(label: "Due") { dueControl(card) }
-                        if !card.labels.isEmpty {
-                            PanelRow(label: "Labels") {
-                                FlowLayout(spacing: 5) {
-                                    ForEach(card.labels, id: \.self) { Chip(text: $0) }
-                                }
-                            }
-                        }
-                    }
-                    PanelSection {
-                        Toggle(isOn: binding(card, \.isHandsOffBinding)) {
-                            Label("Master hands-off — I'll handle this one", systemImage: "hand.raised.fill")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .toggleStyle(.switch)
-                        Text("The board's master won't edit, start, message or read this card's agent, and gets no updates about it. You get macOS notifications instead.")
-                            .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    PanelSection(title: "Notes") {
-                        NotesField(text: binding(card, \.notes))
-                    }
-                    if board.isLinear || card.linearIssue != nil || card.canLinkLinearIssue { linearSection(card, board) }
-                    agentSection(card, board)
-                    deleteButton(card)
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 18)
+            VStack(alignment: .leading, spacing: 9) {
+                header(card, board)
+                if let a = card.agent { agentBlock(card, a, board) } else { startBlock(card, board) }
+                chips(card, board)
+                notesBlock(card)
             }
-            .scrollIndicators(.automatic)
+            .padding(12)
+            .frame(width: Self.width)
         } else {
-            // Shown for a frame or two when the card is deleted while the panel slides away.
-            Color.clear
+            Color.clear.frame(width: 1, height: 1)
         }
     }
 
@@ -77,400 +46,184 @@ struct CardDetailView: View {
             })
     }
 
+    private func close() { store.selectedCardID = nil }
+
     // MARK: Header
 
-    private func header(_ card: Card) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+    private func header(_ card: Card, _ board: Board) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             TextField("", text: binding(card, \.title), prompt: Text("Title"), axis: .vertical)
                 .labelsHidden()
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
-                .multilineTextAlignment(.leading)
-                .lineLimit(1...4)
-            Button { store.selectedCardID = nil } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                .lineLimit(1...3)
+            Button { MenuChoice.popUp(moreChoices(card, board)) } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.textDim)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 22)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Close (Esc)")
+            .help("More: hands-off, settle, detach, PR labels, delete…")
         }
-        .padding(.horizontal, 2)
     }
 
-    // MARK: Fields
-
-    // Status, priority and due are themed buttons, not Picker/DatePicker: each native control cost
-    // 4–7 ms to build, which alone blew the frame budget. Menus and the calendar are built on click.
-
-    private func statusPicker(_ card: Card, _ board: Board) -> some View {
-        let col = board.columns.first { $0.id == card.columnID }
-        return Button {
-            MenuChoice.popUp(board.columns.map { c in
-                MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
-                           checked: c.id == card.columnID) {
-                    if c.id != card.columnID { store.moveCard(cardID, toColumn: c.id, byUser: true) }
-                }
+    /// Everything that isn't the chat, status, priority or due date.
+    private func moreChoices(_ card: Card, _ board: Board) -> [MenuChoice] {
+        var out: [MenuChoice] = []
+        let id = card.id
+        if let a = card.agent {
+            out.append(MenuChoice(title: "Refresh status") { Task { await agents.refresh(cardID: id) } })
+            if let path = a.worktreePath {
+                out.append(MenuChoice(title: "Reveal worktree") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                })
+            }
+            if a.isSettled || !a.status.isActive {
+                out.append(MenuChoice(title: a.isSettled ? "Unsettle thread" : "Settle thread") {
+                    Task { settleError = await agents.setSettled(!a.isSettled, cardID: id) }
+                })
+            }
+            if AppStore.effectiveT3(card, board)?.autoMoveCards == true {
+                out.append(MenuChoice(title: "Auto-move with agent", checked: card.movesWithAgent) {
+                    store.setAutoMove(!card.movesWithAgent, cardID: id)
+                })
+            }
+            out.append(MenuChoice(title: "Detach thread") { agents.detach(cardID: id) })
+        }
+        out.append(MenuChoice(title: "Hands-off: the master leaves this card alone", checked: card.isHandsOff) {
+            var c = card
+            c.masterHandsOff = card.isHandsOff ? nil : true
+            store.updateCard(c)
+        })
+        if card.agent != nil || AppStore.effectiveT3(card, board) != nil {
+            out.append(MenuChoice(title: "PR labels…") {
+                close()
+                NotificationCenter.default.post(name: .editCardPRLabels, object: id)
             })
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
-                Text(col?.name ?? "None")
-                MenuChevron()
-            }
         }
-        .buttonStyle(CardButtonStyle())
-    }
-
-    private func priorityPicker(_ card: Card) -> some View {
-        Button {
-            MenuChoice.popUp(Priority.allCases.map { p in
-                MenuChoice(title: p.label, image: .tinted(p.symbol, p.tint), checked: p == card.priority) { set(\.priority, p) }
+        if card.canLinkLinearIssue {
+            out.append(MenuChoice(title: "Link Linear ticket…") {
+                close()
+                NotificationCenter.default.post(name: .linkLinearIssue, object: id)
             })
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: card.priority.symbol).foregroundStyle(card.priority.tint)
-                Text(card.priority.label)
-                MenuChevron()
-            }
         }
-        .buttonStyle(CardButtonStyle())
-    }
-
-    @ViewBuilder
-    private func dueControl(_ card: Card) -> some View {
-        if let due = card.dueDate {
-            HStack(spacing: 6) {
-                Button { showingDuePicker = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "calendar")
-                        Text(DueFormat.text(due))
-                    }
-                }
-                .buttonStyle(CardButtonStyle(tint: DueFormat.isOverdue(due) ? Theme.red : nil))
-                .popover(isPresented: $showingDuePicker, arrowEdge: .bottom) {
-                    DatePicker("Due", selection: Binding(
-                        get: { store.card(cardID)?.dueDate ?? .now },
-                        set: { set(\.dueDate, $0) }),
-                        displayedComponents: .date)
-                        .labelsHidden()
-                        .datePickerStyle(.graphical)
-                        .padding(10)
-                }
-                Button { setDue(nil) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textFaint)
-                }
-                .buttonStyle(.plain)
-                .help("Remove due date")
-            }
-        } else {
-            Button("Add due date") {
-                setDue(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
-                showingDuePicker = true
-            }
-            .buttonStyle(CardButtonStyle())
+        if board.isLinear, card.linearIssue == nil, card.isLocalOnly {
+            out.append(MenuChoice(title: "Create Linear ticket") { store.createLinearTicket(for: id) })
         }
-    }
-
-    private func set<T>(_ key: WritableKeyPath<Card, T>, _ value: T) {
-        guard var c = store.card(cardID) else { return }
-        c[keyPath: key] = value
-        store.updateCard(c)
-    }
-
-    private func setDue(_ date: Date?) {
-        guard var c = store.card(cardID) else { return }
-        c.dueDate = date
-        store.updateCard(c)
-    }
-
-    // MARK: Linear
-
-    private func linearSection(_ card: Card, _ board: Board) -> some View {
-        PanelSection(title: "Linear") {
-            if let l = card.linearIssue {
-                PanelRow(label: "Issue") {
-                    if URL(string: l.url) != nil {
-                        Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
-                            Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right")
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Chip(text: l.identifier, mono: true)
-                    }
-                }
-                if card.linear == nil {
-                    Label("Not synced: edits here stay on this board and never reach Linear", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                } else if card.dirty {
-                    Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                }
-            } else if !board.isLinear {
-                linkTicketButton(card, help: "Attach a Linear ticket to this card for reference, or move the card to "
-                                 + "the Linear board that syncs the ticket. Nothing is sent to Linear.")
-            } else if card.isLocalOnly {
-                Label("Local only: not synced to Linear", systemImage: "icloud.slash")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                HStack(spacing: 8) {
-                    Button { store.createLinearTicket(for: card.id) } label: {
-                        Label("Create Linear Ticket", systemImage: "icloud.and.arrow.up")
-                    }
-                    .buttonStyle(CardButtonStyle())
-                    .help("Create a Linear issue for this card on the next sync. It then syncs like the board's other cards.")
-                    linkTicketButton(card)
-                }
-            } else {
-                Label("Will be created in Linear on the next sync", systemImage: "icloud.and.arrow.up")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                linkTicketButton(card)
-            }
-        }
-        .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
-    }
-
-    private func linkTicketButton(_ card: Card,
-                                  help: String = "Link this card to an existing Linear ticket instead. Nothing is sent to Linear.") -> some View {
-        Button { linkTarget = LinkTarget(cardID: card.id) } label: {
-            Label("Link Linear Ticket…", systemImage: "link")
-        }
-        .buttonStyle(CardButtonStyle())
-        .disabled(card.pendingArchive)
-        .help(help)
+        out.append(MenuChoice(title: card.linear != nil ? "Delete card (archives the Linear issue)" : "Delete card") {
+            close()
+            store.deleteCard(id)
+        })
+        return out
     }
 
     // MARK: Agent
 
-    private func agentSection(_ card: Card, _ board: Board) -> some View {
-        PanelSection(title: "Agent · T3 Code") {
-            if let a = card.agent {
-                runningAgent(card, a, yourTurn: board.awaitsUser(card))
-                autoMoveRow(card, board)
-            } else if AppStore.effectiveT3(card, board) == nil && !T3Client.isInstalled {
-                Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-            } else {
-                startAgent(card, board)
-            }
-            if card.agent != nil || AppStore.effectiveT3(card, board) != nil { prLabelsRow(card, board) }
-        }
-    }
-
-    /// "Auto-move with agent": off keeps the card where the user puts it. A move out of Done turns it off.
     @ViewBuilder
-    private func autoMoveRow(_ card: Card, _ board: Board) -> some View {
-        let boardMoves = AppStore.effectiveT3(card, board)?.autoMoveCards == true
-        Toggle(isOn: Binding(get: { store.card(cardID)?.movesWithAgent ?? card.movesWithAgent },
-                             set: { store.setAutoMove($0, cardID: cardID) })) {
-            Label("Auto-move with agent", systemImage: "arrow.right.circle")
-                .font(.system(size: 12, weight: .medium))
-        }
-        .toggleStyle(.switch)
-        .disabled(!boardMoves)
-        .help(boardMoves ? "Move this card to In Progress, In Review and Done as its agent works."
-                         : "The board's \"Move cards as agents progress\" is off.")
-        if boardMoves && !card.movesWithAgent {
-            Text(card.autoMoveOffByMove == true ? "Auto-move off — this card was reopened out of Done, so it goes back only by hand."
-                                                : "Auto-move off — this card stays where you put it.")
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        if let m = card.lastMove {
-            Text("Last moved \(m.from) → \(m.to) by \(m.by), \(m.at.formatted(.relative(presentation: .named))).")
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-    }
-
-    /// The labels this card's PRs get (its own, else the board's), with "Edit…" opening "PR Labels…".
-    private func prLabelsRow(_ card: Card, _ board: Board) -> some View {
-        let labels = card.agentPRLabels(on: board)
-        let own = card.prLabelOverride != nil || card.prLabels?.isEmpty == false
-        return PanelRow(label: "PR labels") {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(labels.isEmpty ? "None" : PRLabelLogic.format(labels))
-                        .font(.system(size: 12)).foregroundStyle(labels.isEmpty ? Theme.textFaint : Theme.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(own ? "This card's own" : "From the board")
-                        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                }
-                Spacer(minLength: 0)
-                Button("Edit…") { prLabelsTarget = PRLabelsTarget(cardID: card.id) }
-                    .buttonStyle(CardButtonStyle())
-                    .help("Choose this card's PR labels, replacing or removing the board's")
+    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board) -> some View {
+        let yourTurn = board.awaitsUser(card)
+        HStack(spacing: 8) {
+            Button {
+                T3Client.open(link: a.link)
+                close()
+            } label: {
+                Label("Open agent chat", systemImage: "bubble.left.and.text.bubble.right.fill")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(CardButtonStyle(prominent: true))
+            .keyboardShortcut(.defaultAction)
+            .help("Open this card's thread in T3 Code (Return)")
+            AgentPill(agent: a, awaitingUser: yourTurn)
         }
-        .sheet(item: $prLabelsTarget) { target in CardPRLabelsSheet(cardID: target.cardID) }
-    }
-
-    @ViewBuilder
-    private func runningAgent(_ card: Card, _ a: CardAgent, yourTurn: Bool) -> some View {
-        PanelRow(label: "Status") { AgentPill(agent: a, awaitingUser: yourTurn) }
         if yourTurn {
-            Text("The agent finished without a PR. Reply below, or settle the thread if you're done with it.")
+            Text("Finished without a PR — your turn.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
         }
-        if a.status == .failed { failureBox(a) }
-        if let branch = a.branch {
-            PanelRow(label: "Branch") {
-                Text(branch).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.text)
-                    .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-            }
+        if a.status == .failed {
+            Label(a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage, systemImage: "xmark.octagon.fill")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.red)
+                .lineLimit(3)
+                .textSelection(.enabled)
         }
-        if !a.pullRequests.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(a.pullRequests.count == 1 ? "Pull request" : "Pull requests (\(a.pullRequests.count))")
-                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textFaint)
-                PullRequestList(pullRequests: a.pullRequests)
-            }
-        }
+        if !a.pullRequests.isEmpty { PullRequestList(pullRequests: a.pullRequests) }
         if let msg = a.lastMessage, !msg.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Latest reply").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textFaint)
-                // Only the head of a long reply is typeset until expanded (8 lines never need more).
-                Text(replyExpanded ? msg : String(msg.prefix(800)))
-                    .font(.callout).foregroundStyle(Theme.text).textSelection(.enabled)
-                    .lineLimit(replyExpanded ? nil : 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if msg.count > 400 || msg.filter({ $0 == "\n" }).count > 7 {
-                    Button(replyExpanded ? "Show less" : "Show more") { replyExpanded.toggle() }
-                        .buttonStyle(.plain).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.blue)
-                }
-            }
-            .padding(10)
-            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
-        }
-        HStack(spacing: 6) {
-            Button("Open in T3 Code") { T3Client.open(link: a.link) }
-                .buttonStyle(CardButtonStyle(prominent: true))
-            if let path = a.worktreePath {
-                Button("Reveal Worktree") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                }
-                .buttonStyle(CardButtonStyle())
-            }
-            Spacer()
-            Button { Task { await agents.refresh(cardID: card.id) } } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(CardButtonStyle())
-            .help("Refresh status")
-        }
-        HStack(alignment: .bottom, spacing: 6) {
-            TextField("Send a follow-up to the agent…", text: $followUp, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($followUpFocused)
-                .disabled(sending)
-                .onSubmit(sendFollowUp)
-                .panelField(focused: followUpFocused)
-            Button("Send", action: sendFollowUp)
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .disabled(followUp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-        }
-        HStack(spacing: 6) {
-            Button(a.isSettled ? "Unsettle Thread" : "Settle Thread") { settle(card.id, !a.isSettled) }
-                .buttonStyle(CardButtonStyle(tint: a.isSettled ? nil : Theme.green))
-                .disabled(settling || (!a.isSettled && a.status.isActive))
-                .help(a.isSettled ? "Bring the thread back into T3's active list."
-                                  : "Mark the thread done in T3 Code (it moves out of the active list).")
-            if settling { Spinner(size: 10) }
-            Spacer()
-            Button("Detach Thread") { agents.detach(cardID: card.id) }
-                .buttonStyle(CardButtonStyle(tint: Theme.red))
-                .help("Forget this thread here. The thread stays in T3 Code.")
+            Text(String(msg.prefix(600)))
+                .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                .lineLimit(replyExpanded ? 12 : 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { replyExpanded.toggle() }
+                .help("Latest reply — click to \(replyExpanded ? "collapse" : "expand")")
         }
         if let settleError {
             Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
         }
     }
 
-    /// T3's full error for a failed run, when it failed, and what to do (Retry happens in T3).
-    private func failureBox(_ a: CardAgent) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Agent failed\(a.failedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")",
-                  systemImage: "xmark.octagon.fill")
-                .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.red)
-            Text(a.failure ?? T3Failures.genericMessage)
-                .font(.system(size: 11.5)).foregroundStyle(Theme.text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(T3Failures.suggestedFix(a.failure, branch: a.branch))
-                .font(.system(size: 11)).foregroundStyle(Theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.red.opacity(0.4), lineWidth: 1) }
-    }
-
-    private func settle(_ cardID: UUID, _ on: Bool) {
-        settling = true
-        settleError = nil
-        Task {
-            settleError = await agents.setSettled(on, cardID: cardID)
-            settling = false
-        }
-    }
+    // MARK: Start an agent
 
     @ViewBuilder
-    private func startAgent(_ card: Card, _ board: Board) -> some View {
+    private func startBlock(_ card: Card, _ board: Board) -> some View {
         let t3 = AppStore.effectiveT3(card, board)
-        PanelRow(label: "Project") {
-            T3ProjectPicker(selected: t3) { set(\.t3, T3Link.link(for: $0, board: board.t3)) }
-        }
-        TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
-            .lineLimit(2...6)
-            .panelField()
-        Toggle("Work in a new worktree off \(t3?.baseBranch ?? "main")", isOn: $useWorktree)
-            .toggleStyle(.checkbox)
-            .font(.system(size: 12))
-        let ticket = card.linearIssue
-        if ticket != nil {
-            Toggle("Use the Linear ticket as the prompt (fetches the latest)", isOn: $useTicketPrompt)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 12))
-                .disabled(fetchingTicket)
-        }
-        let fromTicket = ticket != nil && useTicketPrompt
-        if fetchingTicket {
-            HStack(spacing: 6) {
-                Spinner(color: Theme.indigo)
-                Text("Fetching \(ticket?.identifier ?? "the ticket")…").font(.system(size: 12)).foregroundStyle(Theme.textDim)
-            }
-        } else if agents.startingCardIDs.contains(card.id) {
-            HStack(spacing: 6) { Spinner(); Text("Starting thread…").font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+        if t3 == nil && !T3Client.isInstalled {
+            Text("T3 Code isn't installed (~/.t3/bin/t3).").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
         } else {
-            Button {
-                if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
-                    let extra = extraInstructions
-                    Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
-                }
-            } label: {
-                Label("Start Agent", systemImage: "play.fill")
+            let ticket = card.linearIssue
+            let fromTicket = ticket != nil && useTicketPrompt
+            if t3 == nil {
+                T3ProjectPicker(selected: t3) { set(\.t3, T3Link.link(for: $0, board: board.t3)) }
             }
-            .buttonStyle(CardButtonStyle(prominent: true))
-            .disabled(t3 == nil || (fromTicket && linear.client == nil))
-            .help(t3 == nil ? "Pick a T3 Code project first."
-                  : fromTicket && linear.client == nil ? "Add a Linear API key in Settings to fetch the ticket." : "")
+            if fetchingTicket || agents.startingCardIDs.contains(card.id) {
+                HStack(spacing: 6) {
+                    Spinner(color: Theme.indigo)
+                    Text(fetchingTicket ? "Fetching \(ticket?.identifier ?? "the ticket")…" : "Starting thread…")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
+                            let extra = extraInstructions
+                            Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+                        }
+                    } label: {
+                        Label("Start agent", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(t3 == nil || (fromTicket && linear.client == nil))
+                    .help(t3 == nil ? "Pick a T3 Code project first."
+                          : fromTicket && linear.client == nil ? "Add a Linear API key in Settings to fetch the ticket."
+                          : fromTicket ? "Starts a thread with the Linear ticket as the prompt." : "Starts a thread with the card as the prompt.")
+                    Button { showingStartOptions.toggle() } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .help("Start options")
+                }
+            }
+            if showingStartOptions {
+                TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
+                    .lineLimit(1...4)
+                    .panelField()
+                Toggle("New worktree off \(t3?.baseBranch ?? "main")", isOn: $useWorktree)
+                    .toggleStyle(.checkbox).font(.system(size: 12))
+                if ticket != nil {
+                    Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)
+                        .toggleStyle(.checkbox).font(.system(size: 12)).disabled(fetchingTicket)
+                }
+            }
+            if let ticketError {
+                Label(ticketError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
         }
-        if let ticketError {
-            Label(ticketError, systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-        Text(fromTicket
-             ? "Starts a T3 Code thread with the Linear ticket (description and latest comments) as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges."
-             : "Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
-            .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Fetches the ticket (with comments) and starts the agent with it as the prompt. A failed fetch starts nothing.
@@ -496,25 +249,134 @@ struct CardDetailView: View {
         }
     }
 
-    private func sendFollowUp() {
-        let text = followUp.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        sending = true
-        Task {
-            await agents.send(cardID: cardID, message: text)
-            followUp = ""
-            sending = false
+    // MARK: Chips
+
+    // Status, priority and due are themed buttons, not Picker/DatePicker: native controls were slow to build.
+    // The menus and the calendar are built on click.
+
+    private func chips(_ card: Card, _ board: Board) -> some View {
+        FlowLayout(spacing: 6) {
+            statusPicker(card, board)
+            priorityPicker(card)
+            dueControl(card)
+            if let l = card.linearIssue {
+                Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
+                    Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right")
+                }
+                .buttonStyle(.plain)
+                .help(card.linear == nil ? "Open the ticket. Not synced: edits here stay on this board." : "Open the ticket")
+            }
         }
     }
 
-    // MARK: Delete
-
-    private func deleteButton(_ card: Card) -> some View {
-        Button(role: .destructive) { store.deleteCard(card.id) } label: {
-            Label(card.linear != nil ? "Delete Card (archives the Linear issue)" : "Delete Card", systemImage: "trash")
-                .frame(maxWidth: .infinity)
+    private func statusPicker(_ card: Card, _ board: Board) -> some View {
+        let col = board.columns.first { $0.id == card.columnID }
+        return Button {
+            MenuChoice.popUp(board.columns.map { c in
+                MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
+                           checked: c.id == card.columnID) {
+                    if c.id != card.columnID { store.moveCard(cardID, toColumn: c.id, byUser: true) }
+                }
+            })
+        } label: {
+            HStack(spacing: 5) {
+                Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
+                Text(col?.name ?? "None")
+                MenuChevron()
+            }
         }
-        .buttonStyle(CardButtonStyle(tint: Theme.red))
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func priorityPicker(_ card: Card) -> some View {
+        Button {
+            MenuChoice.popUp(Priority.allCases.map { p in
+                MenuChoice(title: p.label, image: .tinted(p.symbol, p.tint), checked: p == card.priority) { set(\.priority, p) }
+            })
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: card.priority.symbol).foregroundStyle(card.priority.tint)
+                Text(card.priority == .none ? "Priority" : card.priority.label)
+                MenuChevron()
+            }
+        }
+        .buttonStyle(CardButtonStyle())
+    }
+
+    @ViewBuilder
+    private func dueControl(_ card: Card) -> some View {
+        if let due = card.dueDate {
+            HStack(spacing: 4) {
+                Button { showingDuePicker = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar")
+                        Text(DueFormat.text(due))
+                    }
+                }
+                .buttonStyle(CardButtonStyle(tint: DueFormat.isOverdue(due) ? Theme.red : nil))
+                .popover(isPresented: $showingDuePicker, arrowEdge: .bottom) {
+                    DatePicker("Due", selection: Binding(
+                        get: { store.card(cardID)?.dueDate ?? .now },
+                        set: { set(\.dueDate, $0) }),
+                        displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.graphical)
+                        .padding(10)
+                }
+                Button { setDue(nil) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textFaint)
+                }
+                .buttonStyle(.plain)
+                .help("Remove due date")
+            }
+        } else {
+            Button {
+                setDue(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
+                showingDuePicker = true
+            } label: {
+                Label("Due", systemImage: "calendar")
+            }
+            .buttonStyle(CardButtonStyle())
+        }
+    }
+
+    private func set<T>(_ key: WritableKeyPath<Card, T>, _ value: T) {
+        guard var c = store.card(cardID) else { return }
+        c[keyPath: key] = value
+        store.updateCard(c)
+    }
+
+    private func setDue(_ date: Date?) {
+        guard var c = store.card(cardID) else { return }
+        c.dueDate = date
+        store.updateCard(c)
+    }
+
+    // MARK: Notes
+
+    /// Collapsed to a line by default; the card's notes are the agent's brief, rarely edited here.
+    private func notesBlock(_ card: Card) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(Theme.snappy) { showingNotes.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(showingNotes ? 90 : 0))
+                    Text("Notes").font(.system(size: 11, weight: .medium))
+                    if !showingNotes {
+                        Text(card.notes.isEmpty ? "none" : card.notes.replacingOccurrences(of: "\n", with: " "))
+                            .font(.system(size: 11)).lineLimit(1).foregroundStyle(Theme.textFaint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.textDim)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showingNotes {
+                NotesField(text: binding(card, \.notes))
+                    .frame(maxHeight: 260)
+            }
+        }
     }
 }
 

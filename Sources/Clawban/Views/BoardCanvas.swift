@@ -50,7 +50,6 @@ struct BoardCanvas: View, Equatable {
     @Environment(AppStore.self) private var liveStore
     var board: Board
     var drag: BoardDragController
-    var panelLayout: CardPanelLayout
     var search: String
     var showDone: Bool
     var isActive: Bool
@@ -149,7 +148,6 @@ struct BoardCanvas: View, Equatable {
                     .background(EnclosingScrollViewReader { drag.scrollView = $0 })
                     .background(BoardScrollMemoryReader(boardID: board.id))
                     .background { closeCardTarget }
-                    CardPanelInsetSpacer(layout: panelLayout)
                 }
             }
             .scrollIndicators(.automatic)
