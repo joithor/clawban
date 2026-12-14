@@ -132,8 +132,8 @@ final class MasterMinionTests: XCTestCase {
         board.minion = MasterLink(threadID: "minion-1")
         XCTAssertTrue(MasterSession.prompt(for: board).contains("`html_render`"))
         XCTAssertFalse(MasterSession.prompt(for: board, role: .minion).contains("`html_render`"), "The minion doesn't talk to the user")
-        XCTAssertTrue(MasterNotifications.operatingReminder.contains("html_render"))
-        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("html_render"))
+        XCTAssertTrue(MasterNotifications.operatingReminder.contains("clawban_sketch"))
+        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("clawban_sketch"))
     }
 
     func testT3LinksInChatGoToTheApp() {

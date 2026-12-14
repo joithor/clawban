@@ -274,8 +274,8 @@ struct MasterNotifications {
         + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
         + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. "
         + "When you tell the user anything from an agent or a [Clawban] event, or about a ticket or a decision, "
-        + "first draw a dead-simple page with T3's html_render tool (what it's about, what happened, what you need from them: "
-        + "options as cards, your pick highlighted; about 120 words), shown in this chat, then reply in one or two sentences."
+        + "first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick "
+        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences."
 
     /// `operatingReminder` for a minion: it runs the board and reaches the user through their Inbox.
     static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
@@ -291,8 +291,8 @@ struct MasterNotifications {
         + "Inbox digest, tell the user briefly what's waiting; for an [Inbox] message, help them decide, then "
         + "clawban_inbox_resolve with their answer (clawban_inbox lists items). Keep chat replies short. "
         + "When you tell the user anything from an agent, the minion, the Inbox or Clawban, or about a ticket or a decision, "
-        + "first draw a dead-simple page with T3's html_render tool (what it's about, what happened, what you need from them: "
-        + "options as cards, your pick highlighted; about 120 words), shown in this chat, then reply in one or two sentences."
+        + "first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick "
+        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences."
 
     static func reminder(board: Board, caller: String?) -> String {
         guard board.minion != nil else { return operatingReminder }

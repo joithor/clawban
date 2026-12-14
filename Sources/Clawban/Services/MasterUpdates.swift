@@ -13,7 +13,7 @@ enum MasterUpdates {
         var text: String
     }
 
-    static let currentVersion = 5
+    static let currentVersion = 6
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
@@ -34,6 +34,9 @@ enum MasterUpdates {
                   + MasterSession.inboxTriage(inboxLink: "the inbox link in that message")
                   + " Answers you settle yourself go to the minion as `[Master] Re: …`."),
         Entry(version: 5, applies: { _, role in role == .minion }, text: MasterSession.inboxWriting),
+        // Napkin sketches: `clawban_sketch` and the Inbox's `sketch`.
+        Entry(version: 6, applies: { _, role in role != .minion }, text: MasterSession.sketchFirst),
+        Entry(version: 6, applies: { _, role in role == .minion }, text: MasterSession.sketchInbox),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.

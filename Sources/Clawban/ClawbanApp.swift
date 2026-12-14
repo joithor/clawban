@@ -61,12 +61,14 @@ struct ClawbanApp: App {
 
     var body: some Scene {
         Window("Clawban", id: "main") {
-            ContentView()
+            UIZoomContainer {
+              ContentView()
                 .environment(store)
                 .environment(linear)
                 .environment(agents)
                 .environment(api)
                 .environment(dueToday)
+            }
                 .frame(minWidth: 900, minHeight: 560)
                 .preferredColorScheme(.dark)
                 .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
@@ -78,6 +80,7 @@ struct ClawbanApp: App {
         .handlesExternalEvents(matching: [DeepLink.scheme])
         .defaultSize(width: 1280, height: 800)
         .commands {
+            UIZoomCommands()
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateController.shared.checkForUpdates() }
                     .disabled(!UpdateController.shared.enabled || !UpdateController.shared.canCheck)

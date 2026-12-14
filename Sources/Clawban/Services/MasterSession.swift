@@ -154,9 +154,10 @@ enum MasterSession {
     /// How the minion writes an Inbox item. Also `MasterUpdates` v5.
     static let inboxWriting = """
         **Draw Inbox items; they take ten seconds to read.** The user is switching in cold, and the Inbox shows a page \
-        inline. Give every item an `html` page (a fragment is fine; Clawban applies its dark theme, with `.card`, \
-        `.grid` for side-by-side cards, `.badge ok|warn|bad|blue`, `h3`, `.dim`): what it's about in one line, what \
-        happened, what you need from them, and the options as cards with your pick highlighted. At most about 120 \
+        inline. Give every item a `sketch` (a napkin drawing: one `compare` block with a column per option and a good-toned \
+        verdict on your pick, or a small `flow`/`steps`); use `html` (Clawban applies its dark theme, with `.card`, \
+        `.grid`, `.badge ok|warn|bad|blue`, `h3`, `.dim`) only when a sketch can't say it. It shows what it's about, \
+        what happened, what you need from them, and the options with your pick marked. At most about 120 \
         words, large readable text, a command only if they must run it (inside a collapsed `<details>`), no network or \
         scripts. Keep `message` to one or two plain lines and `summary` to one plain line under about 80 characters \
         (no `[decision]` tag, no ticket recital). One decision per item, and don't send a second item for something \
@@ -205,22 +206,33 @@ enum MasterSession {
         }
     }
 
-    /// How a user-facing master tells the user anything: a dead-simple page first, then a sentence or two.
+    /// How a user-facing master tells the user anything: a napkin sketch first, then a sentence or two.
     static let drawInChat = """
-    **Draw what you tell the user.** Your replies show in a small chat panel, and the user is switching in cold, so \
-    walls of text are hard to take in. Whenever you tell them something from an agent, the minion, an `[Inbox]` item \
-    or a `[Clawban]` digest or event, answer about a ticket's state or a decision, or would write more than a few \
-    sentences (a proposal, a plan, options, a status rundown, questions, how something works), first draw it with \
-    T3's `html_render` tool: write one self-contained HTML page to a file in your scratchpad and call `html_render` \
-    with its path and a title. Clawban shows the page right in this chat. Keep it dead simple: one line on what \
-    this is about (the ticket and the context in plain words); what happened; and "what I need from you", with the \
-    options as big side-by-side cards, the one you'd pick highlighted, each in one short plain sentence plus its \
-    trade-off in a few words. Add a small diagram (boxes and arrows) only when it truly helps. Large readable text, \
-    at most about 120 words of prose, no jargon walls and no long command blocks (put commands, if any, in a \
-    collapsed `<details>`). Status colours: green done, amber waiting, red blocked. Use a dark background (#111) \
-    with light text, inline CSS and SVG only, no external scripts, fonts or images (they're blocked). Then reply in \
-    one or two sentences that say what's in it and what you need from the user. Keep the board's canvas for the \
-    standing project status; `html_render` is for this answer.
+    **Sketch it; don't write it.** Your replies show in a small chat panel and the user is switching in cold, so words \
+    lose to a drawing. Whenever you tell them something from an agent, the minion, an `[Inbox]` item or a `[Clawban]` \
+    digest or event, answer about a ticket's state or a decision, or would write more than two sentences (a proposal, a \
+    plan, options, a status rundown, how something works), call `clawban_sketch` first: a `flow` of boxes and arrows \
+    for how things fit or what happens in what order, a `compare` with a column per option (your pick's verdict marked \
+    good) for a decision, `steps` for a plan or progress, a `note` sticky for the one thing to remember. Labels are a few \
+    words; detail goes in a node's `note`. Reuse the board's sketch canvas by passing its `id`, so answers replace each \
+    other instead of piling up. Then reply in one or two sentences: what the sketch shows and what you need from them. \
+    Use T3's `html_render` only for something `clawban_sketch` can't draw (a chart, a table of numbers). The board's \
+    own canvas stays the standing project status.
+    """
+
+    /// The v6 change for masters: the sketch tool.
+    static let sketchFirst = """
+    **New: `clawban_sketch`.** Draw napkin sketches (boxes and arrows, side-by-side options, checklists, a sticky \
+    note) by describing them: `blocks` of `flow`, `compare`, `steps` and `note`. Reach for it before you write more \
+    than two sentences, and use it in place of the `html_render` pages above whenever it can draw the thing. Pass \
+    the `id` of your earlier sketch to replace it. Your chat reply is then one or two sentences.
+    """
+
+    /// The v6 change for minions: sketch Inbox items.
+    static let sketchInbox = """
+    **New: draw Inbox items as sketches.** `clawban_tell_master` takes a `sketch` (the same spec as \
+    `clawban_sketch`): for a decision, one `compare` block with a column per option and a good-toned verdict on your \
+    pick; for a status, a small `flow` or `steps`. Prefer `sketch` over `html`; keep it to a few words per label.
     """
 
     private static let operate = """

@@ -103,6 +103,7 @@ final class ToolRouter {
             case "clawban_detach_agent": return try detachAgent(arguments)
             case "clawban_settle_thread": return try await settleThread(arguments)
             case "clawban_canvas_publish": return try await canvasPublish(arguments, context: context)
+            case "clawban_sketch": return try await sketch(arguments, context: context)
             case "clawban_canvas_get": return try canvasGet(arguments, context: context)
             case "clawban_canvas_list": return try canvasList(arguments, context: context)
             case "clawban_canvas_delete": return try canvasDelete(arguments, context: context)
@@ -300,7 +301,12 @@ final class ToolRouter {
                  + "user. Their answer comes back to you as a `[User] Re: <summary> — <answer>` message; carry on with "
                  + "other work meanwhile. Skip routine progress: that goes on the canvas.",
                  ["message": str("A plain-text version in one or two lines (it's what the master and notifications read)."),
-                  "html": str("Preferred: the item as a small, dead-simple HTML page (or fragment) the inbox shows inline. "
+                  "sketch": ["type": "object",
+                             "description": "Preferred over `html`: draw the item as a napkin sketch. Same spec as "
+                                 + "`clawban_sketch` ({title?, blocks:[flow|compare|steps|note]}): e.g. one `compare` block with a "
+                                 + "column per option and a verdict on your pick, or a small `flow`. Keep it tiny.",
+                             "additionalProperties": true],
+                  "html": str("Fallback when a sketch can't say it: the item as a small, dead-simple HTML page (or fragment) the inbox shows inline. "
                               + "What it's about, what happened, what you need, the options as side-by-side cards with your "
                               + "pick highlighted; at most about 120 words; self-contained (no scripts, no network, no "
                               + "external images). The app's dark theme is applied: use <div class=\"card\">, "
@@ -380,6 +386,14 @@ final class ToolRouter {
                                + "At most 20.",
                            "additionalProperties": ["type": "object"]]],
                  required: ["html"]),
+            tool("clawban_sketch",
+                 SketchGuide.description,
+                 ["board": boardArg,
+                  "id": str("Update this canvas instead of making a new one (the board's sketch canvas: reuse its id)."),
+                  "title": str("Headline on the sketch, also the canvas tab's title."),
+                  "subtitle": str("One line under the title."),
+                  "blocks": SketchGuide.blocksSchema],
+                 required: ["blocks"]),
             tool("clawban_canvas_get",
                  "Read one of the board's canvases: its title, version and the HTML it was published from, to edit and "
                  + "publish again. Without id: the board's most recently updated canvas.",
@@ -1459,6 +1473,17 @@ final class ToolRouter {
         return ToolResult(text: text, data: data)
     }
 
+    /// `clawban_sketch`: describe a drawing (flow / compare / steps / note blocks); Clawban draws it napkin-style and
+    /// publishes it as a canvas.
+    private func sketch(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let html: String
+        do { html = try SketchRenderer.html(args) } catch { throw ToolError(error.localizedDescription) }
+        var forward = args
+        forward["html"] = html
+        forward["data"] = nil
+        return try await canvasPublish(forward, context: context)
+    }
+
     private func canvasGet(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
         let b = try callerBoard(args, context: context)
         let c = try canvasOf(b, args["id"])
@@ -1591,7 +1616,11 @@ final class ToolRouter {
         let given = (args["summary"] as? String).map { InboxActions.stripKindTag(InboxActions.flatten($0)) } ?? ""
         let summary = InboxActions.cap(given.isEmpty ? InboxActions.summary(from: InboxActions.stripKindTag(message)) : given,
                                        InboxActions.summaryLimit)
-        let html = (args["html"] as? String).map { String($0.prefix(InboxActions.htmlLimit)) }
+        var htmlSource = args["html"] as? String
+        if htmlSource == nil, let spec = args["sketch"] as? [String: Any] {
+            do { htmlSource = try SketchRenderer.html(spec) } catch { throw ToolError(error.localizedDescription) }
+        }
+        let html = htmlSource.map { String($0.prefix(InboxActions.htmlLimit)) }
         let item = InboxItem(kind: kind, summary: summary, detail: InboxActions.stripKindTag(message), cardID: card?.id, html: html, options: options, pick: pick)
         store.addInboxItem(item, to: b.id)
         // No notification yet: the master triages the Inbox and settles what it can. Clawban notifies the user later,
@@ -1847,6 +1876,25 @@ enum CardBrief {
     }
 }
 
+
+/// What a master needs to know to draw a napkin sketch with `clawban_sketch`.
+enum SketchGuide {
+    static let description = "Draw a napkin sketch: boxes and arrows, side-by-side options, a checklist, a sticky note. Describe "
+        + "WHAT to draw and Clawban draws it by hand-style and shows it in the master panel's Canvas tab and inline in the chat. "
+        + "REACH FOR THIS FIRST: a picture beats a paragraph. Explaining how something fits together, what happens in what "
+        + "order, where things stand, or the options in a decision? Sketch it and keep your words to a sentence or two. "
+        + "Blocks (up to 8, in order): `flow` {nodes:[{id,label,note?,tone?}], edges:[{from,to,label?,dashed?}], caption?} for "
+        + "architectures, pipelines and sequences (nodes are placed left to right by their edges); `compare` "
+        + "{columns:[{title,points:[…],verdict?,tone?}]} for options (put your pick's verdict on it, tone good); `steps` "
+        + "{items:[{label,status?: todo|doing|done|blocked,note?}]} for plans and progress; `note` {text,tone?} for a sticky "
+        + "with the one thing to remember. tone is good, warn, bad or ask. Labels are short (a few words); put detail in `note`."
+
+    static let blocksSchema: [String: Any] = [
+        "type": "array",
+        "description": "The drawing, as blocks: {type: flow|compare|steps|note, …}. See the tool description for each shape.",
+        "items": ["type": "object", "additionalProperties": true],
+    ]
+}
 
 /// What a master needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
 enum CanvasGuide {

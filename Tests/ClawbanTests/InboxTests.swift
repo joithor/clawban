@@ -569,24 +569,24 @@ final class InboxTests: XCTestCase {
 
     func testMastersDrawWhatTheyTellTheUserAndTheMinionDoesNot() {
         var board = Board(name: "B", columns: Board.personalColumns())
-        let rule = "**Draw what you tell the user.**"
+        let rule = "**Sketch it; don't write it.**"
         XCTAssertTrue(MasterSession.prompt(for: board).contains(rule))
-        XCTAssertTrue(MasterSession.prompt(for: board).contains("side-by-side cards"))
+        XCTAssertTrue(MasterSession.prompt(for: board).contains("`compare`"))
         board.minion = MasterLink(threadID: "n")
         XCTAssertTrue(MasterSession.prompt(for: board).contains(rule))
         let minion = MasterSession.prompt(for: board, role: .minion)
         XCTAssertFalse(minion.contains(rule))
         XCTAssertFalse(minion.contains("html_render"))
-        XCTAssertTrue(MasterNotifications.operatingReminder.contains("dead-simple page"))
-        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("dead-simple page"))
+        XCTAssertTrue(MasterNotifications.operatingReminder.contains("clawban_sketch"))
+        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("clawban_sketch"))
         XCTAssertFalse(MasterNotifications.minionReminder.contains("html_render"))
     }
 
     func testV4Entries() throws {
-        XCTAssertEqual(MasterUpdates.currentVersion, 5)
+        XCTAssertEqual(MasterUpdates.currentVersion, 6)
         var board = Board(name: "B", columns: Board.personalColumns())
         board.master = MasterLink(threadID: "m")
-        let solo = MasterUpdates.pending(since: 3, board: board, role: .master)
+        let solo = MasterUpdates.pending(since: 3, board: board, role: .master).filter { $0.version == 4 }
         XCTAssertEqual(solo.count, 1)
         XCTAssertEqual(solo.first?.text, MasterSession.drawInChat)
 
@@ -596,7 +596,7 @@ final class InboxTests: XCTestCase {
         let masterText = try XCTUnwrap(master.first?.text)
         XCTAssertTrue(masterText.contains("Inbox triage"))
         XCTAssertTrue(masterText.contains("clawban_inbox_resolve"))
-        XCTAssertTrue(masterText.contains("**Draw what you tell the user.**"))
+        XCTAssertTrue(masterText.contains("**Sketch it; don't write it.**"))
 
         let minion = MasterUpdates.pending(since: 3, board: board, role: .minion).filter { $0.version == 4 }
         XCTAssertEqual(minion.count, 1)
@@ -608,10 +608,10 @@ final class InboxTests: XCTestCase {
 
         // An adopted master gets the drawing rule once, in its v4 place.
         let message = try XCTUnwrap(MasterUpdates.message(since: nil, board: board, role: .masterWithMinion))
-        XCTAssertEqual(message.components(separatedBy: "**Draw what you tell the user.**").count, 2)
+        XCTAssertEqual(message.components(separatedBy: "**Sketch it; don't write it.**").count, 2)
         let soloBoard = Board(name: "S", columns: Board.personalColumns())
         let soloMessage = try XCTUnwrap(MasterUpdates.message(since: nil, board: soloBoard, role: .master))
-        XCTAssertEqual(soloMessage.components(separatedBy: "**Draw what you tell the user.**").count, 2)
+        XCTAssertEqual(soloMessage.components(separatedBy: "**Sketch it; don't write it.**").count, 2)
     }
 
     func testCardIsReadFromALinkInTheMessage() {
