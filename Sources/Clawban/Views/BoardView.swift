@@ -840,8 +840,8 @@ struct CardView: View, Equatable {
                     .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
                           + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
             }
-            if let l = card.linearIssue, let url = URL(string: l.url) {
-                Button { NSWorkspace.shared.open(url) } label: {
+            if let l = card.linearIssue, URL(string: l.url) != nil {
+                Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)
@@ -1209,8 +1209,12 @@ struct CardMenu: View {
                 NotificationCenter.default.post(name: .linkLinearIssue, object: card.id)
             }
         }
-        if let l = card.linearIssue, let url = URL(string: l.url) {
-            Button("Open \(l.identifier) in Linear") { NSWorkspace.shared.open(url) }
+        if let l = card.linearIssue, URL(string: l.url) != nil {
+            Button(LinearOpener.currentTarget == .donzo && LinearOpener.donzoInstalled
+                   ? "Open \(l.identifier) in Donzo" : "Open \(l.identifier) in Linear") {
+                LinearOpener.open(url: l.url, identifier: l.identifier)
+            }
+            Button("Open \(l.identifier) on linear.app") { LinearOpener.openInLinear(l.url) }
             Button("Copy \(l.identifier)") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(l.identifier, forType: .string)

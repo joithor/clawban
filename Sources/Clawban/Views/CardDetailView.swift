@@ -193,9 +193,11 @@ struct CardDetailView: View {
         PanelSection(title: "Linear") {
             if let l = card.linearIssue {
                 PanelRow(label: "Issue") {
-                    if let url = URL(string: l.url) {
-                        Link(destination: url) { Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right") }
-                            .buttonStyle(.plain)
+                    if URL(string: l.url) != nil {
+                        Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
+                            Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right")
+                        }
+                        .buttonStyle(.plain)
                     } else {
                         Chip(text: l.identifier, mono: true)
                     }

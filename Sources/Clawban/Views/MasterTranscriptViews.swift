@@ -136,6 +136,10 @@ enum ChatLinks {
             PROpener.open(url.absoluteString)
             return true
         }
+        if LinearOpener.identifier(fromURL: url.absoluteString) != nil {
+            LinearOpener.open(url: url.absoluteString)
+            return true
+        }
         guard isT3(url) else { return false }
         T3Client.open(link: url.absoluteString)
         return true

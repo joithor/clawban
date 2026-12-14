@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var t3ProjectCount = 0
     @AppStorage("t3Provider") private var t3Provider = ""
     @AppStorage("t3Model") private var t3Model = ""
+    @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.Target.donzo.rawValue
     @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
     @AppStorage(MasterInstructions.globalKey) private var masterInstructions = ""
@@ -58,6 +59,19 @@ struct SettingsView: View {
             }
 
             GrafanaSettingsSection()
+
+            Section {
+                Picker("Open Linear tickets in", selection: $linearTarget) {
+                    Text(LinearOpener.donzoInstalled ? "Donzo" : "Donzo (not installed)")
+                        .tag(LinearOpener.Target.donzo.rawValue)
+                    Text("Browser").tag(LinearOpener.Target.browser.rawValue)
+                }
+            } header: {
+                Text("Linear tickets")
+            } footer: {
+                Text("Tickets Donzo tracks open as that task; anything else opens on linear.app. Right-click a card for \"Open on linear.app\".")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
 
             Section {
                 Picker("Open pull requests in", selection: $prTarget) {
