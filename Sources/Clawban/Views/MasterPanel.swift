@@ -471,6 +471,7 @@ struct MasterConversation: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var draft = ""
+    @State private var copiedDebug = false
     // `@` completion: cards by identifier, title, PR or branch
     @State private var mention: CardMentions.Token?
     @State private var mentionMatches: [CardMentions.Match] = []
@@ -652,6 +653,26 @@ struct MasterConversation: View {
         (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
     }
 
+    private func copyDebug() {
+        let board = board, items = chat.items
+        let masterID = board.master?.threadID, minionID = board.minion?.threadID
+        let digest = agents.digestDebug(boardID: board.id)
+        let reachable = agents.t3Reachable, can = agents.canMessageThreads()
+        Task {
+            let (m, n) = await Task.detached {
+                (masterID.flatMap { InboxActions.latestRun(threadID: $0) }, minionID.flatMap { InboxActions.latestRun(threadID: $0) })
+            }.value
+            let text = MasterDebug.report(board: board, chatItems: items, context: .init(
+                now: .now, t3Reachable: reachable, canMessage: can, lastDigestCheck: digest.check,
+                lastDigestAttempt: digest.attempt, masterRun: m, minionRun: n))
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copiedDebug = true
+            try? await Task.sleep(for: .seconds(1.5))
+            copiedDebug = false
+        }
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
@@ -698,6 +719,12 @@ struct MasterConversation: View {
                 .buttonStyle(.plain)
                 .help("Attach images (or paste ⌘V / drag them in)")
                 Text("⏎ send · ⇧⏎ new line · @ a card").font(.caption2).foregroundStyle(Theme.textFaint)
+                Button(action: copyDebug) {
+                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").font(.system(size: 9))
+                        .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
+                }
+                .buttonStyle(.plain)
+                .help("Copy debug info (inbox state, digests, recent chat) to paste into a bug report")
                 Spacer()
                 Button(action: send) {
                     Label("Send", systemImage: "paperplane.fill")

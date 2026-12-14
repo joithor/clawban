@@ -611,6 +611,9 @@ final class AgentMonitor {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: true)
     }
 
+    /// What the master chat's "copy debug info" button reports about digests.
+    func digestDebug(boardID: UUID) -> (check: Date?, attempt: Date?) { (lastDigestCheck, digestAttempts[boardID]) }
+
     func notifyUnsettledInbox(at t: Date) {
         for board in store.boards where !board.isCompleted {
             let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t) }
