@@ -40,6 +40,16 @@ enum DeepLink: Equatable {
 
     var string: String { url.absoluteString }
 
+    /// What a bare link to it reads as in chat.
+    var label: String {
+        switch self {
+        case .board: "Open board"
+        case .master: "Open master"
+        case .inbox: "Open inbox"
+        case .card: "Open card"
+        }
+    }
+
     /// Markdown link for agents to hand back to the user.
     var markdown: String { "[Open in Clawban](\(string))" }
 }

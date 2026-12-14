@@ -13,7 +13,7 @@ enum MasterUpdates {
         var text: String
     }
 
-    static let currentVersion = 6
+    static let currentVersion = 7
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
@@ -37,6 +37,8 @@ enum MasterUpdates {
         // Napkin sketches: `clawban_sketch` and the Inbox's `sketch`.
         Entry(version: 6, applies: { _, role in role != .minion }, text: MasterSession.sketchFirst),
         Entry(version: 6, applies: { _, role in role == .minion }, text: MasterSession.sketchInbox),
+        // Cards with more to do than their PR: auto_move off, unsettle.
+        Entry(version: 7, applies: { _, _ in true }, text: MasterSession.multiStepCards),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.

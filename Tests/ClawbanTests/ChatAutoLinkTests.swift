@@ -101,3 +101,18 @@ final class ChatAutoLinkTests: XCTestCase {
         XCTAssertEqual(DeepLink(url: URL(string: String(link ?? ""))!), .card(a.id))
     }
 }
+
+final class ChatAutoLinkDeepLinkTests: XCTestCase {
+    func testBareDeepLinksBecomeNamedLinks() {
+        let id = UUID()
+        let text = "I left it in your inbox (clawban://board/\(id.uuidString)/inbox). Also clawban://card/\(id.uuidString)."
+        let out = ChatAutoLink.link(text, index: ChatLinkIndex())
+        XCTAssertTrue(out.contains("([Open inbox](clawban://board/\(id.uuidString)/inbox))"), out)
+        XCTAssertTrue(out.contains("[Open card](clawban://card/\(id.uuidString))."), out)
+    }
+
+    func testExistingMarkdownLinkIsLeftAlone() {
+        let text = "[Open in Clawban](clawban://board/\(UUID().uuidString)/inbox)"
+        XCTAssertEqual(ChatAutoLink.link(text, index: ChatLinkIndex()), text)
+    }
+}

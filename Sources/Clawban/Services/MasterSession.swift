@@ -97,6 +97,7 @@ enum MasterSession {
 
         """
         if role != .minion { p += "\n\n" + drawInChat }
+        p += "\n\n" + multiStepCards
         p += "\n\n" + startLine(role)
         p += MasterInstructions.section(board)
         return p
@@ -221,6 +222,15 @@ enum MasterSession {
     other instead of piling up. Then reply in one or two sentences: what the sketch shows and what you need from them. \
     Use T3's `html_render` only for something `clawban_sketch` can't draw (a chart, a table of numbers). The board's \
     own canvas stays the standing project status.
+    """
+
+    /// The v7 change for every coordinator: cards with more to do than one PR.
+    static let multiStepCards = """
+    **Cards with more to do than their PR.** When an agent's PR merges, Clawban moves the card to Done and, with the \
+    board's setting on, settles its T3 thread. If a card still has steps after that merge, tell Clawban before it \
+    happens: `clawban_update_card` {card, auto_move: false} keeps it where it is. If it already moved to Done and was \
+    settled, put it right: `clawban_update_card` {card, column} back to In Progress and `clawban_settle_thread` \
+    {card, settled: false}. Turn `auto_move` back on once the last step is done.
     """
 
     /// The v6 change for masters: the sketch tool.

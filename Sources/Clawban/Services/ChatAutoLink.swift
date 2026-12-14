@@ -76,12 +76,13 @@ struct ChatLinkScope: ViewModifier {
 enum ChatAutoLink {
     // One alternation, tried left to right at each position. Spans that must stay untouched come first so
     // they swallow anything inside them: code spans, markdown links, autolinks, bare URLs.
-    // Capture groups: 1-2 `repo#N` / `owner/repo#N` (repo, number), 3 Linear identifier, 4 `#N` number.
+    // Capture groups: 1 a bare clawban:// link, 2-3 `repo#N` / `owner/repo#N` (repo, number), 4 Linear identifier, 5 `#N` number.
     private static let tokenPattern = [
         #"(?:`+)[^`]*(?:`+)"#,                                  // inline code
         #"\[[^\]\n]*\]\([^)\n]*\)"#,                            // [text](url)
         #"<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>"#,                  // <https://…>
-        #"(?:https?|ftp|clawban)://[^\s<>)\]]+"#,               // bare URL
+        #"(?:https?|ftp)://[^\s<>)\]]+"#,                       // bare URL
+        #"(clawban://[^\s<>)\]]+)"#,                            // bare clawban:// link (group 1)
         #"(?<![\w/.&-])((?:[\w.-]+/)?[\w.-]+)#(\d+)(?!\w)"#,    // repo#N (groups 1, 2)
         #"(?<![\w/.#-])([A-Za-z][A-Za-z0-9]{1,9}-\d+)(?!\w|-\w)"#, // PLA-1868 (group 3)
         #"(?<![\w/&#.-])#(\d{3,})(?!\w)"#,                      // #N (group 4)
@@ -91,7 +92,8 @@ enum ChatAutoLink {
 
     /// `markdown` with mentions of the index's cards and PRs made into links. Everything else is byte-identical.
     static func link(_ markdown: String, index: ChatLinkIndex) -> String {
-        guard !index.isEmpty, markdown.utf8.contains(where: { $0 == 0x23 || $0 == 0x2D }) else { return markdown }
+        guard markdown.contains("clawban://") || (!index.isEmpty && markdown.utf8.contains(where: { $0 == 0x23 || $0 == 0x2D }))
+        else { return markdown }
 
         var out = ""
         out.reserveCapacity(markdown.utf8.count + 64)
@@ -156,14 +158,22 @@ enum ChatAutoLink {
             let id: UUID?
             var prNumber: Int?
             let r = m.range
-            if m.range(at: 1).location != NSNotFound {            // repo#N
-                guard let n = Int(ns.substring(with: m.range(at: 2))) else { return }
-                id = index.uniqueCard(repo: ns.substring(with: m.range(at: 1)), number: n)
+            if m.range(at: 1).location != NSNotFound {            // a bare clawban:// link
+                var raw = ns.substring(with: m.range(at: 1))
+                while let c = raw.last, ".,;:!?".contains(c) { raw.removeLast() }   // sentence punctuation isn't the link's
+                guard let url = URL(string: raw), let link = DeepLink(url: url) else { return }
+                result += ns.substring(with: NSRange(location: last, length: r.location - last))
+                result += "[\(link.label)](\(link.string))"
+                last = r.location + (raw as NSString).length
+                return
+            } else if m.range(at: 2).location != NSNotFound {     // repo#N
+                guard let n = Int(ns.substring(with: m.range(at: 3))) else { return }
+                id = index.uniqueCard(repo: ns.substring(with: m.range(at: 2)), number: n)
                 prNumber = n
-            } else if m.range(at: 3).location != NSNotFound {     // Linear
-                id = index.card(linear: ns.substring(with: m.range(at: 3)))
-            } else if m.range(at: 4).location != NSNotFound {     // #N
-                prNumber = Int(ns.substring(with: m.range(at: 4)))
+            } else if m.range(at: 4).location != NSNotFound {     // Linear
+                id = index.card(linear: ns.substring(with: m.range(at: 4)))
+            } else if m.range(at: 5).location != NSNotFound {     // #N
+                prNumber = Int(ns.substring(with: m.range(at: 5)))
                 id = prNumber.flatMap { index.uniqueCard(number: $0) }
             } else {
                 return                                           // a protected span: leave as is

@@ -600,7 +600,7 @@ final class InboxTests: XCTestCase {
     }
 
     func testV4Entries() throws {
-        XCTAssertEqual(MasterUpdates.currentVersion, 6)
+        XCTAssertEqual(MasterUpdates.currentVersion, 7)
         var board = Board(name: "B", columns: Board.personalColumns())
         board.master = MasterLink(threadID: "m")
         let solo = MasterUpdates.pending(since: 3, board: board, role: .master).filter { $0.version == 4 }
