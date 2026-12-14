@@ -29,5 +29,15 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ClawbanUpdatesEnabled</key>
+	<string>$(CLAWBAN_UPDATES_ENABLED)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>a0l3wPUw1dDt0WuUw1fvNFBK6tykiGOI5OFsjNHqgSA=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>3600</integer>
 </dict>
 </plist>

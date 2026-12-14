@@ -4,6 +4,10 @@ options:
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.6.0
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -21,6 +25,8 @@ targets:
     sources:
       - path: Sources/Clawban
     dependencies:
+      - package: Sparkle
+        product: Sparkle
       # The stdio MCP bridge ships inside the app: Clawban.app/Contents/MacOS/clawban-mcp
       - target: clawban-mcp
         embed: true
@@ -34,6 +40,14 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.sidpremkumar.clawban
             CFBundleURLSchemes: [clawban]
+        # Self-update (Sparkle). The feed is the appcast.xml attached to the latest GitHub release of this repo.
+        # Only release builds (scripts/publish-update.sh sets CLAWBAN_UPDATES_ENABLED=YES) look for updates, so a
+        # local build installed by scripts/install.sh is never replaced by an older published release.
+        SUFeedURL: https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml
+        SUPublicEDKey: a0l3wPUw1dDt0WuUw1fvNFBK6tykiGOI5OFsjNHqgSA=
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 3600
+        ClawbanUpdatesEnabled: $(CLAWBAN_UPDATES_ENABLED)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban
@@ -43,6 +57,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Clawban
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        CLAWBAN_UPDATES_ENABLED: "NO"
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         ENABLE_APP_SANDBOX: NO

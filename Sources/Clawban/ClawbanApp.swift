@@ -78,6 +78,10 @@ struct ClawbanApp: App {
         .handlesExternalEvents(matching: [DeepLink.scheme])
         .defaultSize(width: 1280, height: 800)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { UpdateController.shared.checkForUpdates() }
+                    .disabled(!UpdateController.shared.enabled || !UpdateController.shared.canCheck)
+            }
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])

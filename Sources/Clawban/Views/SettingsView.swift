@@ -164,6 +164,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            UpdatesSettingsSection()
             NotificationSettingsSection()
 
             mcpSection
