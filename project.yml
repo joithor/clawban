@@ -46,7 +46,7 @@ targets:
         SUFeedURL: https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml
         SUPublicEDKey: a0l3wPUw1dDt0WuUw1fvNFBK6tykiGOI5OFsjNHqgSA=
         SUEnableAutomaticChecks: true
-        SUScheduledCheckInterval: 3600
+        SUScheduledCheckInterval: 1800
         ClawbanUpdatesEnabled: $(CLAWBAN_UPDATES_ENABLED)
     settings:
       base:

@@ -10,7 +10,11 @@ struct UpdatesSettingsSection: View {
             if updates.enabled {
                 Toggle("Check for updates automatically", isOn: Binding(get: { updates.automaticChecks },
                                                                         set: { updates.automaticChecks = $0 }))
-                Button("Check for Updates…") { updates.checkForUpdates() }.disabled(!updates.canCheck)
+                Button("Check for Updates…") { updates.checkForUpdates() }.disabled(!updates.enabled)
+                if !updates.canCheck {
+                    Text("An update check is in progress. If it gets stuck, Clawban resets it after 15 minutes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             } else {
                 Text("This is a local build, so it doesn't update itself. Releases published from GitHub do.")
                     .font(.caption).foregroundStyle(.secondary)
