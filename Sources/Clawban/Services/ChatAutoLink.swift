@@ -10,6 +10,9 @@ struct ChatLinkIndex: Equatable {
     /// "repo#N" and "owner/repo#N" (lowercased) -> cards.
     private(set) var byRepoNumber: [String: Set<UUID>] = [:]
 
+    /// "<card id>#<number>" -> the PR's URL, so a PR mention opens the PR (in the user's PR opener), not the card.
+    private(set) var prURL: [String: String] = [:]
+
     var isEmpty: Bool { linear.isEmpty && byNumber.isEmpty }
 
     init() {}
@@ -21,6 +24,7 @@ struct ChatLinkIndex: Equatable {
             }
             for pr in card.agent?.pullRequests ?? [] {
                 byNumber[pr.number, default: []].insert(card.id)
+                if !pr.url.isEmpty { prURL["\(card.id.uuidString)#\(pr.number)"] = pr.url }
                 guard let repo = Self.repository(of: pr) else { continue }
                 let lower = repo.lowercased()
                 byRepoNumber["\(lower)#\(pr.number)", default: []].insert(card.id)
@@ -68,7 +72,7 @@ struct ChatLinkScope: ViewModifier {
     }
 }
 
-/// Turns bare card and PR mentions in a chat message into `clawban://card/<id>` markdown links.
+/// Turns bare card and PR mentions in a chat message into markdown links: card mentions to `clawban://card/<id>`, PR mentions to the PR's URL.
 enum ChatAutoLink {
     // One alternation, tried left to right at each position. Spans that must stay untouched come first so
     // they swallow anything inside them: code spans, markdown links, autolinks, bare URLs.
@@ -150,20 +154,25 @@ enum ChatAutoLink {
         tokens.enumerateMatches(in: text, options: [], range: full) { m, _, _ in
             guard let m else { return }
             let id: UUID?
+            var prNumber: Int?
             let r = m.range
             if m.range(at: 1).location != NSNotFound {            // repo#N
                 guard let n = Int(ns.substring(with: m.range(at: 2))) else { return }
                 id = index.uniqueCard(repo: ns.substring(with: m.range(at: 1)), number: n)
+                prNumber = n
             } else if m.range(at: 3).location != NSNotFound {     // Linear
                 id = index.card(linear: ns.substring(with: m.range(at: 3)))
             } else if m.range(at: 4).location != NSNotFound {     // #N
-                id = Int(ns.substring(with: m.range(at: 4))).flatMap { index.uniqueCard(number: $0) }
+                prNumber = Int(ns.substring(with: m.range(at: 4)))
+                id = prNumber.flatMap { index.uniqueCard(number: $0) }
             } else {
                 return                                           // a protected span: leave as is
             }
             guard let id else { return }
             result += ns.substring(with: NSRange(location: last, length: r.location - last))
-            result += "[\(ns.substring(with: r))](\(DeepLink.card(id).string))"
+            // A PR mention links to the PR itself (ChatLinks opens it per the PR opener setting); the rest to the card.
+            let target = prNumber.flatMap { index.prURL["\(id.uuidString)#\($0)"] } ?? DeepLink.card(id).string
+            result += "[\(ns.substring(with: r))](\(target))"
             last = r.location + r.length
         }
         guard last > 0 else { return text }

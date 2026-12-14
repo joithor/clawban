@@ -37,9 +37,9 @@ final class ChatAutoLinkTests: XCTestCase {
         XCTAssertEqual(ChatAutoLink.link(s, index: index), s)
     }
 
-    func testPlainNumberLinkedOnlyWhenUnique() {
-        XCTAssertEqual(ChatAutoLink.link("PR #26209 is up", index: index), "PR [#26209](\(url(a))) is up")
-        XCTAssertEqual(ChatAutoLink.link("#5393 merged", index: index), "[#5393](\(url(b))) merged")
+    func testPlainNumberLinksToThePROnlyWhenUnique() {
+        XCTAssertEqual(ChatAutoLink.link("PR #26209 is up", index: index), "PR [#26209](https://github.com/vitalizecare/web-app/pull/26209) is up")
+        XCTAssertEqual(ChatAutoLink.link("#5393 merged", index: index), "[#5393](https://github.com/vitalizecare/web-app/pull/5393) merged")
         // 5312 is on two cards
         XCTAssertEqual(ChatAutoLink.link("#5312 is ambiguous", index: index), "#5312 is ambiguous")
     }
@@ -48,18 +48,18 @@ final class ChatAutoLinkTests: XCTestCase {
         XCTAssertEqual(ChatAutoLink.link("item #12 and #1", index: index), "item #12 and #1")
     }
 
-    func testRepoQualifiedNumbersPickTheRightCard() {
-        XCTAssertEqual(ChatAutoLink.link("internal-apps#5312", index: index), "[internal-apps#5312](\(url(b)))")
-        XCTAssertEqual(ChatAutoLink.link("web-app#5312", index: index), "[web-app#5312](\(url(c)))")
+    func testRepoQualifiedNumbersLinkTheRightPR() {
+        XCTAssertEqual(ChatAutoLink.link("internal-apps#5312", index: index), "[internal-apps#5312](https://github.com/vitalizecare/internal-apps/pull/5312)")
+        XCTAssertEqual(ChatAutoLink.link("web-app#5312", index: index), "[web-app#5312](https://github.com/vitalizecare/web-app/pull/5312)")
         XCTAssertEqual(ChatAutoLink.link("vitalizecare/internal-apps#5312.", index: index),
-                       "[vitalizecare/internal-apps#5312](\(url(b))).")
+                       "[vitalizecare/internal-apps#5312](https://github.com/vitalizecare/internal-apps/pull/5312).")
         XCTAssertEqual(ChatAutoLink.link("other-repo#5312", index: index), "other-repo#5312")
     }
 
     func testFencedCodeIsUntouched() {
         let s = "before PLA-1868\n```\nPLA-1868 #26209\n```\n~~~sh\nPLA-1900\n~~~\nafter #26209\n"
         XCTAssertEqual(ChatAutoLink.link(s, index: index),
-                       "before [PLA-1868](\(url(a)))\n```\nPLA-1868 #26209\n```\n~~~sh\nPLA-1900\n~~~\nafter [#26209](\(url(a)))\n")
+                       "before [PLA-1868](\(url(a)))\n```\nPLA-1868 #26209\n```\n~~~sh\nPLA-1900\n~~~\nafter [#26209](https://github.com/vitalizecare/web-app/pull/26209)\n")
     }
 
     func testInlineCodeLinksAndURLsAreUntouched() {
@@ -92,7 +92,7 @@ final class ChatAutoLinkTests: XCTestCase {
     func testSeveralMentionsInTablesAndLists() {
         let s = "| Card | PR |\n|---|---|\n| PLA-1900 | #5393 |\n- PLA-1868 (#26209)"
         XCTAssertEqual(ChatAutoLink.link(s, index: index),
-                       "| Card | PR |\n|---|---|\n| [PLA-1900](\(url(b))) | [#5393](\(url(b))) |\n- [PLA-1868](\(url(a))) ([#26209](\(url(a))))")
+                       "| Card | PR |\n|---|---|\n| [PLA-1900](\(url(b))) | [#5393](https://github.com/vitalizecare/web-app/pull/5393) |\n- [PLA-1868](\(url(a))) ([#26209](https://github.com/vitalizecare/web-app/pull/26209))")
     }
 
     func testClawbanLinksParseBackToTheCard() {
