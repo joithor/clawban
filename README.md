@@ -10,6 +10,8 @@ A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw +
 
 ## How it works
 
+▶ [40-second video](https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4)
+
 Every card can get an **agent**: a [T3 Code](https://t3.codes) thread in its own git worktree, prompted with the card's notes. Clawban watches the threads and PRs and moves the card for you.
 
 Each board also has two long-lived T3 threads that coordinate it:
