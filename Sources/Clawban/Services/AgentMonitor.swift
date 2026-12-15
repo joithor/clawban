@@ -9,11 +9,15 @@ import UserNotifications
 @Observable
 final class AgentMonitor {
     private(set) var t3Reachable: Bool?
+    /// Whether Clawban can change threads (settle, rename, answer). Apart from `t3Reachable`, which only says the CLI
+    /// can read them. nil until first checked.
+    private(set) var t3Control: T3Server.Connection?
     private(set) var lastError: String?
     private(set) var startingCardIDs: Set<UUID> = []
 
     @ObservationIgnored private let store: AppStore
     @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
     @ObservationIgnored private var mateState = MateNotifications()
     /// Mate messages waiting to be batched, per mate thread id.
@@ -154,11 +158,59 @@ final class AgentMonitor {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        controlLoop?.cancel()
+        controlLoop = Task { [weak self] in
+            var last = Date.distantPast
+            while !Task.isCancelled {
+                guard let self else { return }
+                // Right away when the token came or went (a form can connect by itself), else once a minute.
+                let tokenChanged = self.canSettle() == (self.t3Control == .notConnected)
+                if tokenChanged || Date.now.timeIntervalSince(last) >= 60 {
+                    last = .now
+                    await self.refreshT3Control()
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         prs.start(urls: { [store] in store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] } },
                   working: { [store] in
                       Set(store.cardsWithAgents.filter { $0.agent?.status.isActive == true }
                           .flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
                   })
+    }
+
+    // MARK: T3 connection
+
+    /// Asks T3 whether Clawban's token works, and gets a new one; replaced in tests.
+    @ObservationIgnored var checkT3Control: @Sendable () async -> T3Server.Connection = { await T3Server.checkConnection() }
+    @ObservationIgnored var issueT3Token: @Sendable () async throws -> Void = { try await T3Server.connect() }
+
+    func refreshT3Control() async {
+        if ClawbanApp.isDemo {
+            // `-demo -demo-t3-disconnected` shows the setup state.
+            if t3Control == nil {
+                t3Control = ProcessInfo.processInfo.arguments.contains("-demo-t3-disconnected") ? .notConnected : .connected
+            }
+            return
+        }
+        let connection = await checkT3Control()
+        if connection != t3Control { t3Control = connection }
+    }
+
+    /// Gives Clawban its T3 session (a new one replaces a rejected one). Returns an error message, or nil on success.
+    @discardableResult
+    func connectT3() async -> String? {
+        if ClawbanApp.isDemo { t3Control = .connected; return nil }
+        do { try await issueT3Token() } catch { return error.localizedDescription }
+        await refreshT3Control()
+        // What failed for want of a connection is no longer worth a banner.
+        if t3Control == .connected { lastError = nil }
+        return nil
+    }
+
+    /// The user asked for something that changes a thread: connect first if Clawban never was.
+    private func connectIfNeeded() async -> String? {
+        canSettle() ? nil : await connectT3()
     }
 
     // MARK: Starting work
@@ -328,10 +380,14 @@ final class AgentMonitor {
 
     /// Settle (file away as done) or unsettle the card's T3 thread. Returns an error message, or nil on success.
     /// Unsettling a settled thread moves the card back to In Progress (like an unsettle in T3); `why` is the move's
-    /// reason.
+    /// reason. When the user asks, Clawban connects to T3 first if it isn't; for an agent (`byUser` false) it doesn't.
     @discardableResult
-    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread") async -> String? {
+    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true) async -> String? {
         guard let old = store.card(cardID)?.agent else { return "This card has no agent thread." }
+        if byUser, let error = await connectIfNeeded() {
+            lastError = error
+            return error
+        }
         let threadID = old.threadID
         if !settled { unsettlingCardIDs.insert(cardID) }
         defer { if !settled { unsettlingCardIDs.remove(cardID) } }
@@ -364,12 +420,15 @@ final class AgentMonitor {
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
         for thread in plan.coordinatorThreads { mateOutbox[thread] = nil }
+        if !plan.coordinatorThreads.isEmpty || !plan.cardIDs.isEmpty, let error = await connectIfNeeded() {
+            return finish([error], verb: "settle", count: plan.coordinatorThreads.count + plan.cardIDs.count)
+        }
         var failures: [String] = []
         for thread in plan.coordinatorThreads {
             do { try await settleThread(thread, true) } catch { failures.append(error.localizedDescription) }
         }
         for cardID in plan.cardIDs {
-            if let error = await setSettled(true, cardID: cardID) { failures.append(error) }
+            if let error = await setSettled(true, cardID: cardID, byUser: false) { failures.append(error) }
         }
         return finish(failures, verb: "settle")
     }
@@ -379,6 +438,9 @@ final class AgentMonitor {
     func reopenBoard(_ boardID: UUID) async -> String? {
         guard let board = store.board(boardID) else { return "No such board." }
         store.setCompleted(false, boardID: boardID)
+        if !board.coordinatorThreadIDs.isEmpty, let error = await connectIfNeeded() {
+            return finish([error], verb: "unsettle", count: board.coordinatorThreadIDs.count)
+        }
         var failures: [String] = []
         for thread in board.coordinatorThreadIDs {
             do { try await settleThread(thread, false) } catch { failures.append(error.localizedDescription) }
@@ -386,9 +448,9 @@ final class AgentMonitor {
         return finish(failures, verb: "unsettle")
     }
 
-    private func finish(_ failures: [String], verb: String) -> String? {
+    private func finish(_ failures: [String], verb: String, count: Int? = nil) -> String? {
         guard let first = failures.first else { return nil }
-        let message = "Couldn't \(verb) \(failures.count) thread(s): \(first)"
+        let message = "Couldn't \(verb) \(count ?? failures.count) thread(s): \(first)"
         lastError = message
         return message
     }

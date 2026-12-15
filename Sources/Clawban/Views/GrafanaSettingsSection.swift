@@ -35,7 +35,7 @@ struct GrafanaSettingsSection: View {
                     .foregroundStyle(ok ? .green : .red)
             }
         } header: {
-            Text("Grafana")
+            Text("Grafana").id(IntegrationStatus.Kind.grafana)
                 .onAppear { hasToken = Secrets.get(GrafanaClient.keyAccount) != nil }
         } footer: {
             Text("A data source for mates' canvases: they can chart Prometheus and ClickHouse queries live. Create a "

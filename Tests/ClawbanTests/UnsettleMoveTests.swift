@@ -49,6 +49,8 @@ final class UnsettleMoveTests: XCTestCase {
         monitor.sendToThread = { _, _ in }
         monitor.settleThread = { _, _ in }
         monitor.canSettle = { false }
+        monitor.issueT3Token = {}
+        monitor.checkT3Control = { .connected }
         return Rig(store: store, monitor: monitor, thread: thread, board: board, card: card)
     }
 

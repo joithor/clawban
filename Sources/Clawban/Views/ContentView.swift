@@ -374,7 +374,7 @@ struct SidebarView: View {
         .scrollIndicators(.automatic)
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { statusFooter }
+        .safeAreaInset(edge: .bottom, spacing: 0) { IntegrationsFooter() }
         // Rows scroll out of sight below the window buttons, not behind them.
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)
@@ -575,59 +575,6 @@ private struct DragChip: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
     }
 }
-
-extension SidebarView {
-    private var statusFooter: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Circle().fill(t3Color).frame(width: 7, height: 7)
-                    Text(t3Text).font(.caption).foregroundStyle(Theme.sidebarMuted)
-                }
-                HStack(spacing: 6) {
-                    if linear.isSyncing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Circle().fill(linear.lastError == nil ? (linear.isConfigured ? Theme.green : Theme.sidebarMuted.opacity(0.6)) : Theme.amber)
-                            .frame(width: 7, height: 7)
-                    }
-                    Text(linearText).font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
-                        .help(linear.lastError ?? "")
-                }
-            }
-            .padding(10)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.sidebar)
-    }
-
-    private var t3Color: Color {
-        switch agents.t3Reachable {
-        case true?: Theme.green
-        case false?: Theme.red
-        case nil: T3Client.isInstalled ? Theme.sidebarMuted.opacity(0.6) : Theme.red
-        }
-    }
-
-    private var t3Text: String {
-        if !T3Client.isInstalled { return "T3 Code CLI not found" }
-        switch agents.t3Reachable {
-        case true?: return "T3 Code connected"
-        case false?: return "T3 Code not reachable"
-        case nil: return "T3 Code idle"
-        }
-    }
-
-    private var linearText: String {
-        if !linear.isConfigured { return "Linear: connect in Settings" }
-        if linear.isSyncing { return "Syncing with Linear…" }
-        if linear.lastError != nil { return "Linear sync error" }
-        if let t = linear.lastSyncedAt { return "Linear synced \(t.formatted(.relative(presentation: .named)))" }
-        return "Linear ready"
-    }
-}
-
 
 /// Syncs the hosting NSWindow's background color and titlebar chrome with the active theme so
 /// the titlebar and window edges match the canvas instead of showing macOS's default grey chrome.

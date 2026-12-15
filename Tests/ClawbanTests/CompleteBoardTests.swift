@@ -55,6 +55,7 @@ final class CompleteBoardTests: XCTestCase {
         let monitor = AgentMonitor(store: store)
         let calls = Calls()
         monitor.settleThread = { id, on in calls.add(on ? id : "unsettle:\(id)") }
+        monitor.canSettle = { true }
         monitor.sendToThread = { _, _ in }
         monitor.postNotification = { _, _, _, _, _ in }
         var r = Rig(store: store, monitor: monitor, calls: calls, boardID: board.id)
@@ -103,6 +104,42 @@ final class CompleteBoardTests: XCTestCase {
         let error = await r.monitor.completeBoard(r.boardID)
         XCTAssertEqual(error, "Couldn't settle 1 thread(s): T3 refused")
         XCTAssertEqual(r.store.board(r.boardID)?.isCompleted, true)
+    }
+
+    /// The reported bug: T3 was reachable, but Clawban had no token, so every settle failed.
+    func testCompleteConnectsToT3FirstWhenItNeverWas() async throws {
+        let r = try rig()
+        let calls = r.calls
+        r.monitor.canSettle = { calls.list.contains("connect") }
+        r.monitor.issueT3Token = { calls.add("connect") }
+        r.monitor.checkT3Control = { .connected }
+        let error = await r.monitor.completeBoard(r.boardID)
+        XCTAssertNil(error)
+        XCTAssertEqual(calls.list.first, "connect")
+        XCTAssertEqual(calls.list.filter { $0 == "connect" }.count, 1)
+        XCTAssertEqual(Set(calls.list), ["connect", "m-1", "n-1", "t-done", "t-idle", "t-merged"])
+        XCTAssertEqual(r.monitor.t3Control, .connected)
+    }
+
+    func testCompleteSaysSoOnceWhenItCantConnect() async throws {
+        let r = try rig()
+        r.monitor.canSettle = { false }
+        r.monitor.issueT3Token = { throw T3Error(message: "no CLI") }
+        let error = await r.monitor.completeBoard(r.boardID)
+        XCTAssertEqual(error, "Couldn't settle 5 thread(s): no CLI")
+        XCTAssertEqual(r.calls.list, [])
+    }
+
+    /// Only the user's own click may give Clawban a T3 session, not an agent's tool call.
+    func testAgentSettleDoesNotConnect() async throws {
+        let r = try rig()
+        let calls = r.calls
+        r.monitor.canSettle = { false }
+        r.monitor.issueT3Token = { calls.add("connect") }
+        r.monitor.settleThread = { _, _ in throw T3Error(message: "not connected") }
+        let error = await r.monitor.setSettled(true, cardID: try XCTUnwrap(r.cards["t-done"]), byUser: false)
+        XCTAssertEqual(error, "not connected")
+        XCTAssertEqual(calls.list, [])
     }
 
     func testReopenClearsFlagAndUnsettlesCoordinatorsOnly() async throws {

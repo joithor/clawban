@@ -23,11 +23,29 @@ struct SettingsView: View {
     @AppStorage(MateInstructions.globalKey) private var mateInstructions = ""
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
-    @State private var t3Connection: T3Server.Connection?
     @State private var t3Connecting = false
     @State private var t3ConnectError: String?
 
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                .onAppear { scrollToTarget(proxy) }
+                .onChange(of: SettingsTarget.shared.section) { scrollToTarget(proxy) }
+        }
+    }
+
+    /// Opened for one integration (from the sidebar): show its section.
+    private func scrollToTarget(_ proxy: ScrollViewProxy) {
+        guard let section = SettingsTarget.shared.section else { return }
+        SettingsTarget.shared.section = nil
+        Task {
+            // A window that just opened has no rows to scroll to yet.
+            try? await Task.sleep(for: .milliseconds(150))
+            withAnimation { proxy.scrollTo(section, anchor: .top) }
+        }
+    }
+
+    private var form: some View {
         Form {
             AppearanceSettingsSection()
 
@@ -75,7 +93,7 @@ struct SettingsView: View {
                         .foregroundStyle(checkOK ? .green : .red)
                 }
             } header: {
-                Text("Linear")
+                Text("Linear").id(IntegrationStatus.Kind.linear)
             } footer: {
                 Text("Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
                      + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
@@ -164,7 +182,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("T3 Code") {
+            Section {
                 LabeledContent("CLI") {
                     Text(T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found").foregroundStyle(.secondary)
                 }
@@ -176,12 +194,15 @@ struct SettingsView: View {
                 LabeledContent("Thread control") {
                     HStack(spacing: 8) {
                         if t3Connecting { ProgressView().controlSize(.small) }
-                        Text(t3Connection?.label ?? "Checking…")
-                            .foregroundStyle(t3Connection == .connected ? .green : .secondary)
+                        Text(agents.t3Control?.label ?? "Checking…")
+                            .foregroundStyle(agents.t3Control == .connected ? .green : .secondary)
+                        if case .rejected? = agents.t3Control {
+                            Button("Reconnect") { Task { await connectT3() } }.disabled(t3Connecting)
+                        }
                         if T3Server.hasToken {
                             Button("Disconnect") {
                                 T3Server.disconnect()
-                                Task { await checkT3() }
+                                Task { await agents.refreshT3Control() }
                             }
                         } else {
                             Button("Connect") { Task { await connectT3() } }
@@ -196,6 +217,8 @@ struct SettingsView: View {
                      + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } header: {
+                Text("T3 Code").id(IntegrationStatus.Kind.t3)
             }
 
             ModelSettingsSection()
@@ -211,18 +234,12 @@ struct SettingsView: View {
             showKey = linear.apiKey != nil
             t3ProjectCount = T3Client.projects().count
         }
-        .task { await checkT3() }
-    }
-
-    private func checkT3() async {
-        t3Connection = await T3Server.checkConnection()
+        .task { await agents.refreshT3Control() }
     }
 
     private func connectT3() async {
         t3Connecting = true
-        t3ConnectError = nil
-        do { try await T3Server.connect() } catch { t3ConnectError = error.localizedDescription }
-        await checkT3()
+        t3ConnectError = await agents.connectT3()
         t3Connecting = false
     }
 

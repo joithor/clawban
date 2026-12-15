@@ -26,6 +26,8 @@ enum T3Server {
     /// Issue a scoped session (read + operate threads only, one year) with the T3 CLI and keep its token in a
     /// file only this user can read. The token goes straight from the CLI's output to the file.
     static func connect() async throws {
+        // Unit tests run inside the app: they must never issue a real session.
+        guard !ClawbanApp.isTesting else { throw T3Error(message: "Tests can't connect to T3.") }
         let out = try await T3Client.run(["auth", "session", "issue", "--scope", "orchestration:read",
                                           "--scope", "orchestration:operate", "--label", "Clawban", "--subject", "clawban",
                                           "--ttl", "365d", "--token-only"])
