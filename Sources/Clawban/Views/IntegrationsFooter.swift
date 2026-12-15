@@ -6,15 +6,65 @@ struct IntegrationsFooter: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
+    /// Opens the guided "Use Rex Runtime" + session-import sheet from the footer.
+    var onOpenRexOnboarding: () -> Void = {}
     @State private var showing = false
     @State private var hovering = false
     @State private var grafana: IntegrationStatus.GrafanaCheck = .off
+    @State private var rexInstalled = false
+
+    /// True ONLY on T3-absent Macs when Rex is installed and not yet enabled (`D1`: false whenever T3 is installed).
+    static func showsRexDetectedOffer(t3Installed: Bool, rexEnabled: Bool, rexInstalled: Bool) -> Bool {
+        !t3Installed && !rexEnabled && rexInstalled
+    }
+
+    static func buildStatuses(
+        t3Installed: Bool,
+        t3Reachable: Bool?,
+        t3Control: T3Server.Connection?,
+        rexEnabled: Bool,
+        rexInstalled: Bool,
+        rexReachable: Bool?,
+        linearConfigured: Bool,
+        linearNeeded: Bool,
+        linearSyncing: Bool,
+        linearError: String?,
+        linearSyncedAt: Date?,
+        grafana: IntegrationStatus.GrafanaCheck
+    ) -> [IntegrationStatus] {
+        var list: [IntegrationStatus] = []
+        if t3Installed || !rexEnabled {
+            list.append(.t3(installed: t3Installed, reachable: t3Reachable, control: t3Control))
+        }
+        if rexEnabled {
+            list.append(.rex(installed: rexInstalled, enabled: true, reachable: rexReachable))
+        }
+        list.append(.linear(configured: linearConfigured, needed: linearNeeded,
+                            syncing: linearSyncing, error: linearError, syncedAt: linearSyncedAt))
+        list.append(.grafana(grafana))
+        return list
+    }
+
+    private var showsRexOffer: Bool {
+        Self.showsRexDetectedOffer(t3Installed: T3Client.isInstalled, rexEnabled: rexEnabled, rexInstalled: rexInstalled)
+    }
 
     private var statuses: [IntegrationStatus] {
-        [.t3(installed: T3Client.isInstalled, reachable: agents.t3Reachable, control: agents.t3Control),
-         .linear(configured: linear.isConfigured, needed: !store.boardIDs(linked: true).isEmpty,
-                 syncing: linear.isSyncing, error: linear.lastError, syncedAt: linear.lastSyncedAt),
-         .grafana(grafana)]
+        Self.buildStatuses(
+            t3Installed: T3Client.isInstalled,
+            t3Reachable: agents.t3Reachable,
+            t3Control: agents.t3Control,
+            rexEnabled: rexEnabled,
+            rexInstalled: rexInstalled,
+            rexReachable: agents.rexReachable,
+            linearConfigured: linear.isConfigured,
+            linearNeeded: !store.boardIDs(linked: true).isEmpty,
+            linearSyncing: linear.isSyncing,
+            linearError: linear.lastError,
+            linearSyncedAt: linear.lastSyncedAt,
+            grafana: grafana
+        )
     }
 
     var body: some View {
@@ -22,34 +72,69 @@ struct IntegrationsFooter: View {
         let summary = IntegrationStatus.summary(all)
         VStack(spacing: 0) {
             Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
-            Button { showing.toggle() } label: {
-                HStack(spacing: 7) {
-                    IntegrationDot(level: summary.level)
-                    Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
-                        .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
+            if showsRexOffer {
+                Button(action: onOpenRexOnboarding) {
+                    HStack(spacing: 7) {
+                        Circle().fill(Theme.accent).frame(width: 7, height: 7)
+                        Text("Rex detected · Enable Rex Runtime…")
+                            .font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(Theme.sidebarText)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help("Integrations")
-            .padding(6)
-            .popover(isPresented: $showing, arrowEdge: .top) {
-                IntegrationsPopover(statuses: all) { showing = false }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help("Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions.")
+                .accessibilityLabel("Rex detected. Enable Rex Runtime.")
+                .padding(6)
+            } else {
+                Button { showing.toggle() } label: {
+                    HStack(spacing: 7) {
+                        IntegrationDot(level: summary.level)
+                        Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                            .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help("Integrations")
+                .padding(6)
+                .popover(isPresented: $showing, arrowEdge: .top) {
+                    IntegrationsPopover(statuses: all, onEnableRex: {
+                        showing = false
+                        onOpenRexOnboarding()
+                    }) { showing = false }
+                }
             }
         }
         .background(Theme.sidebar)
-        // At launch, each time the popover opens or closes, and now and then so an old failure doesn't stick.
-        .task(id: showing) {
+        // At launch, each time the popover opens or closes, and when rexEnabled toggles.
+        .task(id: "\(showing)-\(rexEnabled)") {
+            // Never probe Rex filesystem when T3 is installed and Rex is disabled (`D1`).
+            if !T3Client.isInstalled || rexEnabled {
+                rexInstalled = await Task.detached { TrustedBinaryLocator.locateRex() != nil }.value
+            } else {
+                rexInstalled = false
+            }
             while !Task.isCancelled {
-                async let t3: Void = agents.refreshT3Control()
+                if T3Client.isInstalled || !rexEnabled {
+                    await agents.refreshT3Control()
+                }
+                if rexEnabled {
+                    await agents.refreshRexReachability()
+                }
                 await checkGrafana()
-                await t3
                 try? await Task.sleep(for: .seconds(5 * 60))
             }
         }
@@ -89,6 +174,7 @@ private struct IntegrationDot: View {
 
 private struct IntegrationsPopover: View {
     var statuses: [IntegrationStatus]
+    var onEnableRex: () -> Void = {}
     var close: () -> Void
 
     @Environment(LinearSync.self) private var linear
@@ -151,6 +237,8 @@ private struct IntegrationsPopover: View {
                 connectError = await agents.connectT3()
                 connecting = false
             }
+        case .enableRex:
+            onEnableRex()
         case .syncLinear:
             guard !ClawbanApp.isDemo else { return }
             Task { await linear.syncAll() }

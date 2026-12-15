@@ -573,9 +573,29 @@ final class AgentMonitor {
     /// Settle (file away as done) or unsettle the card's T3 thread. Returns an error message, or nil on success.
     /// Unsettling a settled thread moves the card back to In Progress (like an unsettle in T3); `why` is the move's
     /// reason. When the user asks, Clawban connects to T3 first if it isn't; for an agent (`byUser` false) it doesn't.
+    /// Active Rex runtime when enabled, nil when Rex is disabled (`D1`).
+    var rexRuntime: RexRuntime? {
+        runtimes.runtime(for: .rex) as? RexRuntime
+    }
+
+    /// Read-only (`--autostart=false`) Rex reachability probe for `IntegrationsFooter` so Rex status resolves
+    /// even when there are 0 active Rex cards. Strict D1 no-op when Rex is disabled.
+    func refreshRexReachability() async {
+        guard !ClawbanApp.isDemo, !ClawbanApp.isTesting, let rexRT = rexRuntime else {
+            if !RuntimeRegistry.rexEnabled() { rexReachable = nil }
+            return
+        }
+        do {
+            _ = try await rexRT.rexClient.listSessions()
+            rexReachable = true
+        } catch {
+            rexReachable = false
+        }
+    }
+
     @discardableResult
     func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true,
-                    removeWorktree: Bool = false) async -> String? {
+                    removeWorktree: Bool = false, keepForks: Bool = false) async -> String? {
         guard let old = store.card(cardID)?.agent else { return "This card has no agent thread." }
         bumpRefreshGeneration(for: cardID)
         if old.effectiveRuntime == .rex {
@@ -591,7 +611,11 @@ final class AgentMonitor {
             }
             let threadID = old.threadID
             do {
-                try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
+                if let rexRT = runtime as? RexRuntime {
+                    try await rexRT.settle(agent: old, settled: true, removeWorktree: removeWorktree, keepForks: keepForks)
+                } else {
+                    try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
+                }
                 bumpRefreshGeneration(for: cardID)
                 if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
                     agent.settled = true

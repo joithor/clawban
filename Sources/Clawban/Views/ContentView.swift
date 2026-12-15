@@ -5,7 +5,11 @@ struct ContentView: View {
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
+    @AppStorage("rexOnboardingBannerDismissed") private var rexBannerDismissed = false
     @State private var showingNewBoard = false
+    @State private var showingRexOnboarding = false
+    @State private var rexInstalled = false
     @State private var editingBoard: Board?
     /// New Board for a suggested mate, filled in.
     @State private var prefillBoard: BoardPrefill?
@@ -20,21 +24,45 @@ struct ContentView: View {
     var body: some View {
         @Bindable var store = store
         NavigationSplitView {
-            SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard)
+            SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard,
+                        onOpenRexOnboarding: { showingRexOnboarding = true })
                 .environment(suggestedMates)
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
             if let board = store.board(store.selectedBoardID) {
-                // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.
-                BoardView(board: board, editingBoard: $editingBoard)
-                    .modifier(DetailHeaderBackground())
+                VStack(spacing: 0) {
+                    if Self.showsSeededRexBanner(board: board, t3Installed: T3Client.isInstalled,
+                                                 rexEnabled: rexEnabled, dismissed: rexBannerDismissed,
+                                                 rexInstalled: rexInstalled) {
+                        Banner(
+                            text: "Rex detected on this Mac — enable Rex Runtime to launch and import active Rex sessions.",
+                            symbol: "terminal.fill",
+                            tint: Theme.accent,
+                            actionTitle: "Enable Rex…",
+                            onAction: { showingRexOnboarding = true },
+                            onDismiss: { rexBannerDismissed = true }
+                        )
+                    }
+                    // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.
+                    BoardView(board: board, editingBoard: $editingBoard)
+                        .modifier(DetailHeaderBackground())
+                }
             } else {
+                let offerRex = !T3Client.isInstalled && rexInstalled
                 ContentUnavailableView {
-                    Label("No board", systemImage: "rectangle.3.group")
+                    Label("No board", systemImage: offerRex ? "terminal" : "rectangle.3.group")
                 } description: {
-                    Text("Make a board for chores, or link one to a Linear project.")
+                    Text(offerRex
+                         ? "Enable Rex Runtime to import active Rex sessions into a \"Rex Sessions\" board, or create a board."
+                         : "Make a board for chores, or link one to a Linear project.")
                 } actions: {
+                    if offerRex {
+                        Button(rexEnabled ? "Import Active Rex Sessions…" : "Use Rex Runtime…") {
+                            showingRexOnboarding = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     Button("New Board…") { showingNewBoard = true }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -61,6 +89,9 @@ struct ContentView: View {
         .sheet(isPresented: $showingAgentSearch, onDismiss: { searchSeed = "" }) {
             AgentSearchSheet(initialQuery: searchSeed)
         }
+        .sheet(isPresented: $showingRexOnboarding) {
+            RexImportSheet(boardID: nil, onboardingMode: true)
+        }
         .background { PastedLinkRouter(store: store) { text in
             guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch else { return }
             searchSeed = text
@@ -74,6 +105,11 @@ struct ContentView: View {
                 AgentSearchRequest.pending = false
                 showingAgentSearch = true
             }
+        }
+        .task(id: rexEnabled) {
+            // Only probe Rex installation on T3-absent Macs so T3-only users incur zero filesystem probes (`D1`).
+            guard !T3Client.isInstalled else { rexInstalled = false; return }
+            rexInstalled = await Task.detached { TrustedBinaryLocator.locateRex() != nil }.value
         }
         .onDisappear { AgentSearchRequest.mainWindowShown = false }
         .onReceive(NotificationCenter.default.publisher(for: .findAgent)) { _ in
@@ -89,6 +125,13 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
         }
+    }
+
+    /// True ONLY on T3-absent Macs when Rex is installed, not yet enabled, not dismissed, and viewing seeded unlinked `"Chores"`.
+    static func showsSeededRexBanner(board: Board, t3Installed: Bool, rexEnabled: Bool,
+                                     dismissed: Bool, rexInstalled: Bool) -> Bool {
+        !t3Installed && !rexEnabled && !dismissed && rexInstalled
+            && board.name == "Chores" && !board.hasAgentWorkspace && !board.isLinear
     }
 }
 
@@ -170,11 +213,13 @@ struct AgentRow: View {
                     if store.agentGroup(card) == .recentlyFinished {
                         Spacer(minLength: 2)
                         Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                            .help("Finished since you last opened it in T3")
+                            .help(card.agent?.effectiveRuntime == .rex
+                                  ? "Finished since you last opened it in Rex"
+                                  : "Finished since you last opened it in T3")
                     }
                     if let status = reviewStatus(card) {
                         Spacer(minLength: 2)
-                        ReviewStatusIndicators(status: status)
+                        ReviewStatusIndicators(status: status, runtime: card.agent?.effectiveRuntime ?? .t3)
                     }
                 }
                 // The whole row is the button, not just the icon and text.
@@ -192,8 +237,10 @@ struct AgentRow: View {
         .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .contextMenu {
-            if let link = card.agent?.link {
-                Button("Open in T3 Code") { T3Client.open(link: link) }
+            if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+                Button(agent.effectiveRuntime == .rex ? "Open in Rex" : "Open in T3 Code") {
+                    Self.open(card, store: store)
+                }
             }
             Button("Show on Board in Clawban") {
                 store.selectedBoardID = card.boardID
@@ -206,14 +253,10 @@ struct AgentRow: View {
         }
     }
 
-    /// Open the agent's thread in T3 Code, or show its card when it has no thread link.
+    /// Open the agent via AgentOpener (T3 or Rex), or show its card when it has no open target.
     static func open(_ card: Card, store: AppStore) {
-        if card.agent?.hasUnreadFinish() == true { store.markFinishRead(cardID: card.id) }
-        if let link = card.agent?.link {
-            T3Client.open(link: link)
-        } else {
-            store.selectedBoardID = card.boardID
-            store.selectedCardID = card.id
+        Task { @MainActor in
+            _ = await AgentOpener.open(card: card, store: store)
         }
     }
 
@@ -224,14 +267,16 @@ struct AgentRow: View {
     }
 
     private func agentHelp(_ card: Card) -> String {
-        let action = card.agent?.link == nil ? "Show on the board"
-            : "Open in T3 Code (right-click to show it on the board)"
+        let canOpen = card.agent.map(AgentOpener.canOpen(agent:)) == true
+        let runtimeName = card.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
+        let action = !canOpen ? "Show on the board"
+            : "Open in \(runtimeName) (right-click to show it on the board)"
         if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
         if store.hasFailedAgent(card) {
             return "\(card.agent?.failure ?? T3Failures.genericMessage)\n\(action) to Retry there"
         }
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
-        return "T3: Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
+        return "\(card.agent?.effectiveRuntime == .rex ? "Rex" : "T3"): Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
     }
 }
 
@@ -273,7 +318,7 @@ struct BoardRow: View {
                 Spacer(minLength: 4)
                 if board.mate != nil {
                     Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help("This board has a mate T3 thread")
+                        .help(board.mate?.effectiveRuntime == .rex ? "This board has a Rex mate" : "This board has a mate T3 thread")
                 }
                 if board.linear?.lastSyncError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
@@ -349,6 +394,7 @@ struct SidebarView: View {
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
     @Binding var prefillBoard: BoardPrefill?
+    var onOpenRexOnboarding: () -> Void = {}
     @AppStorage(SuggestedMates.collapsedKey) private var suggestionsCollapsed = false
     @State private var confirmDelete: Board?
     /// The board whose Complete Board… or Reopen Board… waits for confirmation.
@@ -374,7 +420,7 @@ struct SidebarView: View {
         .scrollIndicators(.automatic)
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { IntegrationsFooter() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { IntegrationsFooter(onOpenRexOnboarding: onOpenRexOnboarding) }
         // Rows scroll out of sight below the window buttons, not behind them.
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)

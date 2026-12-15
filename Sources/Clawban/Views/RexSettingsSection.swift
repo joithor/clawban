@@ -162,7 +162,7 @@ struct RexSettingsSection: View {
                 }
             }
         } header: {
-            Text("Rex Runtime")
+            Text("Rex Runtime").id(IntegrationStatus.Kind.rex)
         }
         .task(id: rexEnabled) {
             guard rexEnabled else {

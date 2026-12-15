@@ -196,10 +196,30 @@ final class RuntimeRegistry: @unchecked Sendable {
     }
 }
 
-/// Unified opener across T3 and Rex agents. PR 6 wires all 15 runtime-routed UI open sites here.
+/// Unified opener across T3 and Rex agents. All 15 runtime-routed UI open sites dispatch here.
 enum AgentOpener {
-    /// Pluggable Rex focus hook wired by `RexClient` in PR 3 / PR 6. Returns an actionable warning banner if needed.
+    /// Pluggable Rex focus hook wired by `RexClient` in `ClawbanApp`. Returns an actionable warning banner if needed.
     @MainActor static var rexFocusHandler: (@Sendable (_ sessionID: String, _ blockID: String) async -> String?)? = nil
+    /// Pluggable T3 opener (defaults to `T3Client.open`, replaceable in unit tests).
+    @MainActor static var t3OpenHandler: (@MainActor (_ link: String) -> Void) = { T3Client.open(link: $0) }
+
+    static func canOpen(agent: CardAgent) -> Bool {
+        switch agent.effectiveRuntime {
+        case .t3: agent.link?.isEmpty == false
+        case .rex: agent.rex != nil
+        }
+    }
+
+    static func canOpen(mate: MateLink, fallbackLink: String? = nil) -> Bool {
+        switch mate.effectiveRuntime {
+        case .t3: (fallbackLink ?? mate.link)?.isEmpty == false
+        case .rex: mate.rex != nil
+        }
+    }
+
+    static func openLabel(for runtime: AgentRuntimeKind) -> String {
+        runtime == .rex ? "Open in Rex" : "Open in T3"
+    }
 
     @MainActor
     @discardableResult
@@ -207,13 +227,63 @@ enum AgentOpener {
         switch agent.effectiveRuntime {
         case .t3:
             if let link = agent.link, !link.isEmpty {
-                T3Client.open(link: link)
+                t3OpenHandler(link)
             }
             return nil
         case .rex:
             guard let rex = agent.rex else { return "Missing Rex session coordinates for this agent." }
             return await openRex(sessionID: rex.sessionID, blockID: rex.blockID)
         }
+    }
+
+    /// Opens a card's agent (T3 thread or Rex pane), clears unread finish state, and surfaces any Remote Control
+    /// warning on `store.notice`. Falls back to selecting the card on its board if no open coordinates exist.
+    @MainActor
+    @discardableResult
+    static func open(card: Card, store: AppStore) async -> String? {
+        if card.agent?.hasUnreadFinish() == true {
+            store.markFinishRead(cardID: card.id)
+        }
+        guard let agent = card.agent, canOpen(agent: agent) else {
+            store.selectedBoardID = card.boardID
+            store.selectedCardID = card.id
+            return nil
+        }
+        let warning = await open(agent: agent)
+        if let warning, !warning.isEmpty {
+            store.notice = warning
+        }
+        return warning
+    }
+
+    /// Opens a board's mate or minion (T3 thread or Rex pane) and surfaces any warning to `store?.notice`.
+    @MainActor
+    @discardableResult
+    static func open(mate: MateLink, fallbackLink: String? = nil, store: AppStore? = nil) async -> String? {
+        switch mate.effectiveRuntime {
+        case .t3:
+            if let link = fallbackLink ?? mate.link, !link.isEmpty {
+                t3OpenHandler(link)
+            }
+            return nil
+        case .rex:
+            guard let rex = mate.rex else {
+                let msg = "Missing Rex session coordinates for this mate."
+                store?.notice = msg
+                return msg
+            }
+            let warning = await openRex(sessionID: rex.sessionID, blockID: rex.blockID)
+            if let warning, !warning.isEmpty {
+                store?.notice = warning
+            }
+            return warning
+        }
+    }
+
+    @MainActor
+    static func openT3Link(_ link: String) {
+        guard !link.isEmpty else { return }
+        t3OpenHandler(link)
     }
 
     @MainActor

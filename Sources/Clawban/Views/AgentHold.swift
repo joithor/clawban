@@ -24,8 +24,9 @@ enum AgentHold {
         let next = nextColumn.map { "Moves to \($0) when it finishes." } ?? "Ready for you when it finishes."
         let prs = agent.pullRequests.filter { $0.state == "open" }.map { PRLogic.numberLabel($0.number) }
         if agent.status.isActive {
-            let because = prs.isEmpty ? "the agent is running in T3."
-                : "the agent is still running in T3, though "
+            let whereRunning = agent.effectiveRuntime == .rex ? "Rex" : "T3"
+            let because = prs.isEmpty ? "the agent is running in \(whereRunning)."
+                : "the agent is still running in \(whereRunning), though "
                     + (prs.count > 1 ? "PRs \(prs.joined(separator: ", ")) are" : "PR \(prs[0]) is") + " open."
             return Reason(text: "Agent working", help: "\(stays): \(because) \(next)", running: true)
         }

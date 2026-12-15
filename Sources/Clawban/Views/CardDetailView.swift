@@ -16,9 +16,12 @@ struct CardDetailView: View {
     @State private var ticketError: String?
     @State private var replyExpanded = false
     @State private var settleError: String?
+    @State private var settlingAction = false
     @State private var showingDuePicker = false
     @State private var showingNotes = false
     @State private var showingStartOptions = false
+    @State private var rexRepoError: String?
+    @State private var localRepos: [LocalRepo] = []
 
     static let width: CGFloat = 340
 
@@ -32,6 +35,7 @@ struct CardDetailView: View {
             }
             .padding(12)
             .frame(width: Self.width)
+            .onAppear { localRepos = LocalRepoDefaults.load() }
         } else {
             Color.clear.frame(width: 1, height: 1)
         }
@@ -59,7 +63,9 @@ struct CardDetailView: View {
                 .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
                 .lineLimit(1...3)
-            Button { MenuChoice.popUp(moreChoices(card, board)) } label: {
+            Menu {
+                cardMenuItems(card, board)
+            } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.textDim)
@@ -67,59 +73,96 @@ struct CardDetailView: View {
                     .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .help("More: hands-off, settle, detach, PR labels, delete…")
+            .accessibilityLabel("Card actions")
         }
     }
 
-    /// Everything that isn't the chat, status, priority or due date.
-    private func moreChoices(_ card: Card, _ board: Board) -> [MenuChoice] {
-        var out: [MenuChoice] = []
+    @ViewBuilder
+    private func cardMenuItems(_ card: Card, _ board: Board) -> some View {
         let id = card.id
         if let a = card.agent {
-            out.append(MenuChoice(title: "Refresh status") { Task { await agents.refresh(cardID: id) } })
+            Button("Refresh status") { Task { await agents.refresh(cardID: id) } }
             if let path = a.worktreePath {
-                out.append(MenuChoice(title: "Reveal worktree") {
+                Button("Reveal worktree") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                })
+                }
             }
-            if a.isSettled || !a.status.isActive {
-                out.append(MenuChoice(title: a.isSettled ? "Unsettle thread" : "Settle thread") {
+            if a.effectiveRuntime == .rex {
+                if !a.isSettled && !a.status.isActive {
+                    Button("Settle pane") {
+                        Task { await settleRex(cardID: id, removeWorktree: false, keepForks: false) }
+                    }
+                    if a.worktreePath != nil, a.rex?.worktreeKind != .none {
+                        Button("Settle pane & remove worktree") {
+                            Task { await settleRex(cardID: id, removeWorktree: true, keepForks: false) }
+                        }
+                    }
+                }
+            } else if a.isSettled || !a.status.isActive {
+                Button(a.isSettled ? "Unsettle thread" : "Settle thread") {
                     Task { settleError = await agents.setSettled(!a.isSettled, cardID: id) }
-                })
+                }
             }
-            if AppStore.effectiveT3(card, board)?.autoMoveCards == true {
-                out.append(MenuChoice(title: "Auto-move with agent", checked: card.movesWithAgent) {
-                    store.setAutoMove(!card.movesWithAgent, cardID: id)
-                })
+            if Self.boardAllowsAutoMove(card: card, board: board) {
+                Toggle("Auto-move with agent", isOn: Binding(
+                    get: { card.movesWithAgent },
+                    set: { store.setAutoMove($0, cardID: id) }
+                ))
             }
-            out.append(MenuChoice(title: "Detach thread") { agents.detach(cardID: id) })
+            Button(a.effectiveRuntime == .rex ? "Detach pane" : "Detach thread") { agents.detach(cardID: id) }
+            Divider()
         }
-        out.append(MenuChoice(title: "Hands-off: the mate leaves this card alone", checked: card.isHandsOff) {
-            var c = card
-            c.mateHandsOff = card.isHandsOff ? nil : true
-            store.updateCard(c)
-        })
-        if card.agent != nil || AppStore.effectiveT3(card, board) != nil {
-            out.append(MenuChoice(title: "PR labels…") {
+        Toggle("Hands-off: the mate leaves this card alone", isOn: Binding(
+            get: { card.isHandsOff },
+            set: { on in
+                var c = card
+                c.mateHandsOff = on ? true : nil
+                store.updateCard(c)
+            }
+        ))
+        if card.agent != nil || AppStore.effectiveWorkspaceRoot(card, board) != nil {
+            Button("PR labels…") {
                 close()
                 NotificationCenter.default.post(name: .editCardPRLabels, object: id)
-            })
+            }
         }
         if card.canLinkLinearIssue {
-            out.append(MenuChoice(title: "Link Linear ticket…") {
+            Button("Link Linear ticket…") {
                 close()
                 NotificationCenter.default.post(name: .linkLinearIssue, object: id)
-            })
+            }
         }
         if board.isLinear, card.linearIssue == nil, card.isLocalOnly {
-            out.append(MenuChoice(title: "Create Linear ticket") { store.createLinearTicket(for: id) })
+            Button("Create Linear ticket") { store.createLinearTicket(for: id) }
         }
-        out.append(MenuChoice(title: card.linear != nil ? "Delete card (archives the Linear issue)" : "Delete card") {
+        Divider()
+        Button(card.linear != nil ? "Delete card (archives the Linear issue)" : "Delete card", role: .destructive) {
             close()
             store.deleteCard(id)
-        })
-        return out
+        }
+    }
+
+    static func boardAllowsAutoMove(card: Card, board: Board) -> Bool {
+        let target = card.effectiveRuntime ?? board.effectiveRuntime
+        if target == .rex {
+            return (card.rex ?? board.rex)?.autoMoveCards == true
+        }
+        return AppStore.effectiveT3(card, board)?.autoMoveCards == true
+    }
+
+    static func isForkRefusalError(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("keep-forks") || lower.contains("fork")
+    }
+
+    private func settleRex(cardID: UUID, removeWorktree: Bool, keepForks: Bool) async {
+        settlingAction = true
+        defer { settlingAction = false }
+        settleError = await agents.setSettled(true, cardID: cardID, removeWorktree: removeWorktree, keepForks: keepForks)
     }
 
     // MARK: Agent
@@ -127,34 +170,88 @@ struct CardDetailView: View {
     @ViewBuilder
     private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board) -> some View {
         let yourTurn = board.awaitsUser(card)
+        let isRex = a.effectiveRuntime == .rex
         HStack(spacing: 8) {
             Button {
-                T3Client.open(link: a.link)
+                let store = store
+                Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                 close()
             } label: {
-                Label("Open agent chat", systemImage: "bubble.left.and.text.bubble.right.fill")
+                Label(isRex ? "Open in Rex" : "Open agent chat",
+                      systemImage: isRex ? "terminal.fill" : "bubble.left.and.text.bubble.right.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(CardButtonStyle(prominent: true))
             .keyboardShortcut(.defaultAction)
-            .help("Open this card's thread in T3 Code (Return)")
+            .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
+            .accessibilityLabel(isRex ? "Open in Rex" : "Open agent chat")
             AgentPill(agent: a, awaitingUser: yourTurn)
         }
-        if a.needsInput, a.waitingRequest != nil {
-            // The approval, question or secret the agent waits on, answerable right here.
+        if isRex, let rex = a.rex {
+            HStack(spacing: 6) {
+                Chip(text: rex.cli.rawValue, mono: true)
+                Chip(text: rex.blockID, mono: true)
+                Spacer(minLength: 0)
+                if let updated = a.updatedAt {
+                    TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                        let secs = Int(ctx.date.timeIntervalSince(updated))
+                        Text(secs < 60 ? "Live status · updated <1m ago"
+                             : "Live status · updated \(updated.formatted(.relative(presentation: .named)))")
+                            .font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                    }
+                }
+            }
+        }
+        if !isRex, a.needsInput, a.waitingRequest != nil {
+            // The approval, question or secret the T3 agent waits on, answerable right here.
             ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
                                onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+        }
+        if isRex, a.needsInput {
+            HStack(spacing: 8) {
+                Label(a.waitingRequest ?? "Waiting for your input in Rex", systemImage: "hand.raised.fill")
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button("Open in Rex") {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                    close()
+                }
+                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .accessibilityLabel("Open waiting agent in Rex")
+            }
+            .padding(8)
+            .background(Theme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
         }
         if yourTurn {
             Text("Finished without a PR — your turn.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
         }
-        if a.status == .failed {
-            Label(a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage, systemImage: "xmark.octagon.fill")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.red)
-                .lineLimit(3)
-                .textSelection(.enabled)
+        if a.status == .failed || (isRex && a.status == .missing) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(a.status == .missing ? "Rex pane no longer exists."
+                      : (a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage),
+                      systemImage: "xmark.octagon.fill")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.red)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                if isRex {
+                    HStack(spacing: 6) {
+                        Button("Detach pane") { agents.detach(cardID: card.id) }
+                            .buttonStyle(CardButtonStyle())
+                        if (card.rex ?? board.rex) != nil {
+                            Button("Restart in Rex") {
+                                agents.detach(cardID: card.id)
+                                Task { await agents.startAgent(cardID: card.id) }
+                            }
+                            .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                        }
+                    }
+                }
+            }
         }
         if !a.pullRequests.isEmpty { PullRequestList(pullRequests: a.pullRequests) }
         if let msg = a.lastMessage, !msg.isEmpty {
@@ -167,7 +264,38 @@ struct CardDetailView: View {
                 .help("Latest reply — click to \(replyExpanded ? "collapse" : "expand")")
         }
         if let settleError {
-            Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
+                if isRex {
+                    FlowLayout(spacing: 6) {
+                        if Self.isForkRefusalError(settleError) {
+                            Button("Delete with --keep-forks") {
+                                Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: true) }
+                            }
+                            .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                            .disabled(settlingAction)
+                        }
+                        if a.worktreePath != nil, a.rex?.worktreeKind != .none {
+                            Button("Retry worktree removal") {
+                                Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: false) }
+                            }
+                            .buttonStyle(CardButtonStyle())
+                            .disabled(settlingAction)
+                            Button("Settle pane only") {
+                                Task { await settleRex(cardID: card.id, removeWorktree: false, keepForks: false) }
+                            }
+                            .buttonStyle(CardButtonStyle())
+                            .disabled(settlingAction)
+                        }
+                        Button("Detach anyway") {
+                            agents.detach(cardID: card.id)
+                            self.settleError = nil
+                        }
+                        .buttonStyle(CardButtonStyle())
+                        .disabled(settlingAction)
+                    }
+                }
+            }
         }
     }
 
@@ -175,6 +303,126 @@ struct CardDetailView: View {
 
     @ViewBuilder
     private func startBlock(_ card: Card, _ board: Board) -> some View {
+        let runtime = card.rex != nil ? .rex : (card.t3 != nil ? .t3 : RuntimeRegistry.interactiveRuntime(for: board))
+        if runtime == .rex {
+            rexStartBlock(card, board)
+        } else {
+            t3StartBlock(card, board)
+        }
+    }
+
+    @ViewBuilder
+    private func rexStartBlock(_ card: Card, _ board: Board) -> some View {
+        let rex = card.rex ?? board.rex
+        let ticket = card.linearIssue
+        let fromTicket = ticket != nil && useTicketPrompt
+        if rex == nil {
+            HStack(spacing: 6) {
+                Menu {
+                    if localRepos.isEmpty {
+                        Text("No registered local repositories")
+                    } else {
+                        ForEach(localRepos) { repo in
+                            Button("\(repo.title) — \(T3ProjectPicker.abbreviate(repo.repoPath))") {
+                                set(\.rex, RexWorkspaceLink(repoPath: repo.repoPath, repoTitle: repo.title,
+                                                            baseBranch: repo.defaultBranch, useClove: repo.isCloveInitialized))
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Choose folder…") { pickRexFolderForCard() }
+                } label: {
+                    HStack(spacing: 6) {
+                        RexLogo(size: 13)
+                        Text("Choose a Rex repo…").foregroundStyle(Theme.amber)
+                        MenuChevron()
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .buttonStyle(CardButtonStyle())
+                .accessibilityLabel("Choose Rex repository for card")
+            }
+        }
+        if let rexRepoError {
+            Text(rexRepoError).font(.system(size: 11)).foregroundStyle(Theme.red)
+        }
+        if fetchingTicket || agents.startingCardIDs.contains(card.id) {
+            HStack(spacing: 6) {
+                Spinner(color: Theme.indigo)
+                Text(fetchingTicket ? "Fetching \(ticket?.identifier ?? "the ticket")…" : "Starting Rex pane…")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Button {
+                    if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
+                        let extra = extraInstructions
+                        Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+                    }
+                } label: {
+                    Label("Start in Rex", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CardButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(rex == nil || (fromTicket && linear.client == nil))
+                .help(rex == nil ? "Pick a local git repository first."
+                      : fromTicket && linear.client == nil ? "Connect Linear in Settings to fetch the ticket."
+                      : fromTicket ? "Starts a Rex pane with the Linear ticket as the prompt." : "Starts a Rex pane with the card as the prompt.")
+                .accessibilityLabel("Start agent in Rex")
+                Button { showingStartOptions.toggle() } label: {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .buttonStyle(CardButtonStyle())
+                .help("Start options")
+                .accessibilityLabel("Start options")
+            }
+        }
+        if showingStartOptions {
+            TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
+                .lineLimit(1...4)
+                .panelField()
+            Toggle("New worktree off \(rex?.baseBranch ?? "main")",
+                   isOn: Binding(get: { useWorktree ?? rex?.usesWorktrees ?? true }, set: { useWorktree = $0 }))
+                .toggleStyle(.checkbox).font(.system(size: 12))
+            if ticket != nil {
+                Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)
+                    .toggleStyle(.checkbox).font(.system(size: 12)).disabled(fetchingTicket)
+            }
+        }
+        if let ticketError {
+            Label(ticketError, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+    }
+
+    private func pickRexFolderForCard() {
+        rexRepoError = nil
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose Repository"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.path
+        Task {
+            let cloveRepos = await LocalRepoDefaults.cloveInitializedRepos()
+            let res: Result<LocalRepo, Error> = await Task.detached {
+                Result { try LocalRepoDefaults.register(folderPath: path, cloveRepos: cloveRepos) }
+            }.value
+            switch res {
+            case .success(let repo):
+                localRepos = LocalRepoDefaults.load()
+                set(\.rex, RexWorkspaceLink(repoPath: repo.repoPath, repoTitle: repo.title,
+                                            baseBranch: repo.defaultBranch, useClove: repo.isCloveInitialized))
+            case .failure(let err):
+                rexRepoError = err.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func t3StartBlock(_ card: Card, _ board: Board) -> some View {
         let t3 = AppStore.effectiveT3(card, board)
         if t3 == nil && !T3Client.isInstalled {
             Text("T3 Code isn't installed (~/.t3/bin/t3).").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)

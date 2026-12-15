@@ -38,7 +38,8 @@ struct AgentSearchSheet: View {
             .panelField(focused: fieldFocused)
             list(results, current: current)
             HStack(spacing: 8) {
-                Text("↩ open in T3 Code · ⌘↩ show on board · esc close")
+                let openName = current?.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
+                Text("↩ open in \(openName) · ⌘↩ show on board · esc close")
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Close") { dismiss() }
@@ -49,7 +50,8 @@ struct AgentSearchSheet: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(current == nil)
                 Button { if let current { openThread(current) } } label: {
-                    Label("Open in T3", systemImage: "arrow.up.forward.app")
+                    Label(AgentOpener.openLabel(for: current?.agent?.effectiveRuntime ?? .t3),
+                          systemImage: "arrow.up.forward.app")
                 }
                 .buttonStyle(CardButtonStyle(prominent: true))
                 .disabled(current == nil)
@@ -112,8 +114,9 @@ struct AgentSearchSheet: View {
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { openThread(card) }
             .exclusively(before: TapGesture().onEnded { self.highlighted = card.id }))
-        .help(card.agent?.link == nil ? "Double-click or press Return to show it on the board"
-              : "Double-click or press Return to open in T3 Code · ⌘Return shows it on the board")
+        .help(card.agent.map(AgentOpener.canOpen(agent:)) != true
+              ? "Double-click or press Return to show it on the board"
+              : "Double-click or press Return to open in \(card.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code") · ⌘Return shows it on the board")
     }
 
     private func move(_ by: Int, in results: [Card]) {
@@ -122,10 +125,11 @@ struct AgentSearchSheet: View {
         highlighted = results[min(max(i + by, 0), results.count - 1)].id
     }
 
-    /// Like the sidebar: open the thread in T3 Code, or show the card when there's no link.
+    /// Like the sidebar: open the agent via AgentOpener (T3 or Rex), or show the card when it cannot open directly.
     private func openThread(_ card: Card) {
-        if let link = card.agent?.link {
-            T3Client.open(link: link)
+        if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+            let store = store
+            Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
             dismiss()
         } else {
             showOnBoard(card)
