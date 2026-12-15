@@ -57,12 +57,9 @@ struct LinkLinearIssueSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Link Linear Ticket", systemImage: "link")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            if let card {
-                Text("For “\(card.title)”").font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(2)
-            }
+            SheetHeader(title: "Link Linear Ticket", systemImage: "link",
+                        subtitle: card.map { "Attach a Linear ticket to “\($0.title)”. Search by title, or paste the ticket's ID or link." }
+                            ?? "Attach a Linear ticket to this card.")
             if linear.client == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Connect Linear in Settings to link tickets.")

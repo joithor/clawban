@@ -969,10 +969,10 @@ struct ThreadPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Use an existing T3 thread as mate").font(.headline)
-            if let t3 = board.t3 {
-                Text("Threads in \(t3.projectTitle), newest first.").font(.caption).foregroundStyle(.secondary)
-            }
+            SheetHeader(title: "Choose a Mate Thread", systemImage: "sailboat",
+                        subtitle: "Make one of your T3 threads"
+                            + (board.t3.map { " in \($0.projectTitle)" } ?? "")
+                            + " this board's mate. Newest first.")
             Group {
                 if loading {
                     HStack { Spinner(); Text("Loading threads…").foregroundStyle(.secondary) }

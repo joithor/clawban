@@ -76,6 +76,15 @@ struct BoardSettingsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            SheetHeader(title: isNew ? "New Board" : "Board Settings",
+                        systemImage: isNew ? "plus.rectangle.on.rectangle" : "slider.horizontal.3",
+                        subtitle: isNew
+                            ? "A board is a set of columns with cards in them. You can hand any card to a coding agent "
+                                + "and the board tracks its progress."
+                            : "Change how “\(existing?.name ?? "")” looks and how agents work on its cards.")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
             Form {
                 Section {
                     TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
@@ -315,6 +324,8 @@ struct BoardSettingsSheet: View {
                 .disabled(teamID == nil)
                 if loadingLinear { ProgressView().controlSize(.small) }
                 if let linearError { Text(linearError).foregroundStyle(.red).font(.caption) }
+                Text("The board shows this team's issues. Pick a project to only show that project's issues.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -334,6 +345,8 @@ struct BoardSettingsSheet: View {
     private var t3Section: some View {
         Section("Agents (T3 Code)") {
             Toggle("Hand cards to T3 Code agents", isOn: $useT3)
+            Text("Lets a card start a coding agent in T3 Code. Each agent works on its own branch of the repo you pick here.")
+                .font(.caption).foregroundStyle(.secondary)
             if useT3 {
                 if t3Projects.isEmpty {
                     Text(T3Client.isInstalled

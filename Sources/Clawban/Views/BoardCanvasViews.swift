@@ -78,13 +78,9 @@ struct LinkCanvasSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Link Canvas", systemImage: "rectangle.on.rectangle")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            Text("A Vitalize canvas that tracks this board. It shows in the toolbar and the stats bar, and the mate "
-                 + "and the board's agents are told about it so they can read and update it.")
-                .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
+            SheetHeader(title: "Link Canvas", systemImage: "rectangle.on.rectangle",
+                        subtitle: "Paste a Vitalize canvas to use as this board's status page. It shows in the toolbar "
+                            + "and the stats bar, and the board's agents can read and update it.")
             TextField("https://studio.vitalize.build/c/…", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)

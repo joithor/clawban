@@ -23,6 +23,8 @@ struct AgentSearchSheet: View {
         let results = results
         let current = current(in: results)
         VStack(alignment: .leading, spacing: 10) {
+            SheetHeader(title: "Find an Agent", systemImage: "magnifyingglass",
+                        subtitle: "Jump to any card with an agent, on any board.")
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
                 TextField("Find an agent by title, Linear id, board, PR number or PR URL", text: $query)

@@ -24,12 +24,9 @@ struct ThreadSwitchSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Switch Thread", systemImage: "arrow.triangle.swap")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            if let card {
-                Text(card.title).font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(2)
-            }
+            SheetHeader(title: "Switch Thread", systemImage: "arrow.triangle.swap",
+                        subtitle: card.map { "Pick which T3 thread “\($0.title)” follows. Use this when the work moved to a new thread." }
+                            ?? "Pick which T3 thread this card follows.")
             list
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")

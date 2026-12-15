@@ -44,9 +44,9 @@ struct T3ImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Import T3 Session", systemImage: "bolt.horizontal.circle")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
+            SheetHeader(title: "Import T3 Session", systemImage: "bolt.horizontal.circle",
+                        subtitle: "Add a thread you started in T3 Code to this board as a card. Clawban tracks it and "
+                            + "notifies you, but the mate leaves it alone.")
             if !T3Client.isInstalled {
                 Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
                     .font(.system(size: 12)).foregroundStyle(Theme.amber)

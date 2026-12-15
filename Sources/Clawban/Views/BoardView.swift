@@ -112,8 +112,9 @@ struct BoardView: View {
         .searchable(text: searchBinding, placement: .toolbar, prompt: "Filter")
         .toolbar {
             ToolbarItemGroup {
+                ToolbarGuideButton(board: board, hasPRButton: showsPRButton)
                 Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
-                    .help("Show Done columns")
+                    .help("Show Done: show or hide the Done column")
                 if let url = linearURL {
                     Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
                         .help("Open in Linear")
@@ -137,19 +138,22 @@ struct BoardView: View {
                     Button { resyncOpen = true } label: { Label("Resync", systemImage: "arrow.triangle.2.circlepath") }
                         .help("Check Linear for tickets due that day that aren't on this board, including ones you deleted")
                 }
-                if board.t3 != nil || store.summary(for: board.id).hasAgentOrT3 {
+                if showsPRButton {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
                 BoardCanvasButton(board: board) { canvasSheetOpen = true }
                 Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
-                    .help("New T3 Session on this board: pick a project, use skills with / (⌘N)")
+                    .help("New T3 Session: start a coding agent on its own card (⌘N)")
                 Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
                     Label("Mate", systemImage: board.mate == nil ? "sailboat" : "sailboat.fill")
                 }
-                .help("Talk to this board's mate T3 thread (⌥⌘M)")
+                .help("Mate: chat with the agent that runs this board (⌥⌘M)")
                 .keyboardShortcut("m", modifiers: [.command, .option])
+            }
+            // Next to the board's name: the settings belong to the board, not to the actions on the right.
+            ToolbarItem(placement: .navigation) {
                 Button { editingBoard = board } label: { Label("Board Settings", systemImage: "slider.horizontal.3") }
-                    .help("Board settings (⇧⌘,)")
+                    .help("Board Settings: name, repo, columns and agent options (⇧⌘,)")
             }
         }
         // These handlers exist once, so they only ever act on the selected board.
@@ -190,6 +194,9 @@ struct BoardView: View {
         }
         .sheet(item: $switchThreadTarget) { target in ThreadSwitchSheet(cardID: target.cardID) }
     }
+
+    /// The pull request button shows once the board can have agent PRs.
+    private var showsPRButton: Bool { board.t3 != nil || store.summary(for: board.id).hasAgentOrT3 }
 
     /// The selected board's canvas on top of the kept-alive ones.
     private var canvases: some View {

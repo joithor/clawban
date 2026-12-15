@@ -36,9 +36,8 @@ struct LinearImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Import from Linear", systemImage: "square.and.arrow.down")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
+            SheetHeader(title: "Import from Linear", systemImage: "square.and.arrow.down",
+                        subtitle: "Add a Linear issue to this board as a card. Search by title, or paste its ID or link.")
             if linear.client == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Connect Linear in Settings to import issues.")

@@ -102,10 +102,10 @@ struct QuickTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Label("New T3 Session", systemImage: "bolt.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.text)
+            HStack(alignment: .top, spacing: 8) {
+                SheetHeader(title: "New T3 Session", systemImage: "bolt.fill",
+                            subtitle: "Start a coding agent in T3 Code. Say what you want done, and it works in its own "
+                                + "branch and gets a card on this board.")
                 Spacer()
                 if let board = store.board(boardID) {
                     Text(ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))

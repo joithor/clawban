@@ -13,12 +13,9 @@ struct DueResyncSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Resync due tickets", systemImage: "arrow.triangle.2.circlepath")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            Text("Tickets due on this board's day that aren't on it. New ones are added on their own every few minutes; "
-                 + "ones you deleted stay off until you add them here.")
-                .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            SheetHeader(title: "Resync Due Tickets", systemImage: "arrow.triangle.2.circlepath",
+                        subtitle: "Tickets due on this board's day that aren't on it. New ones show up on their own every "
+                            + "few minutes; ones you deleted stay off until you add them back here.")
             content
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")

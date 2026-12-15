@@ -29,11 +29,10 @@ struct CardPRLabelsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("PR Labels", systemImage: "tag")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
+            SheetHeader(title: "PR Labels", systemImage: "tag",
+                        subtitle: card.map { "GitHub labels to add to pull requests opened for “\($0.title)”." }
+                            ?? "GitHub labels to add to this card's pull requests.")
             if let card, let board {
-                Text("For “\(card.title)”").font(.system(size: 12)).foregroundStyle(Theme.textDim).lineLimit(2)
                 if loaded {
                     PRLabelsField(boardLabels: board.agentPRLabels,
                                   repoRoot: AppStore.effectiveT3(card, board)?.workspaceRoot,
