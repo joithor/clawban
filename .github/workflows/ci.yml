@@ -1,7 +1,8 @@
-# Every PR and push to main: build and test on a GitHub-hosted Mac.
-# Push to main (after the tests pass): publish a Sparkle release from the build Mac's self-hosted
-# runner (label clawban-build-mac, ~/actions-runner-clawban, a LaunchAgent so it can use the login
-# keychain's Apple Development identity). Installed copies pick it up within 30 min.
+# Everything runs on Sid's Mac (self-hosted runner clawban-build-mac, ~/actions-runner-clawban, a LaunchAgent so it
+# can use the login keychain's Apple Development identity), never on GitHub-hosted runners.
+# Every PR from a branch of this repo and every push to main: build and test.
+# Push to main (after the tests pass): publish a Sparkle release. Installed copies pick it up within 30 min.
+# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
 # See docs/releasing.md.
 name: CI
 
@@ -25,18 +26,22 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-15
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, clawban-build-mac]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Keep build/DerivedData between runs (incremental builds).
+          clean: false
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
 
       - name: Generate the Xcode project
         run: xcodegen generate
 
-      # The project signs with a personal Apple Development cert that CI doesn't have, so sign ad hoc here.
+      # Signed ad hoc: test builds don't need the Apple Development identity.
       - name: Build and test
         run: |
           mkdir -p build
