@@ -146,16 +146,25 @@ struct AgentRow: View {
     @Environment(AgentMonitor.self) private var agents
     var cardID: UUID
     @State private var hovering = false
+    @State private var picking = false
 
     var body: some View {
         if let card = store.card(cardID) { rowContent(card) }
     }
 
-    /// Click opens the thread in T3 Code; the board view is one right-click away. To Review rows also get a
-    /// trailing Review button, a sibling of the row's button so its click doesn't open T3.
+    /// Click opens the thread in T3 Code; the board view is one right-click away. A To Review row's click opens its
+    /// PR in Linear instead (several: a popover to pick one), with a trailing button for the thread, a sibling of
+    /// the row's button so its click doesn't open the PR.
     private func rowContent(_ card: Card) -> some View {
-        HStack(spacing: 4) {
-            Button { Self.open(card, store: store) } label: {
+        let prs = reviewablePRs(card)
+        return HStack(spacing: 4) {
+            Button {
+                switch prs.count {
+                case 0: Self.open(card, store: store)
+                case 1: PROpener.openInLinear(prs[0].url)
+                default: picking.toggle()
+                }
+            } label: {
                 let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
@@ -186,9 +195,15 @@ struct AgentRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(agentHelp(card))
-            if store.isToReview(card), let prs = card.agent?.pullRequests {
-                PRReviewButton(pullRequests: prs, style: .compact)
+            .help(agentHelp(card, prs: prs))
+            .popover(isPresented: $picking, arrowEdge: .bottom) {
+                PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
+            }
+            if !prs.isEmpty, card.agent?.link != nil {
+                Button { Self.open(card, store: store) } label: { T3Logo(size: 14) }
+                    .buttonStyle(CompactIconButtonStyle())
+                    .help("Open the agent session in T3 Code")
+                    .accessibilityLabel("Open the agent session in T3 Code")
             }
         }
         .padding(.horizontal, 8)
@@ -196,6 +211,10 @@ struct AgentRow: View {
         .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .contextMenu {
+            if prs.count == 1 {
+                Button("Open PR in Linear") { PROpener.openInLinear(prs[0].url) }
+                Button("Open PR on GitHub") { PROpener.openOnGitHub(prs[0].url) }
+            }
             if let link = card.agent?.link {
                 Button("Open in T3 Code") { T3Client.open(link: link) }
             }
@@ -221,14 +240,22 @@ struct AgentRow: View {
         }
     }
 
+    /// The open PRs a To Review row's click offers, most urgent first; empty for other rows.
+    private func reviewablePRs(_ card: Card) -> [PullRequestRef] {
+        guard store.isToReview(card), let prs = card.agent?.pullRequests else { return [] }
+        return PRLogic.reviewable(prs.map { ($0, agents.prs.box($0.url).details) })
+    }
+
     /// PR status for a To Review row, from the details the PR cache already fetched (no extra gh calls).
     private func reviewStatus(_ card: Card) -> PRLogic.ReviewStatus? {
         guard store.isToReview(card), let prs = card.agent?.pullRequests else { return nil }
         return PRLogic.reviewStatus(prs.map { ($0, agents.prs.box($0.url).details) })
     }
 
-    private func agentHelp(_ card: Card) -> String {
-        let action = card.agent?.link == nil ? "Show on the board"
+    private func agentHelp(_ card: Card, prs: [PullRequestRef]) -> String {
+        let action = prs.count == 1 ? "Open the PR in Linear"
+            : prs.count > 1 ? "Choose which of \(prs.count) open PRs to open in Linear"
+            : card.agent?.link == nil ? "Show on the board"
             : "Open in T3 Code (right-click to show it on the board)"
         if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
         if store.hasFailedAgent(card) {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Which PRs the shared Review button (cards and sidebar To Review rows) offers, and its label and hover text.
+/// Which PRs the shared Review button and sidebar To Review rows offer, and its label and hover text.
 final class PRReviewButtonTests: XCTestCase {
     private func ref(_ n: Int, _ state: String? = "open") -> PullRequestRef {
         PullRequestRef(number: n, url: "https://github.com/demo/trailhead/pull/\(n)", state: state)

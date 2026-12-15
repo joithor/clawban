@@ -1277,6 +1277,6 @@ struct ReviewButton: View {
     var pullRequests: [PullRequestRef]
 
     var body: some View {
-        PRReviewButton(pullRequests: pullRequests, style: .card)
+        PRReviewButton(pullRequests: pullRequests)
     }
 }

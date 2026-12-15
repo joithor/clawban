@@ -30,57 +30,33 @@ extension PRLogic {
 
 // MARK: Button
 
-/// Review for a card's open PRs, on board cards and sidebar To Review rows. One PR: a click opens it via `PROpener`
-/// (browser, Donzo Code or a custom URL, per Settings). Several: a click shows a popover to pick one, or open all.
+/// Review for a card's open PRs, on board cards. One PR: a click opens it via `PROpener` (browser, Donzo Code or a
+/// custom URL, per Settings). Several: a click shows a popover to pick one, or open all.
 /// A click-to-open popover rather than hover: hover popovers flicker in lists and vanish on the way to the rows.
 struct PRReviewButton: View {
-    enum Style { case card, compact }
-
     @Environment(AgentMonitor.self) private var agents
     var pullRequests: [PullRequestRef]
-    var style: Style = .card
     @State private var picking = false
 
     var body: some View {
         let prs = PRLogic.reviewable(pullRequests.map { ($0, agents.prs.box($0.url).details) })
         if !prs.isEmpty {
-            styled(Button {
+            Button {
                 if prs.count == 1 { PRActions.open(prs[0].url) } else { picking.toggle() }
             } label: {
-                label(prs.count)
-            })
+                Text(verbatim: PRLogic.reviewLabel(prs.count))
+            }
+            .buttonStyle(CardButtonStyle(prominent: true))
             .help(PRLogic.reviewHelp(prs, target: PROpener.currentTarget))
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs) { picking = false }.environment(agents)
             }
         }
     }
-
-    @ViewBuilder
-    private func label(_ count: Int) -> some View {
-        switch style {
-        case .card:
-            Text(verbatim: PRLogic.reviewLabel(count))
-        case .compact:
-            HStack(spacing: 1) {
-                Image(systemName: "arrow.up.forward.square")
-                if count > 1 { Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)) }
-            }
-            .accessibilityLabel(PRLogic.reviewLabel(count))
-        }
-    }
-
-    @ViewBuilder
-    private func styled(_ button: some View) -> some View {
-        switch style {
-        case .card: button.buttonStyle(CardButtonStyle(prominent: true))
-        case .compact: button.buttonStyle(CompactReviewButtonStyle())
-        }
-    }
 }
 
 /// A small icon button that lights up blue on hover, sized for a sidebar row.
-private struct CompactReviewButtonStyle: ButtonStyle {
+struct CompactIconButtonStyle: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -103,6 +79,8 @@ private struct CompactReviewButtonStyle: ButtonStyle {
 struct PRReviewPicker: View {
     @Environment(AgentMonitor.self) private var agents
     var pullRequests: [PullRequestRef]
+    /// Where a picked PR opens; per Settings unless the caller says otherwise.
+    var openPR: (String) -> Void = PRActions.open
     var dismiss: () -> Void
 
     var body: some View {
@@ -135,7 +113,7 @@ struct PRReviewPicker: View {
     }
 
     private func open(_ prs: [PullRequestRef]) {
-        for pr in prs { PRActions.open(pr.url) }
+        for pr in prs { openPR(pr.url) }
         dismiss()
     }
 }
