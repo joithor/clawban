@@ -172,7 +172,7 @@ struct QuickTaskSheet: View {
         .frame(width: 560)
         .background(Theme.column)
         .task {
-            projects = T3Client.projects()
+            projects = await Task.detached { T3Client.projects() }.value
             guard let board = store.board(boardID),
                   let id = AppStore.quickTaskProjectID(board: board, projects: projects),
                   let p = projects.first(where: { $0.id == id }) else { return }

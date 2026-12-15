@@ -141,16 +141,21 @@ extension AppStore {
     /// each card/board that differs, the board list and the board's card layout when those moved, then the
     /// derived summaries and aggregates, each only if its value changed.
     ///
-    /// Everything derived is recomputed on every write, as it was before (a body re-evaluated on every write), so
-    /// the time-based `CardAgent.hasUnreadFinish()` (recently finished) is as fresh as it was.
+    /// The aggregates are recomputed on every write, so the time-based `CardAgent.hasUnreadFinish()` (recently
+    /// finished) is as fresh as it was. A board's summary depends only on the board and its cards (nothing in it is
+    /// time-based), so only the summaries of boards whose cards or settings changed are rebuilt.
     func publishChanges(from old: AppData) {
+        HangWatchdog.mark("AppStore.publishChanges")
         let new = storage
         var layoutDirty = Set<UUID>()
+        var summaryDirty = Set<UUID>()
         var cardSetChanged = false
 
         func noteCard(old: Card?, new: Card?) {
             guard old != new, let id = (new ?? old)?.id else { return }
             cardSignals[id]?.bump()
+            if let b = old?.boardID { summaryDirty.insert(b) }
+            if let b = new?.boardID { summaryDirty.insert(b) }
             if let old, let new {
                 if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
                     || old.pendingArchive != new.pendingArchive {
@@ -177,6 +182,7 @@ extension AppStore {
         func noteBoard(old: Board?, new: Board?) {
             guard old != new, let id = (new ?? old)?.id else { return }
             boardSignals[id]?.bump()
+            summaryDirty.insert(id)
             if new == nil {
                 boardSignals[id] = nil
                 summaries[id] = nil
@@ -203,16 +209,41 @@ extension AppStore {
             if !liveBoardIDs.contains(id) { layoutSignals[id] = nil }
         }
 
-        if !summaries.isEmpty {
-            // Each board's cards gathered in one pass (store order), not one scan of every card per summary.
-            let boardsByID = Dictionary(new.boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            var cardsByBoard: [UUID: [Card]] = [:]
-            for c in new.cards where !c.pendingArchive { cardsByBoard[c.boardID, default: []].append(c) }
-            for (id, summary) in summaries {
-                guard let board = boardsByID[id] else { continue }
-                summary.apply(BoardSummary.Values(board: board, cards: cardsByBoard[id] ?? []))
-            }
+        refreshSummaries(of: summaryDirty, in: new)
+        refreshAggregates()
+    }
+
+    /// Rebuilds the summaries of `boardIDs` (those that exist) from `data`.
+    private func refreshSummaries(of boardIDs: Set<UUID>, in data: AppData) {
+        let ids = boardIDs.filter { summaries[$0] != nil }
+        guard !ids.isEmpty else { return }
+        // Each board's cards gathered in one pass (store order), not one scan of every card per summary.
+        let boardsByID = Dictionary(data.boards.filter { ids.contains($0.id) }.map { ($0.id, $0) },
+                                    uniquingKeysWith: { a, _ in a })
+        var cardsByBoard: [UUID: [Card]] = [:]
+        for c in data.cards where !c.pendingArchive && ids.contains(c.boardID) { cardsByBoard[c.boardID, default: []].append(c) }
+        for id in ids {
+            guard let board = boardsByID[id], let summary = summaries[id] else { continue }
+            summary.apply(BoardSummary.Values(board: board, cards: cardsByBoard[id] ?? []))
         }
+    }
+
+    /// `publishChanges` for a write that changed only the given cards, in place (`writeCard`, `writeCards`): the
+    /// same signals and values, without diffing every card. Only those cards' boards can have a different summary.
+    func publishCardChanges(_ changes: [(old: Card, new: Card)]) {
+        var boards = Set<UUID>()
+        for (old, new) in changes where old != new {
+            cardSignals[new.id]?.bump()
+            if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
+                || old.pendingArchive != new.pendingArchive {
+                layoutSignals[old.boardID]?.bump()
+                layoutSignals[new.boardID]?.bump()
+            }
+            boards.insert(old.boardID)
+            boards.insert(new.boardID)
+        }
+        guard !boards.isEmpty else { return }
+        refreshSummaries(of: boards, in: storage)
         refreshAggregates()
     }
 

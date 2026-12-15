@@ -642,6 +642,7 @@ final class PullRequestCache {
         requestCount += 1
         let out = await runner(gh, ["api", "graphql", "-f", "query=\(batch.query)"])
         let now = clock()
+        HangWatchdog.mark("PullRequestCache.fetch (apply)")
         let result = PRQuery.parse(Data(out.stdout.utf8), batch: batch)
         if let rl = result?.rateLimit, let until = PRPolling.pause(after: rl, now: now) {
             pause(until: until, reason: "\(rl.remaining) GraphQL points left")

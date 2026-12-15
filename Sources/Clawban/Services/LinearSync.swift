@@ -290,12 +290,18 @@ final class LinearSync {
     }
 
     func pull(boardID: UUID, issues: [LinearIssue]) {
+        HangWatchdog.mark("LinearSync.pull")
         store.syncMutate { data in
             guard let board = data.boards.first(where: { $0.id == boardID }) else { return }
             let columnForState = Dictionary(board.columns.compactMap { c in c.linearStateID.map { ($0, c.id) } },
                                             uniquingKeysWith: { a, _ in a })
             let fallback = board.columns.first(where: { !$0.hidden })?.id ?? board.columns.first?.id
             var seen = Set<String>()
+            // Where each issue's card is, looked up once (a scan of every card per issue adds up on big stores).
+            var indexByIssue: [String: Int] = [:]
+            for (i, c) in data.cards.enumerated() {
+                if let id = c.linear?.issueID, indexByIssue[id] == nil { indexByIssue[id] = i }
+            }
 
             for issue in issues where issue.archivedAt == nil {
                 seen.insert(issue.id)
@@ -303,7 +309,7 @@ final class LinearSync {
                 let remoteDate = LinearDates.parse(issue.updatedAt)
                 let labels = issue.labels?.nodes.map(\.name) ?? []
 
-                if let i = data.cards.firstIndex(where: { $0.linear?.issueID == issue.id }) {
+                if let i = indexByIssue[issue.id] {
                     // The parent link isn't an edit: it follows Linear even for a card with unpushed edits, and for
                     // cards whose `updatedAt` hasn't moved since before parents were read.
                     if data.cards[i].parentIdentifier != issue.parent?.identifier {

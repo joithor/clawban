@@ -19,6 +19,12 @@ struct ClawbanApp: App {
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     init() {
+        // First, so a hang while the store loads is caught too. Not in unit tests (they hold main on purpose).
+        if !Self.isTesting {
+            HangWatchdog.shared.start()
+            HangDiagnostics.shared.start()
+            HangWatchdog.mark("launch: loading the store")
+        }
         let store: AppStore
         if Self.isDemo {
             // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
@@ -29,6 +35,7 @@ struct ClawbanApp: App {
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
             DemoAgentChurn.startIfRequested(store: store)
+            DemoHang.startIfRequested()
         } else {
             store = AppStore()
         }

@@ -164,6 +164,7 @@ final class LocalAPIServer {
                 return
             }
             callCount += 1
+            HangWatchdog.mark("LocalAPIServer: MCP tool call")
             let result = await router.call(name: name, arguments: body["arguments"] as? [String: Any] ?? [:],
                                            context: ToolContext(json: body["context"] as? [String: Any]))
             Self.respond(conn, status: 200, json: result.mcpJSON)

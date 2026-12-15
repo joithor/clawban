@@ -153,7 +153,7 @@ struct T3ImportSheet: View {
 
     private func load() async {
         guard T3Client.isInstalled else { return }
-        let found = T3Client.projects()
+        let found = await Task.detached { T3Client.projects() }.value
         let result = await T3Client.allThreads(projects: found)
         projects = found
         listing = result

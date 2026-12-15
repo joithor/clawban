@@ -232,8 +232,8 @@ struct SettingsView: View {
         .onAppear {
             keyDraft = linear.apiKey ?? ""
             showKey = linear.apiKey != nil
-            t3ProjectCount = T3Client.projects().count
         }
+        .task { t3ProjectCount = await Task.detached { T3Client.projects().count }.value }
         .task { await agents.refreshT3Control() }
     }
 
