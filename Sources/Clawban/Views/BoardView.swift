@@ -143,7 +143,7 @@ struct BoardView: View {
                 }
                 BoardCanvasButton(board: board) { canvasSheetOpen = true }
                 Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
-                    .help("New T3 Session: start a coding agent on its own card (⌘N)")
+                    .help("New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
                 Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
                     Label("Mate", systemImage: board.mate == nil ? "sailboat" : "sailboat.fill")
                 }

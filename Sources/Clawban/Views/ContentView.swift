@@ -86,6 +86,10 @@ struct ContentView: View {
             Task { await agents.refreshOnActivation(boardID: boardID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
+        .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in
+            // BoardView handles ⌘N; with no board to put a session on, the only thing to make is a board.
+            if store.board(store.selectedBoardID) == nil { showingNewBoard = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
         }

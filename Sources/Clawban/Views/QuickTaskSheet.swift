@@ -34,6 +34,7 @@ struct T3ProjectPicker: View {
 
 /// New T3 Session: a chat-style composer that starts a T3 Code thread from any board, with the project picker
 /// and the project's skills and commands after `/`. Makes a card for the session and starts its agent.
+/// Opened for the whole board (⌘N), it can make a new board instead.
 struct QuickTaskSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -42,6 +43,11 @@ struct QuickTaskSheet: View {
     var boardID: UUID
     /// The column the card goes in; nil means In Progress.
     var columnID: UUID? = nil
+    enum NewItem: String, CaseIterable, Identifiable {
+        case session = "T3 Session", board = "Board"
+        var id: String { rawValue }
+    }
+    @State private var item: NewItem = .session
     @State private var prompt = ""
     @State private var images: [ComposerImage] = []
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
@@ -101,6 +107,70 @@ struct QuickTaskSheet: View {
     }
 
     var body: some View {
+        // The session's state lives out here, so a look at the board form doesn't lose the prompt or its images.
+        VStack(spacing: 0) {
+            // A column's "New T3 Session…" is only ever about that column.
+            if columnID == nil {
+                Picker("New", selection: $item) {
+                    ForEach(NewItem.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.top, 14)
+            }
+            switch item {
+            case .session: sessionForm
+            case .board: BoardSettingsSheet(existing: nil)
+            }
+        }
+        // The board form keeps the system sheet background, as in New Board.
+        .background(item == .session ? Theme.column : Color.clear)
+        .task {
+            projects = await Task.detached { T3Client.projects() }.value
+            guard let board = store.board(boardID),
+                  let id = AppStore.quickTaskProjectID(board: board, projects: projects),
+                  let p = projects.first(where: { $0.id == id }) else { return }
+            pick(p)
+        }
+        .task(id: link?.workspaceRoot) {
+            let root = link?.workspaceRoot
+            skills = await Task.detached {
+                T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
+            }.value
+            highlighted = 0
+            refreshMatches()
+        }
+        .onChange(of: slash) { refreshMatches() }
+        .task(id: prompt) {
+            // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
+            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                suggestions = []
+                dismissedSuggestions = []
+                linkableRef = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            // The matching walks every card title, so it runs off the main thread on a snapshot.
+            let text = prompt
+            let order = store.sessionSearchOrder()
+            let cards = store.data.cards
+            let (found, ref) = await Task.detached(priority: .userInitiated) {
+                (AgentSearch.sessionSuggestions(prompt: text, cards: order),
+                 AgentSearch.unattachedLinearReference(in: text, cards: cards))
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestions = found
+            linkableRef = ref
+        }
+        .onDisappear {
+            // Images never sent are copies in Clawban's attachments folder.
+            if !started { images.forEach(MateAttachments.discard) }
+        }
+    }
+
+    private var sessionForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
                 SheetHeader(title: "New T3 Session", systemImage: "bolt.fill",
@@ -170,49 +240,6 @@ struct QuickTaskSheet: View {
         }
         .padding(18)
         .frame(width: 560)
-        .background(Theme.column)
-        .task {
-            projects = await Task.detached { T3Client.projects() }.value
-            guard let board = store.board(boardID),
-                  let id = AppStore.quickTaskProjectID(board: board, projects: projects),
-                  let p = projects.first(where: { $0.id == id }) else { return }
-            pick(p)
-        }
-        .task(id: link?.workspaceRoot) {
-            let root = link?.workspaceRoot
-            skills = await Task.detached {
-                T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
-            }.value
-            highlighted = 0
-            refreshMatches()
-        }
-        .onChange(of: slash) { refreshMatches() }
-        .task(id: prompt) {
-            // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
-            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                suggestions = []
-                dismissedSuggestions = []
-                linkableRef = nil
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            // The matching walks every card title, so it runs off the main thread on a snapshot.
-            let text = prompt
-            let order = store.sessionSearchOrder()
-            let cards = store.data.cards
-            let (found, ref) = await Task.detached(priority: .userInitiated) {
-                (AgentSearch.sessionSuggestions(prompt: text, cards: order),
-                 AgentSearch.unattachedLinearReference(in: text, cards: cards))
-            }.value
-            guard !Task.isCancelled else { return }
-            suggestions = found
-            linkableRef = ref
-        }
-        .onDisappear {
-            // Images never sent are copies in Clawban's attachments folder.
-            if !started { images.forEach(MateAttachments.discard) }
-        }
     }
 
     private static let composerMinHeight: CGFloat = 96

@@ -79,7 +79,7 @@ struct ToolbarGuide: View {
             Row(icon: "rectangle.on.rectangle", name: "Canvas",
                 detail: "A status page for the board. Click to open it. The arrow next to it lets you link or copy one."),
             Row(icon: "bolt.fill", name: "New T3 Session",
-                detail: "Starts a coding agent. Pick a repo, say what you want done, and it gets its own card. ⌘N"),
+                detail: "Starts a coding agent. Pick a repo, say what you want done, and it gets its own card. Can also make a new board. ⌘N"),
             Row(icon: "sailboat", name: "Mate",
                 detail: "Opens a chat with the board's mate: an agent you talk to that plans the work and keeps an eye "
                     + "on the other agents. A filled sailboat means the board has one. ⌥⌘M"),
