@@ -600,7 +600,7 @@ final class InboxTests: XCTestCase {
     }
 
     func testV4Entries() throws {
-        XCTAssertEqual(MateUpdates.currentVersion, 8)
+        XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 8)
         var board = Board(name: "B", columns: Board.personalColumns())
         board.mate = MateLink(threadID: "m")
         let solo = MateUpdates.pending(since: 3, board: board, role: .mate).filter { $0.version == 4 }

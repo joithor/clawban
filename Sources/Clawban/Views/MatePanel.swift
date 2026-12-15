@@ -602,18 +602,7 @@ struct MateConversation: View {
 
     // MARK: Transcript
 
-    /// The canvas each `clawban_canvas_publish` call drew, for the latest call per canvas only: older calls of the
-    /// same canvas would show the same live page again.
-    private var inlineCanvases: [String: String] {
-        var latest: [String: String] = [:]   // canvas id -> item id
-        for item in chat.items {
-            guard case .tool(let t) = item.kind, t.summary.contains("clawban_canvas_publish"),
-                  let out = t.output, let r = out.range(of: "Canvas id: ") else { continue }
-            let id = String(out[r.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "-" })
-            if !id.isEmpty { latest[id] = item.id }
-        }
-        return Dictionary(latest.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
-    }
+    private var inlineCanvases: [String: String] { MateTranscript.inlineCanvases(chat.items) }
 
     private struct ScrollMetrics: Equatable { var offset: CGFloat; var content: CGFloat; var container: CGFloat }
 

@@ -86,6 +86,20 @@ enum MateRunState: Equatable {
 }
 
 enum MateTranscript {
+    /// The canvas each `clawban_canvas_publish` or `clawban_sketch` call drew (item id -> canvas id), for the latest
+    /// call per canvas only: older calls of the same canvas would show the same live page again.
+    static func inlineCanvases(_ items: [TranscriptItem]) -> [String: String] {
+        var latest: [String: String] = [:]   // canvas id -> item id
+        for item in items {
+            guard case .tool(let t) = item.kind,
+                  t.summary.contains("clawban_canvas_publish") || t.summary.contains("clawban_sketch"),
+                  let out = t.output, let r = out.range(of: "Canvas id: ") else { continue }
+            let id = String(out[r.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "-" })
+            if !id.isEmpty { latest[id] = item.id }
+        }
+        return Dictionary(latest.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+    }
+
     static let outputCap = 6000
 
     static var attachmentsDir: URL {

@@ -96,7 +96,7 @@ enum MateSession {
         8. End every reply with the link to the board: \(link)
 
         """
-        if role != .minion { p += "\n\n" + drawInChat }
+        if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget }
         p += "\n\n" + multiStepCards
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
@@ -222,6 +222,18 @@ enum MateSession {
     other instead of piling up. Then reply in one or two sentences: what the sketch shows and what you need from them. \
     Use T3's `html_render` only for something `clawban_sketch` can't draw (a chart, a table of numbers). The board's \
     own canvas stays the standing project status.
+    """
+
+    /// How short a user-facing mate's chat replies are, and where the structure goes instead. Also `MateUpdates` v9.
+    static let chatBudget = """
+    **Two sentences in chat; the structure goes in a sketch.** The user reads you in a narrow panel, and long replies \
+    with lists and bold headings are what they find hardest to follow. Every chat reply: about 50 words at most, no \
+    bulleted or numbered lists, no headings or bold labels, and no tool-by-tool recap of what you did. Put anything \
+    with structure in one `clawban_sketch` instead (it shows in the chat, right above your reply): an order of work or \
+    a plan is a `steps` block (one item per phase, detail in its `note`), what you set up or changed is `steps` with \
+    status `done`, options are a `compare`, how pieces connect is a `flow`, and what you need from the user is a \
+    `note` with tone `ask`. One sketch holds several blocks, so a recap, a plan and an ask is one sketch. Then reply \
+    with what it shows and the one thing you need. About to write a third sentence or a list? Put it in the sketch.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.

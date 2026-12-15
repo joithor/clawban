@@ -1521,7 +1521,9 @@ final class ToolRouter {
         var forward = args
         forward["html"] = html
         forward["data"] = nil
-        return try await canvasPublish(forward, context: context)
+        var out = try await canvasPublish(forward, context: context)
+        out.text += "\n\n" + SketchGuide.afterDrawing
+        return out
     }
 
     private func canvasGet(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
@@ -1933,6 +1935,11 @@ enum SketchGuide {
         + "{columns:[{title,points:[…],verdict?,tone?}]} for options (put your pick's verdict on it, tone good); `steps` "
         + "{items:[{label,status?: todo|doing|done|blocked,note?}]} for plans and progress; `note` {text,tone?} for a sticky "
         + "with the one thing to remember. tone is good, warn, bad or ask. Labels are short (a few words); put detail in `note`."
+
+    /// Read by the mate right before it writes its reply, so it's the strongest place for the word limit.
+    static let afterDrawing = "The sketch is shown in the chat, right above your reply. Now reply in one or two plain "
+        + "sentences: what it shows and what you need from the user. Don't repeat what the sketch says, and no lists, "
+        + "headings or bold. Anything that doesn't fit belongs in the sketch: update it (same id) instead of writing it."
 
     static let blocksSchema: [String: Any] = [
         "type": "array",
