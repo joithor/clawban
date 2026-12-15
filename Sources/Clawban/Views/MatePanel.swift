@@ -54,6 +54,12 @@ final class MateChat {
         self.items = items
     }
 
+    /// Shows `items` without reading T3 (tests).
+    func load(_ items: [TranscriptItem]) {
+        self.items = items
+        loaded = true
+    }
+
     var status: AgentStatus? { snapshot?.status }
     var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || isSending }
     var needsInput: Bool {
@@ -258,12 +264,18 @@ struct MatePanelColumn: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
-            MatePanel(board: board, editingBoard: $editingBoard)
-                .id(board.id)
-                .frame(width: width)
+        // The `GeometryReader` keeps the panel's contents out of the board's layout: the board's overlay asks for this
+        // column's size to place it, and through a plain stack that measured the whole chat transcript each time.
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
+                MatePanel(board: board, editingBoard: $editingBoard)
+                    .id(board.id)
+                    .frame(width: width)
+            }
+            .frame(height: geo.size.height)
         }
+        .frame(width: width + 1)
         .overlay(alignment: .leading) { resizeHandle }
     }
 
@@ -326,8 +338,8 @@ struct MatePanel: View {
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let m = board.mate {
-                // Only mount the active tab: keeping hidden LazyVStack/WKWebView conversations alive in a ZStack
-                // doubles layout churn and can trap SwiftUI's lazy layout cache when Settings or themes update.
+                // Only mount the active tab: keeping hidden conversations and their web views alive in a ZStack
+                // doubles layout churn when Settings or themes update.
                 // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
                 switch tab {
                 case .chat:
@@ -551,19 +563,6 @@ private struct MateThreadPolling: ViewModifier {
 
 // MARK: Scroll Pinning
 
-/// Pure bottom-pinning predicate for `onScrollGeometryChange(for: Bool.self)`.
-/// Projecting a single `Bool` (instead of raw continuous scroll metrics) prevents `LazyVStack`
-/// height-estimate passes from firing multiple geometry updates per frame, while
-/// `.defaultScrollAnchor(pinnedToBottom ? .bottom : nil, for: .sizeChanges)` follows growth natively.
-enum TranscriptScrollPin {
-    static let bottomThreshold: CGFloat = 60
-
-    static func isAtBottom(offset: CGFloat, content: CGFloat, container: CGFloat) -> Bool {
-        guard content > 0, container > 0 else { return true }
-        return offset + container >= content - bottomThreshold
-    }
-}
-
 /// Non-observable coalescer so scheduling a deferred `scrollTo` never mutates view `@State`.
 @MainActor
 private final class ScrollToBottomCoalescer {
@@ -619,6 +618,7 @@ struct MateConversation: View {
     @State private var composerFocused = false
     @State private var focusRequest = 0
     @State private var pinnedToBottom = true
+    @State private var window = TranscriptWindow()
     @State private var scrollCoalescer = ScrollToBottomCoalescer()
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
@@ -688,7 +688,22 @@ struct MateConversation: View {
 
     // MARK: Transcript
 
-    private var inlineCanvases: [String: String] { MateTranscript.inlineCanvases(chat.items) }
+    private func setPinned(_ pinned: Bool) {
+        pinnedToBottom = pinned
+        if pinned {
+            window.release()
+        } else {
+            window.hold(in: chat.items)
+            scrollCoalescer.cancel()
+        }
+    }
+
+    /// Builds earlier items above the ones shown, keeping the item that was first where the user is reading.
+    private func showEarlier(_ proxy: ScrollViewProxy) {
+        setPinned(false)
+        guard let first = window.showEarlier(in: chat.items) else { return }
+        scrollCoalescer.schedule { proxy.scrollTo(first, anchor: .top) }
+    }
 
     private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
         scrollCoalescer.schedule {
@@ -697,10 +712,12 @@ struct MateConversation: View {
         }
     }
 
+    /// A plain stack over a window of the items, never a `LazyVStack`: with short tool rows next to tall web cards,
+    /// the lazy stack's prefetch kept re-arming its own layout transaction and held the main thread at 100% CPU.
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !chat.loaded {
                         ForEach(0..<3, id: \.self) { i in
                             RoundedRectangle(cornerRadius: 10).fill(Theme.card)
@@ -714,15 +731,29 @@ struct MateConversation: View {
                             .font(.callout).foregroundStyle(Theme.textDim)
                             .frame(maxWidth: .infinity).padding(.top, 30)
                     }
-                    let inline = inlineCanvases
-                    ForEach(chat.items) { item in
-                        TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
-                            .equatable()
-                        if case .tool(let t) = item.kind, let page = t.page {
-                            InlineHTMLCard(page: page)
+                    let items = chat.items
+                    let hidden = window.start(in: items)
+                    // Over all items: an older call must not show the canvas just because the latest one is hidden.
+                    let inline = MateTranscript.inlineCanvases(items)
+                    if hidden > 0 {
+                        Button { showEarlier(proxy) } label: {
+                            Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
+                                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textDim)
+                                .frame(maxWidth: .infinity).padding(.vertical, 5)
+                                .contentShape(Rectangle())
                         }
-                        if let canvasID = inline[item.id], board.boardCanvases.contains(where: { $0.id == canvasID }) {
-                            InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(items[hidden...]) { item in
+                        VStack(alignment: .leading, spacing: 8) {
+                            TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                                .equatable()
+                            if case .tool(let t) = item.kind, let page = t.page {
+                                InlineHTMLCard(page: page)
+                            }
+                            if let canvasID = inline[item.id], board.boardCanvases.contains(where: { $0.id == canvasID }) {
+                                InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                            }
                         }
                     }
                     ForEach(chat.queue) { p in
@@ -748,30 +779,39 @@ struct MateConversation: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(12)
+                // On the padded stack, so scrolling to its bottom edge reaches the real end of the content.
+                .id("bottom")
             }
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(pinnedToBottom ? .bottom : nil, for: .sizeChanges)
-            .onScrollGeometryChange(for: Bool.self) { g in
-                TranscriptScrollPin.isAtBottom(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
-            } action: { _, atBottom in
-                if pinnedToBottom != atBottom {
-                    pinnedToBottom = atBottom
-                    if !atBottom { scrollCoalescer.cancel() }
+            // Opens at the bottom, and a short chat sits there. Growth is followed below, not by a `.sizeChanges` anchor.
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .alignment)
+            .onScrollGeometryChange(for: TranscriptScrollPin.Sample.self) { g in
+                .init(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
+            } action: { old, new in
+                switch TranscriptScrollPin.change(pinned: pinnedToBottom, from: old, to: new) {
+                case .none: break
+                case .pin: setPinned(true)
+                case .unpin: setPinned(false)
+                case .follow: scheduleScrollToBottom(proxy)
                 }
             }
             .onChange(of: chat.items.last) { _, _ in
                 if pinnedToBottom { scheduleScrollToBottom(proxy) }
             }
             .onChange(of: chat.queue.count) { old, new in
-                if new > old { pinnedToBottom = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                if new > old { setPinned(true); withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
+            .onChange(of: chat.threadID) {
+                window = TranscriptWindow()
+                pinnedToBottom = true
+                scheduleScrollToBottom(proxy)
             }
             .overlay(alignment: .bottomTrailing) {
                 if !pinnedToBottom && chat.loaded {
                     Button {
-                        pinnedToBottom = true
+                        setPinned(true)
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                     } label: {
                         Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
@@ -972,7 +1012,7 @@ struct MateConversation: View {
         let text = chat.draft, imgs = chat.draftImages
         chat.draft = ""
         chat.draftImages = []
-        pinnedToBottom = true
+        setPinned(true)
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
             if await chat.send(text, images: imgs) == false, chat.draft.isEmpty, chat.draftImages.isEmpty {
