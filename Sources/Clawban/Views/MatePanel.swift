@@ -49,7 +49,10 @@ final class MateChat {
     @ObservationIgnored private var polling = false
     @ObservationIgnored private lazy var reader = T3TurnItemReader(threadID: threadID)
 
-    init(threadID: String) { self.threadID = threadID }
+    init(threadID: String, items: [TranscriptItem] = []) {
+        self.threadID = threadID
+        self.items = items
+    }
 
     var status: AgentStatus? { snapshot?.status }
     var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || isSending }
@@ -576,6 +579,18 @@ private final class ScrollToBottomCoalescer {
 
 // MARK: Conversation
 
+/// How tall the parts docked under the transcript may get, so that all of them fit in the panel together.
+enum ChatDockHeights {
+    /// What the form needs besides its question list (header, buttons, padding), plus the tray's collapsed bar.
+    static let formChrome: CGFloat = 130
+
+    static func tray(panel: CGFloat, hasForm: Bool) -> CGFloat {
+        hasForm ? max(panel - formChrome, 0) * 0.3 : panel * 0.45
+    }
+
+    static func form(panel: CGFloat) -> CGFloat { max(panel - formChrome, 0) * 0.6 }
+}
+
 struct MateConversation: View {
     var board: Board
     var chat: MateChat
@@ -627,11 +642,11 @@ struct MateConversation: View {
                             onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInT3)
             }
             if who == "mate" {
-                BoardInboxTray(board: board, maxHeight: panelHeight * 0.45)
+                BoardInboxTray(board: board, maxHeight: ChatDockHeights.tray(panel: panelHeight, hasForm: form != nil))
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let form {
-                RequestForm(request: form, who: who, maxHeight: panelHeight * 0.5,
+                RequestForm(request: form, who: who, maxHeight: ChatDockHeights.form(panel: panelHeight),
                             send: { try await chat.respond(form, $0) }, openInT3: openInT3,
                             writeMessage: { chat.setAsideRequestID = form.id; focusRequest += 1 })
                     .id(form.id)
@@ -653,6 +668,9 @@ struct MateConversation: View {
         .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { providers in
             handleDrop(providers)
         }
+        // Measure the height the panel gives, not what the content takes: the docked parts are sized from it, so
+        // content that overflows would raise its own limit and push the form's buttons off the window.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
         .onDisappear {

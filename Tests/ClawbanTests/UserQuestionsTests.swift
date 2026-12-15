@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -63,5 +65,65 @@ final class UserQuestionsTests: XCTestCase {
         XCTAssertEqual(c["type"] as? String, "runtime-request.respond")
         XCTAssertEqual(c["requestId"] as? String, "req-1")
         XCTAssertNoThrow(try T3Server.dispatchFrame(command: c, requestID: "1"))
+    }
+}
+
+/// The form shares the mate panel with the transcript and the inbox tray. All of it has to fit, or the last question
+/// and Send end up below the window.
+@MainActor
+final class QuestionFormLayoutTests: XCTestCase {
+    func testALongFormAndAnOpenInboxFitInThePanel() throws {
+        for height in [420.0, 700, 1000] { try check(height: height) }
+    }
+
+    private func check(height: CGFloat) throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("claw-form-\(UUID())/store.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = AppStore(fileURL: file)
+        let board = store.addBoard(Board(name: "Plans", columns: Board.personalColumns()))
+        store.setMate(MateLink(threadID: "mate-1"), for: board.id)
+        for i in 0..<8 {
+            store.addInboxItem(InboxItem(kind: .decision, summary: "Item \(i)", detail: "Detail"), to: board.id)
+        }
+        store.inboxExpandRequest = board.id
+
+        let options = (0..<4).map { ["label": "Option \($0)", "description": "What it does"] }
+        let questions = (0..<3).map { ["id": "q\($0)", "question": "Question \($0)?", "options": options] as [String: Any] }
+        let json = try JSONSerialization.data(withJSONObject: ["requestId": "r", "questions": questions])
+        let item = try XCTUnwrap(MateTranscript.item(from: T3TurnItemRow(
+            turn_item_id: "i", ordinal: 1, type: "user_input_request", status: "waiting", updated_at: "x",
+            payload_json: String(decoding: json, as: UTF8.self))))
+        let chat = MateChat(threadID: "mate-1", items: [item])
+        XCTAssertNotNil(chat.pendingRequest)
+
+        let host = NSHostingView(rootView: MateConversation(board: try XCTUnwrap(store.board(board.id)), chat: chat)
+            .environment(store).environment(AgentMonitor(store: store))
+            .frame(width: 600, height: height))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        // The heights settle over a few layout passes.
+        for _ in 0..<40 {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        // Top to bottom: transcript, inbox, form.
+        let frames = scrollViews(in: host).map { $0.convert($0.bounds, to: host) }
+            .map { host.isFlipped ? $0 : CGRect(x: $0.minX, y: height - $0.maxY, width: $0.width, height: $0.height) }
+            .sorted { $0.minY < $1.minY }
+        XCTAssertEqual(frames.count, 3, "panel \(height): \(frames)")
+        let form = try XCTUnwrap(frames.last)
+        XCTAssertGreaterThan(form.height, 100, "panel \(height)")
+        XCTAssertLessThanOrEqual(form.maxY, height - 35, "room for Send under the questions, panel \(height)")
+        XCTAssertGreaterThanOrEqual(frames[0].minY, 0, "nothing pushed over the top, panel \(height)")
+    }
+
+    /// The outermost scroll views.
+    private func scrollViews(in view: NSView) -> [NSScrollView] {
+        view.subviews.flatMap { v in (v as? NSScrollView).map { [$0] } ?? scrollViews(in: v) }
     }
 }
