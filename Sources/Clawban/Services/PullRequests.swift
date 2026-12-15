@@ -314,7 +314,7 @@ enum PRQuery {
     }
 
     /// Owner and repo names go into the query text, so only GitHub's name characters are allowed.
-    private static func safeName(_ s: String) -> Bool {
+    static func safeName(_ s: String) -> Bool {
         !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") }
     }
 
@@ -659,7 +659,17 @@ final class PullRequestCache {
         for url in result.missing { failedAt[url] = now }
     }
 
-    private func pause(until: Date, reason: String) {
+    func isPaused(at now: Date? = nil) -> Bool {
+        let t = now ?? clock()
+        guard let p = pausedUntil else { return false }
+        if t >= p {
+            pausedUntil = nil
+            return false
+        }
+        return true
+    }
+
+    func pause(until: Date, reason: String) {
         if let p = pausedUntil, p >= until { return }
         pausedUntil = until
         Self.log.info("PR fetches paused until \(until, privacy: .public): \(reason, privacy: .public)")
