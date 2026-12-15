@@ -47,3 +47,11 @@ except Exception:
 else
   echo "Claude Code's CLI wasn't found; register the bridge from Clawban → Settings → MCP later."
 fi
+
+for r in "$HOME/.local/bin/rex" /opt/homebrew/bin/rex /usr/local/bin/rex \
+  "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"; do
+  if [ -x "$r" ]; then
+    echo "Rex detected ($r): enable Rex Runtime, hooks, and Codex/agy MCP from Clawban → Settings → Rex Runtime."
+    break
+  fi
+done

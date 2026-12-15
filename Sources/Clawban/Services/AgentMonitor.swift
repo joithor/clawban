@@ -1416,28 +1416,33 @@ final class AgentMonitor {
                 branches: branches,
                 cache: prs
             ), !discovered.isEmpty else { continue }
-            var newlyFound: [(card: Card, old: CardAgent, agent: CardAgent, urls: [String])] = []
-            store.batch {
-                for item in items {
-                    guard let found = discovered[item.branch], !found.isEmpty,
-                          let card = store.card(item.cardID), let old = card.agent,
-                          old.effectiveRuntime == .rex else { continue }
-                    let existing = Set(old.pullRequests.map(\.url))
-                    let added = found.filter { !existing.contains($0.url) }
-                    guard !added.isEmpty else { continue }
-                    var updated = old
-                    updated.pullRequests.append(contentsOf: added)
-                    store.setAgent(updated, for: item.cardID)
-                    newlyFound.append((card, old, updated, added.map(\.url)))
-                }
+            applyDiscoveredRexPRs(discovered, items: items)
+        }
+    }
+
+    /// Merges newly discovered GitHub PRs onto matching Rex cards, triggering PR refresh, labelling, and transitions.
+    func applyDiscoveredRexPRs(_ discovered: [String: [PullRequestRef]], items: [(cardID: UUID, branch: String)]) {
+        var newlyFound: [(card: Card, old: CardAgent, agent: CardAgent, urls: [String])] = []
+        store.batch {
+            for item in items {
+                guard let found = discovered[item.branch], !found.isEmpty,
+                      let card = store.card(item.cardID), let old = card.agent,
+                      old.effectiveRuntime == .rex else { continue }
+                let existing = Set(old.pullRequests.map(\.url))
+                let added = found.filter { !existing.contains($0.url) }
+                guard !added.isEmpty else { continue }
+                var updated = old
+                updated.pullRequests.append(contentsOf: added)
+                store.setAgent(updated, for: item.cardID)
+                newlyFound.append((card, old, updated, added.map(\.url)))
             }
-            for item in newlyFound {
-                let prs = prs
-                Task { await prs.refresh(item.urls, force: true) }
-                labeler.labelNew(cardID: item.card.id, urls: item.urls)
-                transitions(card: item.card, old: item.old, new: item.agent)
-                notifyChanges(card: store.card(item.card.id) ?? item.card, agent: item.agent)
-            }
+        }
+        for item in newlyFound {
+            let prs = prs
+            Task { await prs.refresh(item.urls, force: true) }
+            labeler.labelNew(cardID: item.card.id, urls: item.urls)
+            transitions(card: item.card, old: item.old, new: item.agent)
+            notifyChanges(card: store.card(item.card.id) ?? item.card, agent: item.agent)
         }
     }
 

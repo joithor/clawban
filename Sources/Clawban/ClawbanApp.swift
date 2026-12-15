@@ -13,7 +13,8 @@ struct ClawbanApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
-    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
+    static let isDemoRex = ProcessInfo.processInfo.arguments.contains("-demo-rex")
+    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo") || isDemoRex
     /// `-demo -demo-big`: demo data plus four boards of ~60 cards, for profiling scrolling.
     static let isDemoBig = isDemo && ProcessInfo.processInfo.arguments.contains("-demo-big")
     /// Unit tests run inside the app (TEST_HOST); don't start the network server or sync there.
@@ -21,7 +22,14 @@ struct ClawbanApp: App {
 
     init() {
         let store: AppStore
-        if Self.isDemo {
+        if Self.isDemoRex {
+            // Standalone Rex UI demo without touching real store.json, UserDefaults, Linear, T3, or Rex daemon:
+            // `open Clawban.app --args -demo-rex`.
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo-rex.json")
+            try? FileManager.default.removeItem(at: url)
+            store = AppStore(fileURL: url)
+            DemoData.loadRex(into: store)
+        } else if Self.isDemo {
             // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo.json")
             try? FileManager.default.removeItem(at: url)
@@ -35,10 +43,12 @@ struct ClawbanApp: App {
         }
         _store = State(initialValue: store)
         let linear = LinearSync(store: store)
-        let tokenStore = ScopedTokenStore()
+        let tokenStore: ScopedTokenStore = Self.isDemo || Self.isTesting
+            ? ScopedTokenStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo-tokens", isDirectory: true))
+            : ScopedTokenStore()
         let rexRuntime = RexRuntime(tokenStore: tokenStore)
         let runtimes = RuntimeRegistry(runtimes: [T3Runtime(), rexRuntime], rexEnabledChecker: {
-            RuntimeRegistry.rexEnabled()
+            Self.isDemoRex || RuntimeRegistry.rexEnabled()
         })
         let agents = AgentMonitor(store: store, runtimes: runtimes)
         _linear = State(initialValue: linear)
@@ -50,6 +60,7 @@ struct ClawbanApp: App {
         let api = LocalAPIServer(router: router, tokenStore: tokenStore)
         _api = State(initialValue: api)
         AgentOpener.rexFocusHandler = { sessionID, blockID in
+            if Self.isDemoRex { return nil }
             guard RuntimeRegistry.rexEnabled() else { return "Rex runtime is not enabled." }
             return await rexRuntime.rexClient.focus(sessionID: sessionID, blockID: blockID)
         }
@@ -108,9 +119,9 @@ struct ClawbanApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button(rexEnabled ? "New Agent Session…" : "New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                Button((Self.isDemoRex || rexEnabled) ? "New Agent Session…" : "New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
-                Button(rexEnabled ? "Import Agent Session…" : "Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
+                Button((Self.isDemoRex || rexEnabled) ? "Import Agent Session…" : "Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])

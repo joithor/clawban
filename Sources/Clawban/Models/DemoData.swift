@@ -69,6 +69,149 @@ enum DemoData {
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
     }
 
+    /// Standalone `-demo-rex` fixture showcasing every Rex card state (running, waiting, multi-pane, missing,
+    /// failed, PR open, PR merged), plus a Rex mate, minion, and inbox item — without touching live Rex/store.
+    static func loadRex(into store: AppStore) {
+        var rexBoard = Board(name: "Rex Workspace", symbol: "terminal", columns: Board.projectColumns())
+        rexBoard.rex = RexWorkspaceLink(
+            repoPath: "~/code/demo-rex-repo",
+            repoTitle: "demo-rex-repo",
+            baseBranch: "main",
+            autoMoveCards: true,
+            moveToReviewOnFinish: nil,
+            projectFolder: nil,
+            useClove: true,
+            approveCloveSteps: nil,
+            autoRemoveCleanWorktree: nil,
+            sessionName: "clawban-rex-workspace",
+            models: BoardRexModels(
+                mate: RexCLIChoice(cli: .claude, model: "claude-opus-4-6"),
+                minion: RexCLIChoice(cli: .codex, model: "gpt-5.4"),
+                agent: RexCLIChoice(cli: .claude, model: "claude-sonnet-4-5")
+            )
+        )
+        rexBoard.mate = MateLink(
+            threadID: "rex:block:1000",
+            link: nil,
+            startedAt: .now.addingTimeInterval(-3600),
+            runtime: .rex,
+            rex: RexAgentRef(
+                agentID: "cb_10000000000000000000000000000001",
+                sessionID: "session:de00",
+                windowID: "window:1000",
+                blockID: "block:1000",
+                cli: .claude,
+                model: "claude-opus-4-6",
+                worktreeKind: .none
+            )
+        )
+        rexBoard.minion = MateLink(
+            threadID: "rex:block:1001",
+            link: nil,
+            startedAt: .now.addingTimeInterval(-3500),
+            runtime: .rex,
+            rex: RexAgentRef(
+                agentID: "cb_10000000000000000000000000000002",
+                sessionID: "session:de00",
+                windowID: "window:1001",
+                blockID: "block:1001",
+                cli: .codex,
+                model: "gpt-5.4",
+                worktreeKind: .none
+            )
+        )
+        rexBoard.inbox = [
+            InboxItem(
+                id: "rex-demo-1",
+                kind: .decision,
+                summary: "Run Clove setup hooks for demo-rex-repo?",
+                detail: "New Clove clones are currently running with `--no-setup`. Approve repo hooks in Board Settings if you trust `clove.toml`.",
+                options: [InboxItem.Option(label: "Keep --no-setup"), InboxItem.Option(label: "Approve repo hooks")],
+                pick: 0
+            )
+        ]
+
+        let col = Dictionary(uniqueKeysWithValues: rexBoard.columns.map { ($0.role, $0.id) })
+        func rexAgent(
+            blockHex: String,
+            cli: RexCLIProvider,
+            model: String?,
+            status: AgentStatus,
+            ago: TimeInterval,
+            pending: Int = 0,
+            waitingRequest: String? = nil,
+            failure: String? = nil,
+            settled: Bool? = nil,
+            paneCount: Int = 1,
+            worktreeKind: WorktreeKind = .clove,
+            prs: [PullRequestRef] = []
+        ) -> CardAgent {
+            CardAgent(
+                threadID: "rex:block:\(blockHex)",
+                link: nil,
+                status: status,
+                pendingRequestCount: pending,
+                waitingRequest: waitingRequest,
+                branch: "clawban/rex-\(blockHex)",
+                worktreePath: "~/code/demo-rex-repo.clove/rex-\(blockHex)",
+                pullRequests: prs,
+                startedAt: .now.addingTimeInterval(-ago),
+                updatedAt: .now.addingTimeInterval(-min(ago / 3, 45)),
+                settled: settled,
+                failure: failure,
+                runtime: .rex,
+                rex: RexAgentRef(
+                    agentID: "cb_\(String(repeating: "a", count: 32 - blockHex.count))\(blockHex)",
+                    sessionID: "session:de00",
+                    windowID: "window:\(blockHex)",
+                    blockID: "block:\(blockHex)",
+                    cli: cli,
+                    model: model,
+                    worktreeKind: worktreeKind,
+                    paneCount: paneCount
+                )
+            )
+        }
+        let pr = { (n: Int, s: String) in PullRequestRef(number: n, url: "https://github.com/demo/rex-repo/pull/\(n)", state: s) }
+
+        func rexCard(_ title: String, _ role: ColumnRole, sort: Double, priority: Priority = .none,
+                     labels: [String] = [], notes: String = "", agent: CardAgent? = nil) -> Card {
+            Card(boardID: rexBoard.id, columnID: col[role]!, title: title, notes: notes,
+                 priority: priority, labels: labels, sortOrder: sort, agent: agent)
+        }
+
+        var chores = Board(name: "Chores", symbol: "house", columns: Board.personalColumns())
+        chores.sortOrder = 0
+        rexBoard.sortOrder = 1
+
+        store.syncMutate { data in
+            data.boards = [chores, rexBoard]
+            data.cards = [
+                rexCard("Document Codex /hooks trust flow", .todo, sort: 1, priority: .medium, labels: ["docs"]),
+                rexCard("Implement Rex OAuth token refresh", .inProgress, sort: 2, priority: .high, labels: ["rex"],
+                        notes: "Keep refresh tokens in 0600 files.",
+                        agent: rexAgent(blockHex: "2001", cli: .claude, model: "claude-sonnet-4-5", status: .running, ago: 180)),
+                rexCard("Approve database migration script", .inProgress, sort: 3, priority: .urgent, labels: ["codex"],
+                        agent: rexAgent(blockHex: "2002", cli: .codex, model: "gpt-5.4", status: .waiting, ago: 420,
+                                        pending: 1, waitingRequest: "Approve SQL migration in Rex")),
+                rexCard("Investigate flaky worktree benchmark (2 panes)", .inProgress, sort: 4, priority: .medium, labels: ["agy"],
+                        agent: rexAgent(blockHex: "2003", cli: .agy, model: "gemini-3.1-pro", status: .running, ago: 600, paneCount: 2)),
+                rexCard("Add GraphQL PR batching", .review, sort: 5, priority: .high, labels: ["feature"],
+                        agent: rexAgent(blockHex: "2004", cli: .claude, model: "claude-sonnet-4-5", status: .completed, ago: 1200,
+                                        prs: [pr(101, "open")])),
+                rexCard("Fix stale pane recovery UI", .review, sort: 6, priority: .medium, labels: ["bug"],
+                        agent: rexAgent(blockHex: "2005", cli: .codex, model: "gpt-5.4", status: .missing, ago: 1500)),
+                rexCard("Lint multi-CLI hook schemas", .review, sort: 7, labels: ["ci"],
+                        agent: rexAgent(blockHex: "2006", cli: .claude, model: nil, status: .failed, ago: 1800,
+                                        failure: "CLI exited with status 1: hook schema validation failed")),
+                rexCard("Ship Clove copy-on-write worktree manager", .done, sort: 8, priority: .high, labels: ["clove"],
+                        agent: rexAgent(blockHex: "2007", cli: .claude, model: "claude-sonnet-4-5", status: .completed, ago: 5400,
+                                        settled: true, prs: [pr(99, "merged")])),
+            ]
+        }
+        store.selectedBoardID = rexBoard.id
+    }
+
     /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.
     static func addBigBoards(to store: AppStore) {
         let roles: [ColumnRole] = [.backlog, .todo, .inProgress, .review, .done]
@@ -118,6 +261,12 @@ enum DemoData {
             d(31, "Trail page: elevation chart", review: .approved, 288, 14),
             d(32, "Search: index trails by name and region", state: "merged", review: .approved, 190, 12),
             d(34, "Search: filter by distance and difficulty", checks: .failing, 342, 51),
+            PRDetails(url: "https://github.com/demo/rex-repo/pull/101", number: 101, title: "Batch GraphQL PR discovery for Rex worktrees",
+                      state: "open", isDraft: false, review: .approved, checks: .passing, additions: 214, deletions: 18,
+                      headRefName: "clawban/rex-2004", mergedAt: nil),
+            PRDetails(url: "https://github.com/demo/rex-repo/pull/99", number: 99, title: "Add direct Clove worktree manager",
+                      state: "merged", isDraft: false, review: .approved, checks: .passing, additions: 380, deletions: 12,
+                      headRefName: "clawban/rex-2007", mergedAt: .now.addingTimeInterval(-3600)),
             d(35, "Search: save and rename queries", 156, 9),
             d(36, "Search: empty and loading states", draft: true, review: .none, checks: .pending, 74, 3),
             d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
