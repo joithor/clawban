@@ -62,6 +62,7 @@ struct ComposerTextView: NSViewRepresentable {
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
         tv.pillFont = .systemFont(ofSize: fontSize)
         tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
+        tv.restyle()
         context.coordinator.lastThemeRevision = Theme.revision
         scroll.documentView = tv
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
@@ -84,6 +85,7 @@ struct ComposerTextView: NSViewRepresentable {
             let selection = tv.selectedRange()
             tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
             tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: textNSColor)
+            tv.restyle()
             if themeChanged, selection.location <= (tv.textStorage?.length ?? 0) {
                 tv.setSelectedRange(selection)
             }
@@ -115,6 +117,7 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
             resetTypingAttributes(tv)
+            (tv as? ComposerNSTextView)?.restyle()
             parent.text = (tv as? ComposerNSTextView)?.markdown ?? tv.string
             recalcHeight(tv)
             reportCursor(tv)
@@ -157,6 +160,14 @@ struct ComposerTextView: NSViewRepresentable {
             // An IME candidate being confirmed never reaches here, but be safe.
             let flags = NSApp.currentEvent?.modifierFlags ?? []
             if flags.contains(.shift) || flags.contains(.option) {
+                // ``` + Shift+Return opens a code block; on a list line it continues the list.
+                if let edit = ComposerMarkdown.smartNewline(in: tv.string, cursor: tv.selectedRange().location),
+                   tv.shouldChangeText(in: edit.range, replacementString: edit.replacement) {
+                    tv.replaceCharacters(in: edit.range, with: edit.replacement)
+                    tv.didChangeText()
+                    tv.setSelectedRange(NSRange(location: edit.cursor, length: 0))
+                    return true
+                }
                 tv.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
@@ -188,6 +199,13 @@ struct ComposerTextView: NSViewRepresentable {
 final class ComposerNSTextView: NSTextView {
     weak var coordinator: ComposerTextView.Coordinator?
     var pillFont: NSFont = .systemFont(ofSize: 12.5)
+
+    /// Fonts and colours for bullets, `code` and fenced blocks; the text itself is untouched.
+    func restyle() {
+        guard !hasMarkedText(), let storage = textStorage else { return }
+        ComposerMarkdown.style(storage, font: pillFont, color: textColor ?? .white,
+                               accent: Theme.palette.accentColor.nsColor)
+    }
 
     /// What the draft is: the text with each pill written back as its markdown link.
     var markdown: String { ComposerPills.markdown(from: attributedString()) }

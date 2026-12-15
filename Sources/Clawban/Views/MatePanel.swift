@@ -539,11 +539,9 @@ struct MateConversation: View {
                              writeMessage: { setAsideRequestID = form.requestID; focusRequest += 1 })
                     .id(form.requestID)
             } else {
+                // In the layout, above the input, so it pushes the transcript up instead of covering the field.
+                if mentionOpen { mentionList.padding(.top, 6) }
                 composer
-                    .overlay(alignment: .topLeading) {
-                        if mentionOpen { mentionList.alignmentGuide(.top) { $0[.bottom] + 4 } }
-                    }
-                    .zIndex(1)
             }
         }
         .overlay {
@@ -846,7 +844,6 @@ struct MateConversation: View {
         .frame(maxWidth: .infinity)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-        .shadow(color: .black.opacity(Theme.shadowOpacity(0.5)), radius: 12, y: -4)
         .padding(.horizontal, 10)
     }
 
