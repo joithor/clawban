@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" font-family="-apple-system, system-ui, sans-serif">
+<rect width="1200" height="720" fill="#f1efe9"/>
+<rect x="20" y="20" width="1160" height="680" rx="12" fill="#fff" stroke="#d6d3c9"/>
+<rect x="20" y="20" width="280" height="680" rx="12" fill="#f7f6f2" stroke="#d6d3c9"/>
+<text x="44" y="62" font-size="18" font-weight="600" fill="#1f1f1d">Clawban</text>
+<text x="44" y="104" font-size="12" fill="#6b6a64">BOARDS</text>
+<rect x="34" y="116" width="252" height="34" rx="6" fill="#ebe9e1"/>
+<text x="48" y="138" font-size="14" font-weight="600" fill="#1f1f1d">Backend</text>
+<text x="48" y="178" font-size="12" fill="#6b6a64">MISSIONS</text>
+<rect x="34" y="190" width="252" height="52" rx="6" fill="#fdf3dc" stroke="#e3c27a"/>
+<circle cx="52" cy="216" r="5" fill="#2f7d4f"/>
+<text x="66" y="212" font-size="13" font-weight="600" fill="#1f1f1d">Security audit</text>
+<text x="66" y="230" font-size="11" fill="#6b6a64">live · 3 of 8 done</text>
+<rect x="34" y="250" width="252" height="52" rx="6" fill="#fff" stroke="#e5e2d8"/>
+<circle cx="52" cy="276" r="5" fill="#b7791f"/>
+<text x="66" y="272" font-size="13" fill="#1f1f1d">Auth refactor</text>
+<text x="66" y="290" font-size="11" fill="#6b6a64">paused · waiting on review</text>
+<rect x="34" y="310" width="252" height="52" rx="6" fill="#fff" stroke="#e5e2d8"/>
+<circle cx="52" cy="336" r="5" fill="#9a988f"/>
+<text x="66" y="332" font-size="13" fill="#1f1f1d">Docs cleanup</text>
+<text x="66" y="350" font-size="11" fill="#6b6a64">done · yesterday</text>
+<text x="48" y="392" font-size="13" fill="#2b6cb0">+ New mission</text>
+<line x1="34" y1="620" x2="286" y2="620" stroke="#e1ded3"/>
+<rect x="34" y="634" width="252" height="40" rx="6" fill="#fff" stroke="#e5e2d8"/>
+<text x="48" y="659" font-size="13" fill="#1f1f1d">Inbox</text>
+<rect x="244" y="644" width="30" height="20" rx="10" fill="#c0392b"/>
+<text x="259" y="659" font-size="12" font-weight="600" fill="#fff" text-anchor="middle">2</text>
+<text x="324" y="62" font-size="16" font-weight="600" fill="#1f1f1d">Security audit</text>
+<rect x="450" y="46" width="48" height="22" rx="11" fill="#e1f1e7"/>
+<text x="474" y="62" font-size="12" fill="#2f7d4f" text-anchor="middle">live</text>
+<text x="324" y="86" font-size="12" fill="#6b6a64">Backend mate · one mission live at a time</text>
+<line x1="300" y1="100" x2="820" y2="100" stroke="#e1ded3"/>
+<rect x="324" y="124" width="380" height="64" rx="10" fill="#ebe9e1"/>
+<text x="340" y="150" font-size="13" fill="#1f1f1d">Audit every public endpoint for authz gaps.</text>
+<text x="340" y="170" font-size="13" fill="#1f1f1d">Fix what's cheap, file tickets for the rest.</text>
+<rect x="324" y="206" width="440" height="86" rx="10" fill="#fff" stroke="#d6d3c9"/>
+<text x="340" y="232" font-size="13" fill="#1f1f1d">Found 14 endpoints without an authz check.</text>
+<text x="340" y="252" font-size="13" fill="#1f1f1d">I fixed 3 and opened tickets for 4 more.</text>
+<text x="340" y="272" font-size="12" fill="#6b6a64">Updated the mission canvas.</text>
+<rect x="324" y="310" width="470" height="170" rx="10" fill="#fdf3dc" stroke="#e3c27a"/>
+<text x="340" y="336" font-size="13" font-weight="600" fill="#1f1f1d">The billing endpoints need a policy decision.</text>
+<text x="340" y="356" font-size="12" fill="#6b6a64">How should I handle them?</text>
+<rect x="340" y="370" width="438" height="30" rx="6" fill="#fff" stroke="#d6d3c9"/>
+<text x="354" y="390" font-size="13" fill="#1f1f1d">A  Require the account owner</text>
+<rect x="340" y="406" width="438" height="30" rx="6" fill="#fff" stroke="#d6d3c9"/>
+<text x="354" y="426" font-size="13" fill="#1f1f1d">B  Require any team admin</text>
+<rect x="340" y="442" width="438" height="30" rx="6" fill="#fff" stroke="#d6d3c9"/>
+<text x="354" y="462" font-size="13" fill="#6b6a64">C  Type your own answer…</text>
+<rect x="324" y="640" width="470" height="40" rx="8" fill="#fff" stroke="#d6d3c9"/>
+<text x="340" y="665" font-size="13" fill="#9a988f">Message the mate about this mission</text>
+<line x1="820" y1="20" x2="820" y2="700" stroke="#e1ded3"/>
+<text x="844" y="62" font-size="12" fill="#6b6a64">MISSION CANVAS</text>
+<text x="844" y="92" font-size="14" font-weight="600" fill="#1f1f1d">Audit authz on every endpoint</text>
+<text x="844" y="124" font-size="12" fill="#6b6a64">Done when</text>
+<text x="844" y="148" font-size="13" fill="#2f7d4f">☑</text><text x="866" y="148" font-size="13" fill="#1f1f1d">Inventory all endpoints</text>
+<text x="844" y="172" font-size="13" fill="#2f7d4f">☑</text><text x="866" y="172" font-size="13" fill="#1f1f1d">Fix the cheap gaps</text>
+<text x="844" y="196" font-size="13" fill="#2f7d4f">☑</text><text x="866" y="196" font-size="13" fill="#1f1f1d">File tickets for the rest</text>
+<text x="844" y="220" font-size="13" fill="#9a988f">☐</text><text x="866" y="220" font-size="13" fill="#1f1f1d">Billing policy decided</text>
+<text x="844" y="244" font-size="13" fill="#9a988f">☐</text><text x="866" y="244" font-size="13" fill="#1f1f1d">Re-test everything</text>
+<text x="844" y="284" font-size="12" fill="#6b6a64">Waiting on</text>
+<rect x="844" y="294" width="316" height="40" rx="6" fill="#fdf3dc" stroke="#e3c27a"/>
+<text x="858" y="319" font-size="13" fill="#1f1f1d">Your answer on billing</text>
+<text x="844" y="374" font-size="12" fill="#6b6a64">Decisions</text>
+<text x="844" y="398" font-size="13" fill="#1f1f1d">· Squash-merge only</text>
+<text x="844" y="420" font-size="13" fill="#1f1f1d">· Ask before touching billing</text>
+<text x="844" y="462" font-size="12" fill="#6b6a64">Linear milestone</text>
+<text x="844" y="486" font-size="13" fill="#2b6cb0">Security audit · owner Tanner</text>
+<rect x="844" y="498" width="316" height="8" rx="4" fill="#e5e2d8"/>
+<rect x="844" y="498" width="118" height="8" rx="4" fill="#2f7d4f"/>
+<text x="844" y="528" font-size="12" fill="#6b6a64">37% · updates itself</text>
+<text x="844" y="580" font-size="12" fill="#6b6a64">Autonomy</text>
+<rect x="844" y="590" width="316" height="32" rx="6" fill="#fff" stroke="#d6d3c9"/>
+<text x="858" y="611" font-size="13" fill="#1f1f1d">Ask first</text>
+</svg>

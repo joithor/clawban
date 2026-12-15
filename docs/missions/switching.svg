@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="420" viewBox="0 0 1100 420" font-family="-apple-system, system-ui, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M2 1L8 5L2 9" fill="none" stroke="#6b6a64" stroke-width="1.5"/></marker></defs>
+<rect width="1100" height="420" fill="#f1efe9"/>
+<text x="40" y="44" font-size="16" font-weight="600" fill="#1f1f1d">Switching missions on one board</text>
+<rect x="40" y="80" width="240" height="90" rx="10" fill="#e1f1e7" stroke="#2f7d4f"/>
+<text x="160" y="118" font-size="14" font-weight="600" fill="#1f1f1d" text-anchor="middle">Security audit</text>
+<text x="160" y="142" font-size="12" fill="#2f7d4f" text-anchor="middle">live thread</text>
+<line x1="280" y1="125" x2="430" y2="125" stroke="#6b6a64" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="355" y="112" font-size="12" fill="#6b6a64" text-anchor="middle">1  pause: write state</text>
+<rect x="440" y="80" width="240" height="90" rx="10" fill="#fdf3dc" stroke="#c98a1b"/>
+<text x="560" y="118" font-size="14" font-weight="600" fill="#1f1f1d" text-anchor="middle">Canvas A</text>
+<text x="560" y="142" font-size="12" fill="#6b6a64" text-anchor="middle">goal, done-when, waiting on</text>
+<rect x="440" y="250" width="240" height="90" rx="10" fill="#fdf3dc" stroke="#c98a1b"/>
+<text x="560" y="288" font-size="14" font-weight="600" fill="#1f1f1d" text-anchor="middle">Canvas B</text>
+<text x="560" y="312" font-size="12" fill="#6b6a64" text-anchor="middle">goal, done-when, waiting on</text>
+<line x1="680" y1="295" x2="830" y2="295" stroke="#6b6a64" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="755" y="282" font-size="12" fill="#6b6a64" text-anchor="middle">2  resume: read state</text>
+<rect x="840" y="250" width="220" height="90" rx="10" fill="#e1f1e7" stroke="#2f7d4f"/>
+<text x="950" y="288" font-size="14" font-weight="600" fill="#1f1f1d" text-anchor="middle">Auth refactor</text>
+<text x="950" y="312" font-size="12" fill="#2f7d4f" text-anchor="middle">live thread</text>
+<text x="40" y="390" font-size="12" fill="#6b6a64">One mission is live per board. The canvas is the only memory that crosses the switch. Events a paused mission waits on are held and replayed on resume.</text>
+</svg>
