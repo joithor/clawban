@@ -1376,11 +1376,13 @@ final class AgentMonitor {
         scheduleMateFlush()
     }
 
-    /// GitHub's view of a PR changed: tell the user when it turns green and ready for review, and the mate when
-    /// it does or when its checks start failing. Hands-off cards keep the mate out, but the user is still told.
+    /// GitHub's view of a PR changed: sync authoritative PR state back onto Rex `CardAgent.pullRequests`,
+    /// tell the user when it turns green and ready for review, and the mate when it does or when its checks start failing.
+    /// Hands-off cards keep the mate out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
+        syncRexPRState(from: new)
         reportPRChanges(old: old, new: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
               let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
@@ -1397,6 +1399,28 @@ final class AgentMonitor {
         guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
               !isWatched(new.url, by: mate) else { return }
         queueForMate(mate, MateNotifications.line(for: card, event))
+    }
+
+    /// Syncs authoritative GitHub `PRDetails.state` (`open`/`merged`/`closed`) onto Rex `CardAgent.pullRequests`
+    /// so `allPRsDone` and auto-move to Done fire immediately on PR merge (REQ-9). T3 cards are untouched (D1).
+    private func syncRexPRState(from details: PRDetails) {
+        let normalized = details.state.lowercased()
+        guard normalized == "open" || normalized == "merged" || normalized == "closed" else { return }
+        for card in store.cardsWithAgents {
+            guard var agent = card.agent, agent.effectiveRuntime == .rex else { continue }
+            var changed = false
+            for idx in agent.pullRequests.indices where agent.pullRequests[idx].url == details.url {
+                if agent.pullRequests[idx].state?.lowercased() != normalized {
+                    agent.pullRequests[idx].state = normalized
+                    changed = true
+                }
+            }
+            guard changed else { continue }
+            let old = card.agent!
+            store.setAgent(agent, for: card.id)
+            transitions(card: card, old: old, new: agent)
+            notifyChanges(card: store.card(card.id) ?? card, agent: agent)
+        }
     }
 
     /// Whether `thread` watches this PR itself (`clawban_watch_pr`): then it hears about it from the watch, not twice.
