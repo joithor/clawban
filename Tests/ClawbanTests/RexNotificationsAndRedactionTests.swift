@@ -80,6 +80,7 @@ final class RexNotificationsAndRedactionTests: XCTestCase {
         GH=ghp_1234567890abcdefghijklmnopQRSTUV
         ANT=sk-ant-api03-abcdefghijklmnopqrstuvwx123456
         URL=https://alice:s3cr3tpass@db.example.com/path
+        GOOGLE=AIzaSyA1234567890123456789012345678901-
         -----BEGIN RSA PRIVATE KEY-----
         MIIEowIBAAKCAQEAtokenbody
         -----END RSA PRIVATE KEY-----
@@ -90,9 +91,61 @@ final class RexNotificationsAndRedactionTests: XCTestCase {
         XCTAssertFalse(clean.contains("AKIAIOSFODNN7EXAMPLE"))
         XCTAssertFalse(clean.contains("ghp_1234567890abcdefghijklmnopQRSTUV"))
         XCTAssertFalse(clean.contains("sk-ant-api03-abcdefghijklmnopqrstuvwx123456"))
+        XCTAssertFalse(clean.contains("AIzaSyA1234567890123456789012345678901-"), "Google key ending in '-' must be redacted")
         XCTAssertFalse(clean.contains("s3cr3tpass"))
         XCTAssertFalse(clean.contains("MIIEowIBAAKCAQEAtokenbody"))
         XCTAssertTrue(clean.contains("https://[REDACTED]@db.example.com/path"))
+    }
+
+    func testRexTranscriptReaderSupportsCloveWorktreeEncodingRejectsSymlinkedSubdirAndSkipsOversizedLine() async throws {
+        // Clove worktrees live under `<repo>.clove/<branch>`: `.` and `_` must encode to `-` matching Claude Code.
+        let cloveWT = tempDir.appendingPathComponent("web_app.clove/fix-auth", isDirectory: true)
+        try FileManager.default.createDirectory(at: cloveWT, withIntermediateDirectories: true)
+        let encoded = RexTranscriptReader.claudeProjectSubdirName(forWorkspaceRoot: cloveWT.path)
+        XCTAssertFalse(encoded.contains("."), "Encoded Claude subdir must replace '.' with '-': \(encoded)")
+        XCTAssertFalse(encoded.contains("_"), "Encoded Claude subdir must replace '_' with '-': \(encoded)")
+        XCTAssertTrue(encoded.hasSuffix("web-app-clove-fix-auth"), encoded)
+
+        // Symlinked `<projectSubdir>` pointing outside `~/.claude/projects` must be rejected by O_NOFOLLOW.
+        let projectsRoot = tempDir.appendingPathComponent("claude-projects-sym", isDirectory: true)
+        let outsideDir = tempDir.appendingPathComponent("outside-dir", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectsRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let outsideFile = outsideDir.appendingPathComponent("session.jsonl")
+        try Data("{\"uuid\":\"x\"}\n".utf8).write(to: outsideFile)
+        let symSubdir = projectsRoot.appendingPathComponent(encoded)
+        try FileManager.default.createSymbolicLink(at: symSubdir, withDestinationURL: outsideDir)
+        XCTAssertNil(RexTranscriptReader.openConfinedClaudeTranscript(
+            candidatePath: symSubdir.appendingPathComponent("session.jsonl").path,
+            workspaceRoot: cloveWT.path,
+            claudeProjectsRoot: projectsRoot
+        ), "Symlinked project subdir must be rejected")
+
+        // Oversized (> 1 MB) line must be skipped without wedging subsequent lines.
+        let realProjects = tempDir.appendingPathComponent("claude-projects-big", isDirectory: true)
+        let realSubdir = realProjects.appendingPathComponent(encoded, isDirectory: true)
+        try FileManager.default.createDirectory(at: realSubdir, withIntermediateDirectories: true)
+        let bigFile = realSubdir.appendingPathComponent("big.jsonl")
+        let hugeLine = Data(repeating: 0x41, count: RexTranscriptReader.maxChunkBytes + 50_000) + Data("\n".utf8)
+        let goodLine = Data(#"{"uuid":"after-big","timestamp":"2026-12-15T12:00:00Z","type":"assistant","message":{"role":"assistant","content":"Recovered after oversized line"}}"#.utf8) + Data("\n".utf8)
+        try (hugeLine + goodLine).write(to: bigFile)
+
+        let reader = RexTranscriptReader(
+            workspaceRoot: cloveWT.path,
+            sessionID: "session:01a2726e-b61e-7e66-9b31-597c4e9d9d77",
+            blockID: "block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42",
+            cli: .claude,
+            claudeProjectsRoot: realProjects,
+            transcriptPathProvider: { bigFile.path }
+        )
+        _ = await reader.readUpdates() // advances past first 1 MB chunk of oversized line
+        let after = await reader.readUpdates() // skips remainder of oversized line and parses goodLine!
+        XCTAssertEqual(after.count, 1)
+        if case .message(_, let text, _, _) = after.first?.kind {
+            XCTAssertEqual(text, "Recovered after oversized line")
+        } else {
+            XCTFail("Expected recovered message after >1 MB line")
+        }
     }
 
     // MARK: - RexTranscriptReader confinement, JSONL tailing, and throttled capture

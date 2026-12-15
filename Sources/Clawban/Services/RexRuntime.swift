@@ -537,18 +537,9 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
     func snapshot(for agent: CardAgent) async throws -> AgentSnapshot {
         guard var rex = agent.rex else { throw RuntimeError.missingRexRef }
-        let inspection: RexClient.SessionInspection
-        do {
-            inspection = try await rexClient.inspectSession(sessionID: rex.sessionID)
-        } catch {
-            return AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .missing, rex: rex)
-        }
-        guard let window = inspection.window(containing: rex.blockID) else {
-            return AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .missing, rex: rex)
-        }
-        rex.paneCount = window.blocks.count
 
-        // Check recorded `child_exited` ahead of stale pre-crash hook files.
+        // 1. Always check recorded `child_exited` ahead of `inspectSession` so post-exit block auto-close
+        // never masks a sticky `.completed`/`.failed` process exit as `.missing`.
         if let recorded = telemetry.recordedExit(for: rex.blockID) {
             if recorded.exitCode == 0 {
                 return AgentSnapshot(
@@ -572,7 +563,27 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             }
         }
 
-        // Check `block call process` for authoritative exit code ahead of stale hook files.
+        // 2. Inspect the Rex session: only map confirmed session/block absence to `.missing`;
+        // rethrow daemon-unreachable/timeout errors so `AgentMonitor` sets `rexReachable = false` and retries.
+        let inspection: RexClient.SessionInspection
+        do {
+            inspection = try await rexClient.inspectSession(sessionID: rex.sessionID)
+        } catch let err as RexClient.ClientError {
+            if case .commandFailed(let detail) = err {
+                let lower = detail.lowercased()
+                if lower.contains("not found") || lower.contains("no such session") || lower.contains("unknown session") {
+                    return AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .missing, rex: rex)
+                }
+            }
+            throw err
+        }
+
+        guard let window = inspection.window(containing: rex.blockID) else {
+            return AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .missing, rex: rex)
+        }
+        rex.paneCount = window.blocks.count
+
+        // 3. Check `block call process` for authoritative exit code ahead of stale pre-crash hook files.
         let proc = try? await rexClient.blockProcess(sessionID: rex.sessionID, blockID: rex.blockID)
         if let code = proc?.lastExitCode {
             telemetry.recordChildExited(blockID: rex.blockID, exitCode: code)
@@ -607,12 +618,24 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         case .failed: status = .failed
         case .running, .missing, .stale, nil: status = .running
         }
+        let waitingDetail: String?
+        if status == .waiting {
+            if let msg = hookSnap?.message, !msg.isEmpty {
+                waitingDetail = msg
+            } else if let tool = hookSnap?.toolName, !tool.isEmpty {
+                waitingDetail = "Approve \(tool) in Rex"
+            } else {
+                waitingDetail = "Needs your input in Rex"
+            }
+        } else {
+            waitingDetail = nil
+        }
         return AgentSnapshot(
             threadID: agent.threadID,
             runtime: .rex,
             status: status,
-            waitingRequest: status == .waiting ? (hookSnap?.message ?? "Needs your input in Rex") : nil,
-            lastAssistantMessage: hookSnap?.message.map { SecretRedactor.shared.redact($0) },
+            waitingRequest: waitingDetail,
+            lastAssistantMessage: hookSnap?.message,
             updatedAt: hookSnap?.updatedAt ?? .now,
             lastFinishedAt: status == .completed ? (hookSnap?.updatedAt ?? .now) : nil,
             rex: rex

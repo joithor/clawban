@@ -137,7 +137,7 @@ func intField(_ keys: [String]) -> Int? {
 let eventName = stringField(["hook_event_name", "hookEventName", "event", "hook_event"]) ?? ""
 let transcriptPath = stringField(["transcript_path", "transcriptPath"])
 let notificationType = stringField(["notification_type", "notificationType"])
-let message = stringField(["message", "reason", "title"])
+let message = stringField(["message", "last_assistant_message", "lastAssistantMessage", "reason", "title"])
 let toolName = stringField(["tool_name", "toolName"])
 let cwd = stringField(["cwd", "working_directory", "workingDirectory"])
 

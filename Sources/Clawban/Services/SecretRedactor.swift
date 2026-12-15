@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Redacts secrets, credentials, active Clawban tokens, and ANSI terminal control sequences
@@ -8,6 +9,10 @@ final class SecretRedactor: @unchecked Sendable {
 
     private let lock = NSLock()
     private var dynamicSecrets: Set<String> = []
+    private var cachedFileSecrets: [String] = []
+    private var cachedSecretsMTime: Int = -1
+    private var cachedT3Token: String?
+    private var cachedT3MTime: Int = -1
 
     /// Registers an active secret (master MCP token, scoped per-agent token, T3 token, etc.) for literal redaction.
     func registerSecret(_ secret: String) {
@@ -46,13 +51,12 @@ final class SecretRedactor: @unchecked Sendable {
         var text = Self.stripANSI(input)
         guard !text.isEmpty else { return text }
 
-        // 1. Dynamic active tokens (master + scoped + extra caller-supplied + Secrets file if enabled).
+        // 1. Dynamic active tokens (master + scoped + extra caller-supplied + cached Secrets/T3Server files if enabled).
         var literals = lock.withLock { dynamicSecrets }
         for s in extraSecrets where s.count >= 8 { literals.insert(s) }
         if Secrets.isEnabled {
-            for val in SecretFile(url: Secrets.fileURL).all().values where val.count >= 8 {
-                literals.insert(val)
-            }
+            for val in loadCachedSecretsFile() { literals.insert(val) }
+            if let t3Tok = loadCachedT3Token() { literals.insert(t3Tok) }
         }
         // Replace longest literals first to avoid partial substring residue.
         for secret in literals.sorted(by: { $0.count > $1.count }) {
@@ -86,6 +90,54 @@ final class SecretRedactor: @unchecked Sendable {
         return text
     }
 
+    // MARK: - Cached O_NOFOLLOW disk secret readers (avoids per-block I/O in transcript loops)
+
+    private func loadCachedSecretsFile() -> [String] {
+        let path = Secrets.fileURL.path
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return [] }
+        let mtime = st.st_mtimespec.tv_sec
+        if let hit: [String] = lock.withLock({ cachedSecretsMTime == mtime ? cachedFileSecrets : nil }) {
+            return hit
+        }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return [] }
+        defer { Darwin.close(fd) }
+        var fst = stat()
+        guard fstat(fd, &fst) == 0, (fst.st_mode & S_IFMT) == S_IFREG, fst.st_size <= 256 * 1024 else { return [] }
+        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readData(ofLength: 256 * 1024)
+        let dict = (try? JSONSerialization.jsonObject(with: data) as? [String: String]) ?? [:]
+        let vals = dict.values.filter { $0.count >= 8 }
+        lock.withLock {
+            cachedFileSecrets = Array(vals)
+            cachedSecretsMTime = mtime
+        }
+        return Array(vals)
+    }
+
+    private func loadCachedT3Token() -> String? {
+        let path = T3Server.tokenURL.path
+        var st = stat()
+        guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let mtime = st.st_mtimespec.tv_sec
+        if let hit: String? = lock.withLock({ cachedT3MTime == mtime ? .some(cachedT3Token) : nil }) {
+            return hit
+        }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var fst = stat()
+        guard fstat(fd, &fst) == 0, (fst.st_mode & S_IFMT) == S_IFREG, fst.st_size <= 8192 else { return nil }
+        let raw = String(decoding: FileHandle(fileDescriptor: fd, closeOnDealloc: false).readData(ofLength: 8192), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let tok = raw.count >= 8 ? raw : nil
+        lock.withLock {
+            cachedT3Token = tok
+            cachedT3MTime = mtime
+        }
+        return tok
+    }
+
     // MARK: - Compiled patterns
 
     private static let ansiCSIRegex = try! NSRegularExpression(pattern: #"\x1B\[[0-?]*[ -/]*[@-~]"#)
@@ -102,21 +154,21 @@ final class SecretRedactor: @unchecked Sendable {
 
     private static let patternReplacements: [(NSRegularExpression, String)] = [
         // AWS access key IDs
-        (try! NSRegularExpression(pattern: #"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#), "[REDACTED]"),
+        (try! NSRegularExpression(pattern: #"\b(?:AKIA|ASIA)[0-9A-Z]{16}(?![0-9A-Z])"#), "[REDACTED]"),
         // AWS secret access key assignments
         (try! NSRegularExpression(pattern: #"(?i)(aws_secret_access_key\s*[=:]\s*["']?)[A-Za-z0-9/+=]{30,}(["']?)"#), "$1[REDACTED]$2"),
         // GitHub tokens (classic + fine-grained PAT)
-        (try! NSRegularExpression(pattern: #"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"#), "[REDACTED]"),
-        // Anthropic API keys
-        (try! NSRegularExpression(pattern: #"\bsk-ant-[A-Za-z0-9_-]{20,}\b"#), "[REDACTED]"),
+        (try! NSRegularExpression(pattern: #"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})(?![A-Za-z0-9_])"#), "[REDACTED]"),
+        // Anthropic API keys (use negative lookahead so trailing `-` still matches)
+        (try! NSRegularExpression(pattern: #"\bsk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"#), "[REDACTED]"),
         // OpenAI API keys
-        (try! NSRegularExpression(pattern: #"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b"#), "[REDACTED]"),
+        (try! NSRegularExpression(pattern: #"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"#), "[REDACTED]"),
         // Slack tokens
-        (try! NSRegularExpression(pattern: #"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"#), "[REDACTED]"),
-        // Google API keys
-        (try! NSRegularExpression(pattern: #"\bAIza[0-9A-Za-z_-]{35}\b"#), "[REDACTED]"),
+        (try! NSRegularExpression(pattern: #"\bxox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9-])"#), "[REDACTED]"),
+        // Google API keys (fixed 35-char body; trailing `-` must still match!)
+        (try! NSRegularExpression(pattern: #"\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])"#), "[REDACTED]"),
         // Linear API keys
-        (try! NSRegularExpression(pattern: #"\blin_api_[A-Za-z0-9]{20,}\b"#), "[REDACTED]"),
+        (try! NSRegularExpression(pattern: #"\blin_api_[A-Za-z0-9]{20,}(?![A-Za-z0-9])"#), "[REDACTED]"),
         // Authorization: Bearer <token>
         (try! NSRegularExpression(pattern: #"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}"#), "$1[REDACTED]"),
     ]

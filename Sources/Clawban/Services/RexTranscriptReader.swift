@@ -6,13 +6,14 @@ protocol MateTranscriptSource: Sendable {
     func readUpdates() async -> [TranscriptItem]
 }
 
-/// Tier 3 Rex transcript reader:
+/// Tier 3 Rex transcript reader (actor-serialized to prevent concurrent `byteOffset` / capture races):
 /// - For Claude Code with a Tier 1 `transcriptPath`: strictly confines reads via `realpath` + trailing-slash check
-///   to `~/.claude/projects/<projectSubdir>/` with component-wise `O_NOFOLLOW`, incremental byte offset, 1 MB chunk cap,
+///   to `~/.claude/projects/<projectSubdir>/` with component-wise `O_NOFOLLOW` starting from `claudeProjectsRoot`
+///   (including `<projectSubdir>` itself!), incremental byte offset with oversized-line skip, 1 MB chunk cap,
 ///   256 KB max line cap, max 300 initial items, 6000-char tool output cap, and `SecretRedactor`.
 /// - For Codex, `agy`, or hookless panes: throttled (`>= 2 s`), `64 KB`-capped, `SecretRedactor`-scrubbed
 ///   `rex capture --trim --unwrap`.
-final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
+actor RexTranscriptReader: MateTranscriptSource {
     static let maxChunkBytes = 1 * 1024 * 1024
     static let maxLineBytes = 256 * 1024
     static let maxInitialItems = 300
@@ -24,7 +25,6 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
             .appendingPathComponent(".claude/projects", isDirectory: true)
     }
 
-    private let lock = NSLock()
     private let workspaceRoot: String
     private let sessionID: String
     private let blockID: String
@@ -35,9 +35,10 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
     private let transcriptPathProvider: @Sendable () -> String?
     private let now: @Sendable () -> Date
 
-    // Incremental JSONL reader state
+    // Actor-isolated incremental JSONL reader state
     private var trackedPath: String?
     private var byteOffset: UInt64 = 0
+    private var skippingOversizedLine = false
     private var nextOrdinal = 1
     private var cachedItems: [TranscriptItem] = []
     private var lastCaptureAt: Date = .distantPast
@@ -69,15 +70,23 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
 
     // MARK: - Strict project-subdir confinement + component-wise O_NOFOLLOW
 
-    /// Claude Code maps a workspace path `/Users/alice/foo` to `~/.claude/projects/-Users-alice-foo`.
+    /// Matches Claude Code's exact project-directory encoding: replaces every character outside ASCII `[A-Za-z0-9-]`
+    /// (including `/`, `.`, `_`, spaces — critical for Clove worktrees like `<repo>.clove/<branch>`) with `-`.
     static func claudeProjectSubdirName(forWorkspaceRoot workspaceRoot: String) -> String {
         let canonical = TrustedBinaryLocator.canonicalPath(workspaceRoot)
             ?? URL(fileURLWithPath: workspaceRoot).standardizedFileURL.path
-        return canonical.replacingOccurrences(of: "/", with: "-")
+        return String(canonical.unicodeScalars.map { s -> Character in
+            let v = s.value
+            let isAlnumOrDash = (v >= 0x30 && v <= 0x39)
+                || (v >= 0x41 && v <= 0x5A)
+                || (v >= 0x61 && v <= 0x7A)
+                || v == 0x2D
+            return isAlnumOrDash ? Character(s) : "-"
+        })
     }
 
-    /// Validates that `candidatePath` resolves inside `<claudeProjectsRoot>/<projectSubdir>/` (never another project!)
-    /// and opens the target file via component-wise `O_NOFOLLOW` so symlinks at any level are rejected.
+    /// Validates that `candidatePath` stays strictly inside `<claudeProjectsRoot>/<projectSubdir>/` (rejecting
+    /// cross-project paths AND symlinks at `<projectSubdir>` or any descendant component via `openat(..., O_NOFOLLOW)`).
     static func openConfinedClaudeTranscript(
         candidatePath: String,
         workspaceRoot: String,
@@ -85,29 +94,56 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
     ) -> Int32? {
         guard candidatePath.hasPrefix("/"), !candidatePath.utf8.contains(0) else { return nil }
         guard let canonicalRoot = TrustedBinaryLocator.canonicalPath(claudeProjectsRoot.path) else { return nil }
+        let rootPrefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
         let subdirName = claudeProjectSubdirName(forWorkspaceRoot: workspaceRoot)
         guard !subdirName.isEmpty, !subdirName.contains("/"), subdirName != ".", subdirName != ".." else { return nil }
 
-        let expectedSubdirPath = URL(fileURLWithPath: canonicalRoot, isDirectory: true)
-            .appendingPathComponent(subdirName, isDirectory: true).path
-        guard let canonicalSubdir = TrustedBinaryLocator.canonicalPath(expectedSubdirPath) else { return nil }
-        let requiredPrefix = canonicalSubdir.hasSuffix("/") ? canonicalSubdir : canonicalSubdir + "/"
+        // 1. Open `canonicalRoot`, then open `<subdirName>` with `O_DIRECTORY | O_NOFOLLOW` so a symlinked project subdir fails immediately.
+        let rootFD = Darwin.open(canonicalRoot, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard rootFD >= 0 else { return nil }
+        let subdirFD = openat(rootFD, subdirName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        Darwin.close(rootFD)
+        guard subdirFD >= 0 else { return nil }
 
+        let expectedSubdirPath = rootPrefix + subdirName
+        guard let canonicalSubdir = TrustedBinaryLocator.canonicalPath(expectedSubdirPath),
+              canonicalSubdir == expectedSubdirPath,
+              canonicalSubdir.hasPrefix(rootPrefix) else {
+            Darwin.close(subdirFD)
+            return nil
+        }
+        let requiredPrefix = canonicalSubdir + "/"
+
+        // 2. Canonicalize candidate and require strict prefix inside `canonicalSubdir/`.
         guard let canonicalCandidate = TrustedBinaryLocator.canonicalPath(candidatePath),
               canonicalCandidate.hasPrefix(requiredPrefix) else {
+            Darwin.close(subdirFD)
             return nil
         }
 
-        // Open component-by-component with O_NOFOLLOW starting from canonicalSubdir.
-        let rel = String(canonicalCandidate.dropFirst(requiredPrefix.count))
-        let components = rel.split(separator: "/").map(String.init)
+        // 3. Also derive relative path from standardized lexical candidate so a symlink pointing INTO subdir or OUT OF subdir is rejected.
+        let standardized = URL(fileURLWithPath: candidatePath).standardizedFileURL.path
+        let lexicalRel: String
+        if standardized.hasPrefix(requiredPrefix) {
+            lexicalRel = String(standardized.dropFirst(requiredPrefix.count))
+        } else {
+            // If `claudeProjectsRoot` itself was referenced via a symlinked parent (e.g. /var -> /private/var on macOS),
+            // verify canonicalCandidate matches after resolving only the root prefix.
+            let uncanonSubdirPrefix = claudeProjectsRoot.standardizedFileURL.path.appending("/\(subdirName)/")
+            guard standardized.hasPrefix(uncanonSubdirPrefix) else {
+                Darwin.close(subdirFD)
+                return nil
+            }
+            lexicalRel = String(standardized.dropFirst(uncanonSubdirPrefix.count))
+        }
+
+        let components = lexicalRel.split(separator: "/").map(String.init)
         guard !components.isEmpty, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+            Darwin.close(subdirFD)
             return nil
         }
 
-        var currentFD = Darwin.open(canonicalSubdir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-        guard currentFD >= 0 else { return nil }
-
+        var currentFD = subdirFD
         for (idx, comp) in components.enumerated() {
             let isLast = idx == components.count - 1
             let flags = isLast ? (O_RDONLY | O_NOFOLLOW | O_NONBLOCK) : (O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
@@ -150,22 +186,20 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
         guard fstat(fd, &st) == 0, st.st_size >= 0 else { return nil }
         let fileSize = UInt64(st.st_size)
 
-        let offset: UInt64 = lock.withLock {
-            if trackedPath != candidatePath || fileSize < byteOffset {
-                trackedPath = candidatePath
-                byteOffset = 0
-                nextOrdinal = 1
-                cachedItems = []
-            }
-            return byteOffset
+        if trackedPath != candidatePath || fileSize < byteOffset {
+            trackedPath = candidatePath
+            byteOffset = 0
+            skippingOversizedLine = false
+            nextOrdinal = 1
+            cachedItems = []
         }
 
-        if fileSize == offset {
-            return lock.withLock { cachedItems }
+        if fileSize == byteOffset {
+            return cachedItems
         }
 
-        let toRead = Int(min(UInt64(Self.maxChunkBytes), fileSize - offset))
-        guard lseek(fd, off_t(offset), SEEK_SET) >= 0 else { return nil }
+        let toRead = Int(min(UInt64(Self.maxChunkBytes), fileSize - byteOffset))
+        guard lseek(fd, off_t(byteOffset), SEEK_SET) >= 0 else { return nil }
         var buf = Data(count: toRead)
         var totalRead = 0
         let readOK: Bool = buf.withUnsafeMutableBytes { raw in
@@ -186,36 +220,54 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
         guard readOK else { return nil }
         buf.count = totalRead
 
-        // Advance only through the last complete newline so partial lines aren't dropped.
-        guard let lastNewline = buf.lastIndex(of: 0x0A) else {
-            return lock.withLock { cachedItems }
+        // If we are in the middle of discarding an oversized (>256 KB / >1 MB) line, advance to its newline.
+        var parseStart = buf.startIndex
+        if skippingOversizedLine {
+            if let firstNL = buf.firstIndex(of: 0x0A) {
+                let skipped = UInt64(firstNL - buf.startIndex + 1)
+                byteOffset += skipped
+                skippingOversizedLine = false
+                parseStart = buf.index(after: firstNL)
+            } else {
+                byteOffset += UInt64(totalRead)
+                return cachedItems
+            }
         }
-        let completeSlice = buf[buf.startIndex...lastNewline]
+
+        guard parseStart < buf.endIndex else { return cachedItems }
+        let remaining = buf[parseStart..<buf.endIndex]
+
+        guard let lastNewline = remaining.lastIndex(of: 0x0A) else {
+            // If no newline appeared even after reading >= maxLineBytes, mark oversized and advance so reader never wedges.
+            if remaining.count >= Self.maxLineBytes || (totalRead == Self.maxChunkBytes && byteOffset + UInt64(remaining.count) < fileSize) {
+                byteOffset += UInt64(remaining.count)
+                skippingOversizedLine = true
+            }
+            return cachedItems
+        }
+
+        let completeSlice = remaining[remaining.startIndex...lastNewline]
         let consumedBytes = UInt64(completeSlice.count)
 
         var newItems: [TranscriptItem] = []
         var cursor = completeSlice.startIndex
-        var localOrdinal = lock.withLock { nextOrdinal }
 
         while cursor < completeSlice.endIndex {
             guard let nl = completeSlice[cursor..<completeSlice.endIndex].firstIndex(of: 0x0A) else { break }
             let lineData = completeSlice[cursor..<nl]
             cursor = completeSlice.index(after: nl)
             guard !lineData.isEmpty, lineData.count <= Self.maxLineBytes else { continue }
-            if let parsed = parseClaudeJSONLLine(Data(lineData), startingOrdinal: &localOrdinal) {
+            if let parsed = parseClaudeJSONLLine(Data(lineData), startingOrdinal: &nextOrdinal) {
                 newItems += parsed
             }
         }
 
-        return lock.withLock {
-            byteOffset += consumedBytes
-            nextOrdinal = localOrdinal
-            cachedItems.append(contentsOf: newItems)
-            if cachedItems.count > Self.maxInitialItems {
-                cachedItems = Array(cachedItems.suffix(Self.maxInitialItems))
-            }
-            return cachedItems
+        byteOffset += consumedBytes
+        cachedItems.append(contentsOf: newItems)
+        if cachedItems.count > Self.maxInitialItems {
+            cachedItems = Array(cachedItems.suffix(Self.maxInitialItems))
         }
+        return cachedItems
     }
 
     private func parseClaudeJSONLLine(_ data: Data, startingOrdinal ordinal: inout Int) -> [TranscriptItem]? {
@@ -336,16 +388,11 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
 
     private func readThrottledCapture() async -> [TranscriptItem] {
         let current = now()
-        let cached: [TranscriptItem]? = lock.withLock {
-            if current.timeIntervalSince(lastCaptureAt) < Self.captureMinInterval {
-                return lastCaptureItems
-            }
-            return nil
+        if current.timeIntervalSince(lastCaptureAt) < Self.captureMinInterval {
+            return lastCaptureItems
         }
-        if let cached { return cached }
-
         guard let raw = try? await captureProvider(sessionID, blockID) else {
-            return lock.withLock { lastCaptureItems }
+            return lastCaptureItems
         }
         // Cap to last 64 KB BEFORE redaction so memory stays bounded.
         let tailData = Data(raw.utf8.suffix(Self.captureTailBytes))
@@ -361,10 +408,8 @@ final class RexTranscriptReader: MateTranscriptSource, @unchecked Sendable {
                 kind: .message(isUser: false, text: redacted, images: [], fromAgent: false)
             ),
         ]
-        lock.withLock {
-            lastCaptureAt = current
-            lastCaptureItems = items
-        }
+        lastCaptureAt = current
+        lastCaptureItems = items
         return items
     }
 }

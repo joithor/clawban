@@ -161,7 +161,6 @@ final class ToolRouter {
     static let minionAllowedTools: Set<String> = [
         "clawban_get_board",
         "clawban_board_status",
-        "clawban_update_board",
         "clawban_add_cards",
         "clawban_import_linear_issue",
         "clawban_update_card",
@@ -242,15 +241,15 @@ final class ToolRouter {
     }
 
     private func authorize(tool: String, caller: ResolvedCaller, context: ToolContext) throws {
-        // REQ-11: When a scoped token is bound to a specific Rex blockID, reject sibling split panes presenting a different REX_BLOCK.
+        // REQ-11: When a scoped token is bound to a specific Rex blockID, fail closed on BOTH missing and mismatched REX_BLOCK
+        // so sibling split panes or processes unsetting REX_BLOCK cannot reuse the primary agent's scoped token.
         if let auth = context.authenticatedCaller,
            let expectedBlock = auth.blockID,
-           let presentedBlock = context.rexBlockID,
-           presentedBlock != expectedBlock {
+           context.rexBlockID != expectedBlock {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
-                            cardID: caller.cardID, agentID: caller.agentID, blockID: presentedBlock,
+                            cardID: caller.cardID, agentID: caller.agentID, blockID: context.rexBlockID,
                             tool: tool, reason: "rex_block_mismatch")
-            throw ToolError("Access denied: REX_BLOCK (\(presentedBlock)) does not match this token's bound block.")
+            throw ToolError("Access denied: REX_BLOCK (\(context.rexBlockID ?? "missing")) does not match this token's bound block.")
         }
         // Interactive-only tools across all runtimes.
         if (tool == "clawban_delete_board" || tool == "clawban_import_rex_session" || tool == "clawban_set_mate"),
@@ -282,7 +281,7 @@ final class ToolRouter {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                             cardID: caller.cardID, agentID: caller.agentID, blockID: caller.blockID,
                             tool: tool, reason: "cross_board")
-            throw ToolError("Access denied: this \(caller.role.rawValue) caller is scoped to its own board and cannot access \"\(board.name)\".")
+            throw ToolError("Access denied: this \(caller.role.rawValue) caller is scoped to its own board.")
         }
     }
 
@@ -2867,7 +2866,14 @@ final class ToolRouter {
                 let captured = (try? await rt.rexClient.capture(sessionID: rex.sessionID, blockID: rex.blockID)) ?? ""
                 status = snap.status
                 needsInput = snap.status == .waiting || snap.pendingRequestCount > 0
-                rawLines = captured.isEmpty ? [] : [String(captured.suffix(Self.agentMessageLimit))]
+                if captured.isEmpty {
+                    rawLines = []
+                } else {
+                    // Cap to 64 KB, redact FIRST, then slice to agentMessageLimit so secrets straddling the boundary are never leaked.
+                    let bounded = String(decoding: Data(captured.utf8.suffix(64 * 1024)), as: UTF8.self)
+                    let redacted = SecretRedactor.shared.redact(bounded)
+                    rawLines = [String(redacted.suffix(Self.agentMessageLimit))]
+                }
             } else {
                 status = agent.status
                 needsInput = agent.needsInput
@@ -2960,6 +2966,9 @@ final class ToolRouter {
         }
         var rexWorkspace: RexWorkspaceLink?
         if runtimeRaw == "rex" || Self.nonEmpty(args["repo"]) != nil {
+            guard isRexEnabled() else {
+                throw ToolError("Rex runtime is not enabled. Enable Rex Runtime in Clawban Settings first.")
+            }
             guard let rawRepo = Self.nonEmpty(args["repo"]) else {
                 throw ToolError("`runtime: \"rex\"` requires `repo` (a registered local repository; see clawban_list_repos).")
             }

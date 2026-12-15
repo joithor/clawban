@@ -87,6 +87,7 @@ struct ClawbanApp: App {
                 .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.saveNow()
+                    agents.stopRexEventStream()
                     api.stop()
                 }
         }

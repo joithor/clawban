@@ -89,20 +89,26 @@ final class RexHookInstallerSchemaTests: XCTestCase {
         XCTAssertEqual(RexHookInstaller.codexTrustStatus(paths: paths),
                        .untrusted(hint: RexHookInstaller.codexUntrustedHint))
 
-        // Add matching [hooks.state."<abs-path>:<snake_case_event>:0:0"] trusted entries -> `.trusted`.
+        // Add real Codex `trusted_hash = "sha256:..."` entries -> `.trusted`.
         let absPath = TrustedBinaryLocator.canonicalPath(paths.codexHooks.path) ?? paths.codexHooks.path
         let toml = """
         [hooks.state."\(absPath):user_prompt_submit:0:0"]
-        trusted = true
+        trusted_hash = "sha256:abcdef0123456789" # live codex format
 
         [hooks.state."\(absPath):permission_request:0:0"]
-        trusted = true
+        trusted_hash = "sha256:1234567890abcdef"
 
         [hooks.state."\(absPath):stop:0:0"]
-        trusted = true
+        trusted_hash = "sha256:fedcba9876543210"
         """
         try Data(toml.utf8).write(to: paths.codexConfigTOML)
         XCTAssertEqual(RexHookInstaller.codexTrustStatus(paths: paths), .trusted)
+
+        // Explicit `enabled = false` alongside `trusted_hash` must still report `.untrusted`.
+        let disabledToml = toml + "\nenabled = false\n"
+        try Data(disabledToml.utf8).write(to: paths.codexConfigTOML)
+        XCTAssertEqual(RexHookInstaller.codexTrustStatus(paths: paths),
+                       .untrusted(hint: RexHookInstaller.codexUntrustedHint))
     }
 
     func testAgyTopLevelNamedGroupSchemaPreservesOtherGroupsAndRejectsSymlinks() throws {

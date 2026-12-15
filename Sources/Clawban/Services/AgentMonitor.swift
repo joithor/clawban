@@ -227,21 +227,7 @@ final class AgentMonitor {
             }
         }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
-        if let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
-            rexRT.telemetry.pruneStaleStateFiles()
-            rexRT.telemetry.startEventStream(
-                onEvent: { [weak self] event in
-                    Task { @MainActor [weak self] in
-                        self?.handleRexStreamEvent(event)
-                    }
-                },
-                onReconcile: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        await self?.pollOnce()
-                    }
-                }
-            )
-        }
+        syncRexEventStreamState()
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -838,7 +824,40 @@ final class AgentMonitor {
         return now.timeIntervalSince(lastRefresh) >= mergedRecheckInterval
     }
 
+    /// Lazily starts or stops the Tier 2 `rex events` stream as `rexEnabled` toggles at runtime,
+    /// ensuring zero background spawns when Rex is off (D1) and immediate activation without restart when enabled.
+    func syncRexEventStreamState() {
+        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo else { return }
+        if let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
+            if !rexRT.telemetry.isEventStreamRunning {
+                rexRT.telemetry.pruneStaleStateFiles()
+                rexRT.telemetry.startEventStream(
+                    onEvent: { [weak self] event in
+                        Task { @MainActor [weak self] in
+                            self?.handleRexStreamEvent(event)
+                        }
+                    },
+                    onReconcile: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            await self?.pollOnce()
+                        }
+                    }
+                )
+            }
+        } else if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime,
+                  rawRex.telemetry.isEventStreamRunning {
+            rawRex.telemetry.stopEventStream()
+        }
+    }
+
+    func stopRexEventStream() {
+        if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime {
+            rawRex.telemetry.stopEventStream()
+        }
+    }
+
     func pollOnce() async {
+        syncRexEventStreamState()
         let allWithAgents = store.cardsWithAgents
         let t3Cards = allWithAgents.filter { $0.agent?.effectiveRuntime == .t3 }
         let rexCards = allWithAgents.filter { $0.agent?.effectiveRuntime == .rex }
@@ -1059,8 +1078,10 @@ final class AgentMonitor {
         }
         if !dueRex.isEmpty, let rexRuntime {
             for item in dueRex {
+                let nonce = PromptFraming.randomNonce()
+                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(item.message, nonce: nonce)
                 do {
-                    try await rexRuntime.sendToCoordinator(item.mate, message: item.message, automated: true)
+                    try await rexRuntime.sendToCoordinator(item.mate, message: framed, automated: true)
                     store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: now())
                 } catch {
                     Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -1277,7 +1298,19 @@ final class AgentMonitor {
         if agent.isSettled { return nil }
 
         let sameBlock = (snap.rex?.blockID == nil) || (snap.rex?.blockID == agent.rex?.blockID)
-        let keepSticky: Bool = sameBlock && (
+        let hasRecordedExit: Bool = {
+            guard let blockID = agent.rex?.blockID,
+                  let rexRT = runtimes.runtime(for: .rex) as? RexRuntime else { return false }
+            return rexRT.telemetry.recordedExit(for: blockID) != nil
+        }()
+        // Allow live in-process multi-turn transitions (Turn 1 Stop -> Turn 2 running/waiting) ONLY when the CLI process
+        // has NOT exited and the new hook snapshot is strictly newer than `lastFinishedAt`.
+        let isLiveNextTurn: Bool = !hasRecordedExit
+            && agent.status == .completed
+            && (snap.status == .running || snap.status == .waiting)
+            && snap.updatedAt.flatMap { snapAt in agent.lastFinishedAt.map { snapAt > $0 } } == true
+
+        let keepSticky: Bool = sameBlock && !isLiveNextTurn && (
             (agent.status == .failed && snap.status != .failed)
                 || (agent.status == .completed && snap.status != .completed && snap.status != .failed)
         )
@@ -1336,7 +1369,8 @@ final class AgentMonitor {
 
     /// Batched per-repo GraphQL PR discovery for Rex cards (at most once per 30 s per repo; skipped when Rex is off).
     private func discoverRexPRsIfDue(for rexCards: [Card]) async {
-        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo, !rexCards.isEmpty else { return }
+        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo, !rexCards.isEmpty,
+              runtimes.runtime(for: .rex) != nil else { return }
         let t = now()
         var branchesByRepo: [String: [(cardID: UUID, branch: String)]] = [:]
         for card in rexCards {
@@ -1358,24 +1392,27 @@ final class AgentMonitor {
                 branches: branches,
                 cache: prs
             ), !discovered.isEmpty else { continue }
-            var newlyFound: [(cardID: UUID, urls: [String])] = []
+            var newlyFound: [(card: Card, old: CardAgent, agent: CardAgent, urls: [String])] = []
             store.batch {
                 for item in items {
                     guard let found = discovered[item.branch], !found.isEmpty,
-                          let card = store.card(item.cardID), var agent = card.agent,
-                          agent.effectiveRuntime == .rex else { continue }
-                    let existing = Set(agent.pullRequests.map(\.url))
+                          let card = store.card(item.cardID), let old = card.agent,
+                          old.effectiveRuntime == .rex else { continue }
+                    let existing = Set(old.pullRequests.map(\.url))
                     let added = found.filter { !existing.contains($0.url) }
                     guard !added.isEmpty else { continue }
-                    agent.pullRequests.append(contentsOf: added)
-                    store.setAgent(agent, for: item.cardID)
-                    newlyFound.append((item.cardID, added.map(\.url)))
+                    var updated = old
+                    updated.pullRequests.append(contentsOf: added)
+                    store.setAgent(updated, for: item.cardID)
+                    newlyFound.append((card, old, updated, added.map(\.url)))
                 }
             }
             for item in newlyFound {
                 let prs = prs
                 Task { await prs.refresh(item.urls, force: true) }
-                labeler.labelNew(cardID: item.cardID, urls: item.urls)
+                labeler.labelNew(cardID: item.card.id, urls: item.urls)
+                transitions(card: item.card, old: item.old, new: item.agent)
+                notifyChanges(card: store.card(item.card.id) ?? item.card, agent: item.agent)
             }
         }
     }

@@ -31,16 +31,17 @@ enum MateDebug {
         return s < 90 ? "\(s)s ago" : s < 5400 ? "\(s / 60)m ago" : "\(s / 3600)h ago"
     }
 
-    private static func run(_ r: InboxActions.LatestRun?, _ now: Date) -> String {
-        guard let r else { return "unreadable (T3 database)" }
+    private static func run(_ r: InboxActions.LatestRun?, _ now: Date, isRex: Bool = false) -> String {
+        guard let r else { return isRex ? "no hook state" : "unreadable (T3 database)" }
         return r.active ? "running" : "idle, last run ended \(ago(r.endedAt, now))"
     }
 
     static func report(board: Board, chatItems: [TranscriptItem], context c: Context) -> String {
+        let isRex = board.effectiveRuntime == .rex
         var out: [String] = ["Clawban debug · board \"\(board.name)\" · \(c.now.formatted(.iso8601))"]
         out.append("instructions: current v\(MateUpdates.currentVersion); mate v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
-        out.append("mate thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now))")
-        out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now))")
+        out.append("mate thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now, isRex: isRex))")
+        out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now, isRex: isRex))")
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
         if board.effectiveRuntime == .rex || c.rexReachable != nil || c.rexTelemetryTier != nil {
             out.append("Rex reachable: \(c.rexReachable.map { $0 ? "yes" : "NO" } ?? "unknown") · tier: \(c.rexTelemetryTier ?? "tier2") · hook age: \(ago(c.rexHookUpdatedAt, c.now))")

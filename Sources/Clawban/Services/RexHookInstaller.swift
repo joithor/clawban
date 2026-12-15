@@ -90,7 +90,11 @@ enum RexHookInstaller {
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 4 * 1024 * 1024 else {
             throw InstallError.unsafeFile(url.path)
         }
-        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readDataToEndOfFile()
+        let maxBytes = 4 * 1024 * 1024
+        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readData(ofLength: maxBytes + 1)
+        guard data.count <= maxBytes else {
+            throw InstallError.unsafeFile(url.path)
+        }
         if data.isEmpty { return ([:], data) }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw InstallError.invalidJSON(url.path)
@@ -110,9 +114,17 @@ enum RexHookInstaller {
         do {
             if let originalData {
                 let backupURL = url.appendingPathExtension("clawban.bak")
-                try SecureFileIO.writeAtomicPrivate(originalData, to: backupURL, ensureDirMode: false)
+                // Keep the original pre-Clawban backup intact across re-installs / uninstalls; write if absent.
+                var bakStat = stat()
+                if lstat(backupURL.path, &bakStat) != 0 {
+                    try SecureFileIO.writeAtomicPrivate(originalData, to: backupURL, ensureDirMode: false)
+                } else if (bakStat.st_mode & S_IFMT) != S_IFREG {
+                    throw InstallError.unsafeFile(backupURL.path)
+                }
             }
             try SecureFileIO.writeAtomicPrivate(encoded + Data("\n".utf8), to: url, ensureDirMode: false)
+        } catch let err as InstallError {
+            throw err
         } catch {
             throw InstallError.writeFailed(error.localizedDescription)
         }
@@ -313,28 +325,60 @@ enum RexHookInstaller {
         return .trusted
     }
 
-    /// Parses `[hooks.state."<key>"]` sections (with `trusted = true` or `enabled = true` and not `trusted = false`) from config.toml.
+    /// Parses `[hooks.state."<key>"]` sections from Codex's `~/.codex/config.toml`.
+    /// Recognizes real Codex `trusted_hash = "sha256:..."` as well as boolean `trusted`/`enabled`/`approved`
+    /// and `status = "trusted"`, while honoring any explicit disable (`trusted = false`, `enabled = false`, `disabled = true`).
     static func parseCodexTrustedHookKeys(from toml: String) -> Set<String> {
         var trusted: Set<String> = []
         var currentKey: String?
-        var sawTrustValue = false
-        var isTrusted = false
+        var hasPositiveTrust = false
+        var explicitlyDisabled = false
 
         func flush() {
-            if let k = currentKey, sawTrustValue, isTrusted {
+            if let k = currentKey, hasPositiveTrust, !explicitlyDisabled {
                 trusted.insert(k)
             }
             currentKey = nil
-            sawTrustValue = false
-            isTrusted = false
+            hasPositiveTrust = false
+            explicitlyDisabled = false
+        }
+
+        func stripInlineComment(_ raw: String) -> String {
+            var inQuotes = false
+            var escaped = false
+            var out = ""
+            for ch in raw {
+                if escaped {
+                    out.append(ch)
+                    escaped = false
+                    continue
+                }
+                if ch == "\\" && inQuotes {
+                    out.append(ch)
+                    escaped = true
+                    continue
+                }
+                if ch == "\"" {
+                    inQuotes.toggle()
+                    out.append(ch)
+                    continue
+                }
+                if ch == "#" && !inQuotes { break }
+                out.append(ch)
+            }
+            return out.trimmingCharacters(in: .whitespaces)
+        }
+
+        func unquotedString(_ value: String) -> String? {
+            guard value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") else { return nil }
+            return String(value.dropFirst().dropLast())
         }
 
         for rawLine in toml.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
+            let line = stripInlineComment(rawLine)
+            if line.isEmpty { continue }
             if line.hasPrefix("[") && line.hasSuffix("]") {
                 flush()
-                // Match [hooks.state."<key>"]
                 let inner = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
                 if inner.hasPrefix("hooks.state.\"") && inner.hasSuffix("\"") {
                     let key = String(inner.dropFirst("hooks.state.\"".count).dropLast())
@@ -342,17 +386,33 @@ enum RexHookInstaller {
                 }
                 continue
             }
-            if currentKey != nil {
-                if let eq = line.firstIndex(of: "=") {
-                    let k = line[..<eq].trimmingCharacters(in: .whitespaces)
-                    let v = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces).lowercased()
-                    if k == "trusted" || k == "enabled" || k == "approved" {
-                        sawTrustValue = true
-                        isTrusted = (v == "true")
-                    } else if k == "status" {
-                        sawTrustValue = true
-                        isTrusted = (v == "\"trusted\"" || v == "\"approved\"" || v == "\"enabled\"")
+            if currentKey != nil, let eq = line.firstIndex(of: "=") {
+                let k = line[..<eq].trimmingCharacters(in: .whitespaces)
+                let v = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+                let vl = v.lowercased()
+                switch k {
+                case "trusted_hash":
+                    if let hash = unquotedString(v), !hash.isEmpty {
+                        hasPositiveTrust = true
                     }
+                case "trusted", "approved":
+                    if vl == "true" { hasPositiveTrust = true }
+                    else if vl == "false" { explicitlyDisabled = true }
+                case "enabled":
+                    if vl == "true" { hasPositiveTrust = true }
+                    else if vl == "false" { explicitlyDisabled = true }
+                case "disabled":
+                    if vl == "true" { explicitlyDisabled = true }
+                case "status":
+                    if let s = unquotedString(vl) {
+                        if s == "trusted" || s == "approved" || s == "enabled" {
+                            hasPositiveTrust = true
+                        } else if s == "untrusted" || s == "disabled" || s == "denied" {
+                            explicitlyDisabled = true
+                        }
+                    }
+                default:
+                    break
                 }
             }
         }

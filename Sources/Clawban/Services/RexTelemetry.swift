@@ -41,8 +41,10 @@ final class RexTelemetry: @unchecked Sendable {
     let stateDirectory: URL
     private let lock = NSLock()
     private var childExits: [String: ExitRecord] = [:] // keyed by blockID
-    private var streamTask: Task<Void, Never>?
+    private var streamStopped = true
+    private var streamGeneration: UInt64 = 0
     private var streamProcess: Process?
+    private let streamQueue = DispatchQueue(label: "clawban.rex.events", qos: .utility)
     private let log = Logger(subsystem: "Clawban", category: "RexTelemetry")
     private let redactor: SecretRedactor
 
@@ -52,6 +54,14 @@ final class RexTelemetry: @unchecked Sendable {
     ) {
         self.stateDirectory = stateDirectory
         self.redactor = redactor
+    }
+
+    deinit {
+        stopEventStream()
+    }
+
+    var isEventStreamRunning: Bool {
+        lock.withLock { !streamStopped }
     }
 
     // MARK: - File naming (sibling-safe)
@@ -190,33 +200,49 @@ final class RexTelemetry: @unchecked Sendable {
         }
     }
 
-    // MARK: - Cleanup & 7-day startup GC
+    // MARK: - Cleanup & 7-day startup GC (`O_DIRECTORY|O_NOFOLLOW` + `unlinkat`)
 
     func deleteStateFiles(agentID: String) {
         guard CLIModelCatalog.isValidAgentID(agentID) else { return }
         let prefix = "\(agentID)."
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: stateDirectory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        for url in entries where url.lastPathComponent.hasPrefix(prefix) && url.pathExtension == "json" {
-            try? FileManager.default.removeItem(at: url)
+        removeMatchingStateFiles { name, _ in
+            name.hasPrefix(prefix) && name.hasSuffix(".json")
         }
     }
 
     func pruneStaleStateFiles(olderThan retentionSeconds: TimeInterval = stateRetentionSeconds, now: Date = .now) {
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: stateDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        for url in entries where url.pathExtension == "json" {
-            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-            guard vals?.isRegularFile == true, let mtime = vals?.contentModificationDate else { continue }
-            if now.timeIntervalSince(mtime) >= retentionSeconds {
-                try? FileManager.default.removeItem(at: url)
+        removeMatchingStateFiles { name, st in
+            guard name.hasSuffix(".json") else { return false }
+            let mtime = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+            return now.timeIntervalSince(mtime) >= retentionSeconds
+        }
+    }
+
+    private func removeMatchingStateFiles(predicate: (_ fileName: String, _ st: stat) -> Bool) {
+        let dirFD = Darwin.open(stateDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dirFD >= 0 else { return }
+        guard let dir = fdopendir(dirFD) else {
+            Darwin.close(dirFD)
+            return
+        }
+        defer { closedir(dir) }
+
+        var toUnlink: [String] = []
+        while let entryPtr = readdir(dir) {
+            var dname = entryPtr.pointee.d_name
+            let name = withUnsafePointer(to: &dname) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN)) { String(cString: $0) }
             }
+            if name == "." || name == ".." || name.hasPrefix(".") { continue }
+            var st = stat()
+            guard fstatat(dirFD, name, &st, AT_SYMLINK_NOFOLLOW) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG else { continue }
+            if predicate(name, st) {
+                toUnlink.append(name)
+            }
+        }
+        for name in toUnlink {
+            _ = unlinkat(dirFD, name, 0)
         }
     }
 
@@ -249,8 +275,8 @@ final class RexTelemetry: @unchecked Sendable {
         return nil
     }
 
-    /// Starts the long-lived `rex --autostart=false events --all --json` stream with 64 KB line cap and
-    /// 1 s → 30 s exponential backoff reconnect + reconcile callback. Never runs during tests or demo modes.
+    /// Starts the long-lived `rex --autostart=false events --all --json` stream on a dedicated utility DispatchQueue
+    /// (never pinning a Swift Concurrency cooperative pool thread) with 64 KB line cap and 1 s -> 30 s exponential backoff.
     func startEventStream(
         rexBinaryResolver: @escaping @Sendable () -> String? = { TrustedBinaryLocator.locateRex() },
         onEvent: @escaping @Sendable (StreamEvent) -> Void,
@@ -258,35 +284,68 @@ final class RexTelemetry: @unchecked Sendable {
     ) {
         guard !ClawbanApp.isTesting, !ClawbanApp.isDemo else { return }
         stopEventStream()
-        let task = Task.detached(priority: .utility) { [weak self] in
-            var backoffSeconds: Double = 1
-            while !Task.isCancelled {
-                guard let self else { return }
-                guard RuntimeRegistry.rexEnabled(), let rexPath = rexBinaryResolver() else {
-                    try? await Task.sleep(for: .seconds(5))
-                    continue
-                }
-                let ok = self.runEventStreamOnce(rexPath: rexPath, onEvent: onEvent)
-                if Task.isCancelled { return }
-                onReconcile()
-                if ok { backoffSeconds = 1 } else { backoffSeconds = min(30, backoffSeconds * 2) }
-                try? await Task.sleep(for: .seconds(backoffSeconds))
-            }
+        let generation: UInt64 = lock.withLock {
+            streamStopped = false
+            streamGeneration &+= 1
+            return streamGeneration
         }
-        lock.withLock { streamTask = task }
+        scheduleStreamLoop(generation: generation, backoffSeconds: 1,
+                           rexBinaryResolver: rexBinaryResolver, onEvent: onEvent, onReconcile: onReconcile)
     }
 
     func stopEventStream() {
-        let (task, proc) = lock.withLock { () -> (Task<Void, Never>?, Process?) in
-            let t = streamTask; let p = streamProcess
-            streamTask = nil; streamProcess = nil
-            return (t, p)
+        let proc: Process? = lock.withLock {
+            streamStopped = true
+            streamGeneration &+= 1
+            let p = streamProcess
+            streamProcess = nil
+            return p
         }
-        task?.cancel()
-        if let proc, proc.isRunning { proc.terminate() }
+        if let proc, proc.isRunning {
+            proc.terminate()
+            let pid = proc.processIdentifier
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if proc.isRunning { _ = Darwin.kill(pid, SIGKILL) }
+            }
+        }
     }
 
-    private func runEventStreamOnce(rexPath: String, onEvent: @escaping @Sendable (StreamEvent) -> Void) -> Bool {
+    private func isStreamActive(generation: UInt64) -> Bool {
+        lock.withLock { !streamStopped && streamGeneration == generation }
+    }
+
+    private func scheduleStreamLoop(
+        generation: UInt64,
+        backoffSeconds: Double,
+        rexBinaryResolver: @escaping @Sendable () -> String?,
+        onEvent: @escaping @Sendable (StreamEvent) -> Void,
+        onReconcile: @escaping @Sendable () -> Void
+    ) {
+        streamQueue.async { [weak self] in
+            guard let self, self.isStreamActive(generation: generation) else { return }
+            guard RuntimeRegistry.rexEnabled(), let rexPath = rexBinaryResolver() else {
+                self.streamQueue.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    self?.scheduleStreamLoop(generation: generation, backoffSeconds: 1,
+                                             rexBinaryResolver: rexBinaryResolver, onEvent: onEvent, onReconcile: onReconcile)
+                }
+                return
+            }
+            let ok = self.runEventStreamOnce(rexPath: rexPath, generation: generation, onEvent: onEvent)
+            guard self.isStreamActive(generation: generation) else { return }
+            onReconcile()
+            let nextBackoff = ok ? 1.0 : min(30.0, backoffSeconds * 2.0)
+            self.streamQueue.asyncAfter(deadline: .now() + nextBackoff) { [weak self] in
+                self?.scheduleStreamLoop(generation: generation, backoffSeconds: nextBackoff,
+                                         rexBinaryResolver: rexBinaryResolver, onEvent: onEvent, onReconcile: onReconcile)
+            }
+        }
+    }
+
+    private func runEventStreamOnce(
+        rexPath: String,
+        generation: UInt64,
+        onEvent: @escaping @Sendable (StreamEvent) -> Void
+    ) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: rexPath)
         p.arguments = ["--autostart=false", "events", "--all", "--json"]
@@ -295,16 +354,29 @@ final class RexTelemetry: @unchecked Sendable {
         let outPipe = Pipe()
         p.standardOutput = outPipe
         p.standardError = FileHandle.nullDevice
-        lock.withLock { streamProcess = p }
+
+        // Hold lock across stop-check + process launch so `stopEventStream` can never race with `p.run()`.
+        let launched: Bool = lock.withLock {
+            guard !streamStopped && streamGeneration == generation else { return false }
+            do {
+                try p.run()
+                streamProcess = p
+                return true
+            } catch {
+                log.notice("rex events stream failed to start: \(error.localizedDescription, privacy: .private)")
+                return false
+            }
+        }
+        // Close parent's write end immediately so EOF is delivered cleanly when the child exits.
+        try? outPipe.fileHandleForWriting.close()
+        guard launched else {
+            try? outPipe.fileHandleForReading.close()
+            return false
+        }
         defer {
+            try? outPipe.fileHandleForReading.close()
             lock.withLock { if streamProcess === p { streamProcess = nil } }
             if p.isRunning { p.terminate() }
-        }
-        do {
-            try p.run()
-        } catch {
-            log.notice("rex events stream failed to start: \(error.localizedDescription, privacy: .private)")
-            return false
         }
 
         let fd = outPipe.fileHandleForReading.fileDescriptor
@@ -313,7 +385,7 @@ final class RexTelemetry: @unchecked Sendable {
         var droppingOversizedLine = false
         var sawAnyData = false
 
-        while !Task.isCancelled {
+        while isStreamActive(generation: generation) {
             let n = Darwin.read(fd, &chunk, chunk.count)
             if n > 0 {
                 sawAnyData = true
@@ -334,7 +406,6 @@ final class RexTelemetry: @unchecked Sendable {
                         if buffer.count < Self.maxEventLineBytes {
                             buffer.append(b)
                         } else {
-                            // Drop lines exceeding 64 KB cap without unbounded memory growth.
                             droppingOversizedLine = true
                             buffer.removeAll(keepingCapacity: false)
                         }

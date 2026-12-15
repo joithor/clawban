@@ -103,9 +103,33 @@ final class ScopedTokenStore: @unchecked Sendable {
         guard let decoded = try? JSONDecoder().decode([Record].self, from: data) else {
             return
         }
-        lock.withLock {
-            records = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
+        let loaded = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
+        var reloadedRaw: [String: String] = [:]
+        for rec in loaded.values where rec.status == .active {
+            if let raw = Self.readRawTokenSafely(at: tokenFileURL(for: rec.agentID)) {
+                reloadedRaw[rec.agentID] = raw
+            }
         }
+        lock.withLock {
+            records = loaded
+            for (aid, raw) in reloadedRaw { activeRawTokens[aid] = raw }
+        }
+        for raw in reloadedRaw.values {
+            SecretRedactor.shared.registerSecret(raw)
+        }
+    }
+
+    private static func readRawTokenSafely(at url: URL) -> String? {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size > 0, st.st_size <= 1024 else { return nil }
+        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readData(ofLength: 1024)
+        let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
     }
 
     var allRecords: [Record] {
@@ -182,6 +206,7 @@ final class ScopedTokenStore: @unchecked Sendable {
     @discardableResult
     func pruneOnStartup(liveBlockIDs: Set<String>? = nil) -> Int {
         var removedAgentIDs: [String] = []
+        var removedRawTokens: [String] = []
         lock.withLock {
             for (agentID, rec) in records {
                 if rec.status == .pending {
@@ -192,10 +217,16 @@ final class ScopedTokenStore: @unchecked Sendable {
             }
             for agentID in removedAgentIDs {
                 records.removeValue(forKey: agentID)
+                if let raw = activeRawTokens.removeValue(forKey: agentID) {
+                    removedRawTokens.append(raw)
+                }
             }
             if !removedAgentIDs.isEmpty {
                 try? persistLocked()
             }
+        }
+        for raw in removedRawTokens {
+            SecretRedactor.shared.unregisterSecret(raw)
         }
         for agentID in removedAgentIDs {
             try? FileManager.default.removeItem(at: tokenFileURL(for: agentID))
