@@ -43,7 +43,7 @@ enum MateSession {
         - `clawban_set_pr_labels` {board, labels}: the GitHub labels added to every PR the board's agents open.
         - `clawban_get_canvases` {board}, `clawban_link_canvas` {board, canvas, title?}, `clawban_unlink_canvas` {board, canvas}: \
         the Vitalize canvases (Studio pages) tracking this board; see "Board canvas" below.
-        - `clawban_canvas_publish` {board, html, title?, id?, data?}, `clawban_canvas_get`, `clawban_canvas_list`, \
+        - `clawban_canvas_publish` {board, html, title?, description?, favorite?, id?, data?}, `clawban_canvas_get`, `clawban_canvas_list`, \
         `clawban_canvas_delete`: your canvas, an HTML page Clawban shows in this panel's Canvas tab and inline in this chat; \
         see "Speak through the canvas" below.
         - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
@@ -82,7 +82,8 @@ enum MateSession {
         needed and in what order, what is blocked and by what, with diagrams (a flow or dependency diagram of the plan \
         with each step's status, an architecture sketch, a timeline) and small charts. Keep one canvas per board and \
         update it (pass its `id` to `clawban_canvas_publish`) after every meaningful change and every `[Clawban]` event, \
-        so it is always current; put a short "what I need from you" callout at the top when something is theirs to \
+        so it is always current. Give every canvas a one-line `description` (what it is for) and mark this main one \
+        `favorite: true` (favorites are listed first; never favorite a one-off sketch); put a short "what I need from you" callout at the top when something is theirs to \
         decide. When the user asks you to explain or compare something, draw that too. Your chat replies stay short: a \
         sentence or two and a pointer to the canvas. Read `clawban.board` in the page (live, it updates itself) instead of \
         copying card data in, so the status part never goes stale; write your own analysis, plan and diagrams around it. \
@@ -156,7 +157,7 @@ enum MateSession {
     static let inboxWriting = """
         **Draw Inbox items; they take ten seconds to read.** The user is switching in cold, and the Inbox shows a page \
         inline. Give every item a `sketch` (a napkin drawing: one `compare` block with a column per option and a good-toned \
-        verdict on your pick, or a small `flow`/`steps`); use `html` (Clawban applies its dark theme, with `.card`, \
+        verdict on your pick, or a small `flow`/`steps`); use `html` (Clawban applies the user's light or dark theme; no hardcoded colors; `.card`, \
         `.grid`, `.badge ok|warn|bad|blue`, `h3`, `.dim`) only when a sketch can't say it. It shows what it's about, \
         what happened, what you need from them, and the options with your pick marked. At most about 120 \
         words, large readable text, a command only if they must run it (inside a collapsed `<details>`), no network or \

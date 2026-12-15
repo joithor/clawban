@@ -330,7 +330,7 @@ final class ToolRouter {
                   "html": str("Fallback when a sketch can't say it: the item as a small, dead-simple HTML page (or fragment) the inbox shows inline. "
                               + "What it's about, what happened, what you need, the options as side-by-side cards with your "
                               + "pick highlighted; at most about 120 words; self-contained (no scripts, no network, no "
-                              + "external images). The app's dark theme is applied: use <div class=\"card\">, "
+                              + "external images). The user's theme (light or dark) is applied, so never hardcode text or background colors: use <div class=\"card\">, "
                               + "<div class=\"grid\"> for side-by-side cards, <span class=\"badge ok|warn|bad|blue\">, "
                               + "<h3>, <p>, <code>, class=\"dim\". Commands go in a collapsed <details>."),
                   "summary": str("One line the inbox shows (about 120 characters). Defaults to the message's first sentence."),
@@ -403,6 +403,8 @@ final class ToolRouter {
                  ["board": boardArg,
                   "id": str("Update this canvas (same id: the view reloads and the version goes up). Omit to make a new one."),
                   "title": str("A short title, shown on the canvas's tab."),
+                  "description": CanvasGuide.descriptionArg,
+                  "favorite": CanvasGuide.favoriteArg,
                   "html": str("The page: a complete HTML document or just the body's markup, with inline <style> and <script>."),
                   "data": ["type": "object",
                            "description": "Named Grafana queries the page can run with clawban.query(name, {range}). Each: "
@@ -416,14 +418,17 @@ final class ToolRouter {
                   "id": str("Update this canvas instead of making a new one (the board's sketch canvas: reuse its id)."),
                   "title": str("Headline on the sketch, also the canvas tab's title."),
                   "subtitle": str("One line under the title."),
+                  "description": CanvasGuide.descriptionArg,
+                  "favorite": CanvasGuide.favoriteArg,
                   "blocks": SketchGuide.blocksSchema],
                  required: ["blocks"]),
             tool("clawban_canvas_get",
-                 "Read one of the board's canvases: its title, version and the HTML it was published from, to edit and "
+                 "Read one of the board's canvases: its title, description, version and the HTML it was published from, to edit and "
                  + "publish again. Without id: the board's most recently updated canvas.",
                  ["board": boardArg, "id": str("Canvas id.")]),
             tool("clawban_canvas_list",
-                 "The canvases the mate has drawn for a board (id, title, version, updated).",
+                 "The canvases the mate has drawn for a board, favorites first, then newest first (id, title, "
+                 + "description, favorite, version, updated).",
                  ["board": boardArg]),
             tool("clawban_canvas_delete",
                  "Delete one of a board's canvases (only when the user asks).",
@@ -1436,7 +1441,8 @@ final class ToolRouter {
 
     static func boardCanvasInfo(_ c: MateCanvas) -> [String: Any] {
         var d: [String: Any] = ["id": c.id, "title": c.title, "version": c.version,
-                                "updated": ISO8601DateFormatter().string(from: c.updatedAt)]
+                                "updated": ISO8601DateFormatter().string(from: c.updatedAt), "favorite": c.isFavorite]
+        if let s = c.summary { d["description"] = s }
         if let q = c.queries { d["queries"] = q.keys.sorted() }
         return d
     }
@@ -1501,16 +1507,27 @@ final class ToolRouter {
         let canvas: MateCanvas
         do {
             canvas = try store.publishCanvas(boardID: b.id, id: (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                                             title: args["title"] as? String, html: html, queries: queries)
+                                             title: args["title"] as? String, html: html, queries: queries,
+                                             summary: args["description"] as? String, favorite: Self.flag(args["favorite"]))
         } catch {
             throw ToolError(error.localizedDescription)
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
             + "The user sees it in the mate panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+        if canvas.isFavorite { text += " (a favorite: one of the board's main canvases)" }
+        if canvas.summary == nil {
+            warnings.append("This canvas has no description. Publish it again with `description`: one line on what it is for.")
+        }
         if !warnings.isEmpty { text += "\nWarnings:\n- " + warnings.joined(separator: "\n- ") }
         var data = Self.boardCanvasInfo(canvas)
         data["warnings"] = warnings
         return ToolResult(text: text, data: data)
+    }
+
+    /// A boolean tool argument; also takes "true"/"false" strings. nil when it's absent or not a boolean.
+    static func flag(_ v: Any?) -> Bool? {
+        if let b = v as? Bool { return b }
+        switch (v as? String)?.lowercased() { case "true": return true; case "false": return false; default: return nil }
     }
 
     /// `clawban_sketch`: describe a drawing (flow / compare / steps / note blocks); Clawban draws it napkin-style and
@@ -1536,13 +1553,16 @@ final class ToolRouter {
             data["data"] = q.mapValues { ["datasource": $0.datasource, "expr": $0.expr as Any, "sql": $0.sql as Any,
                                           "legend": $0.legend as Any] }
         }
-        return ToolResult(text: "Canvas \"\(c.title)\" (id \(c.id), version \(c.version)). Its HTML:\n\n\(html)", data: data)
+        let about = (c.summary.map { " \($0)." } ?? "") + (c.isFavorite ? " A favorite (main canvas)." : "")
+        return ToolResult(text: "Canvas \"\(c.title)\" (id \(c.id), version \(c.version)).\(about) Its HTML:\n\n\(html)", data: data)
     }
 
     private func canvasList(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
         let b = try callerBoard(args, context: context)
-        let list = (store.board(b.id) ?? b).boardCanvases
-        let lines = list.map { "\($0.title) — id \($0.id), version \($0.version)" }
+        let list = MateCanvas.ordered((store.board(b.id) ?? b).boardCanvases)
+        let lines = list.map { c in
+            "\(c.isFavorite ? "★ " : "")\(c.title) — id \(c.id), version \(c.version)" + (c.summary.map { ": \($0)" } ?? "")
+        }
         return result(list.isEmpty ? "\"\(b.name)\" has no canvas yet." : lines.joined(separator: "\n"),
                       ["board": b.name, "canvases": list.map(Self.boardCanvasInfo)])
     }
@@ -1934,7 +1954,8 @@ enum SketchGuide {
         + "architectures, pipelines and sequences (nodes are placed left to right by their edges); `compare` "
         + "{columns:[{title,points:[…],verdict?,tone?}]} for options (put your pick's verdict on it, tone good); `steps` "
         + "{items:[{label,status?: todo|doing|done|blocked,note?}]} for plans and progress; `note` {text,tone?} for a sticky "
-        + "with the one thing to remember. tone is good, warn, bad or ask. Labels are short (a few words); put detail in `note`."
+        + "with the one thing to remember. tone is good, warn, bad or ask. Labels are short (a few words); put detail in `note`. "
+        + "Give a new sketch a one-line `description`; leave `favorite` off unless the sketch is the board's main picture."
 
     /// Read by the mate right before it writes its reply, so it's the strongest place for the word limit.
     static let afterDrawing = "The sketch is shown in the chat, right above your reply. Now reply in one or two plain "
@@ -1953,8 +1974,12 @@ enum CanvasGuide {
     static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the mate panel's "
         + "Canvas tab, and inline in this chat). THE CANVAS IS HOW YOU TALK TO THE USER: put status, where things are, what "
         + "is left and what is blocked on it, with diagrams, and keep your chat replies short. Make one canvas per board "
-        + "and update it (pass its id) instead of making new ones. Self-contained HTML only: inline <style> and <script>, "
-        + "no network and no external files; images must be data: URLs. The page is dark and already styled: use h1/h2, "
+        + "and update it (pass its id) instead of making new ones. Give every new canvas a one-line `description` (what it "
+        + "is for), and set `favorite: true` on the one or two canvases that represent the whole project (its plan and "
+        + "status page), never on one-off sketches; favorites are listed first. Self-contained HTML only: inline <style> and <script>, "
+        + "no network and no external files; images must be data: URLs. The page follows the user's theme, light or "
+        + "dark, and is already styled: never hardcode text or background colors (no white or near-white text, no dark "
+        + "panels); use the CSS variables below. Use h1/h2, "
         + "p, table, code, and the classes .card .kpi (with .v value and .l label) .grid (auto-fit columns) .row "
         + ".badge (.green .amber .red .blue .purple) .callout (.ok .warn .bad) .bar>i .dim .mono, and CSS variables "
         + "--bg --panel --text --dim --blue --green --amber --red --purple --cyan. "
@@ -1969,4 +1994,16 @@ enum CanvasGuide {
         + "Grafana: declare named queries in `data`, then in the page `clawban.query(name, {range:'1h'})` returns a promise "
         + "of {columns, rows, series, kind} and `clawban.live(name, {range, every}, (result, err) => …)` refreshes it. "
         + "Check queries first with clawban_grafana_query. Updating keeps the id and bumps the version."
+
+    static let descriptionArg: [String: Any] = [
+        "type": "string",
+        "description": "One line on what this canvas is for, shown under its tab (e.g. \"Plan and status of the migration\"). "
+            + "Give every new canvas one. Omit on an update to keep the current one.",
+    ]
+
+    static let favoriteArg: [String: Any] = [
+        "type": "boolean",
+        "description": "true for a main canvas that represents the whole project or board (its plan and status page); "
+            + "favorites are shown first. Favorite one or two, never one-off sketches. Omit on an update to keep it as is.",
+    ]
 }

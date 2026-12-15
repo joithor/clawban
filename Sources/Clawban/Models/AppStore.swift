@@ -647,9 +647,10 @@ final class AppStore {
     static let canvasHTMLLimit = 2_000_000
 
     /// Create a canvas on the board (`id` nil), or replace one's HTML and bump its version. Returns it as stored.
+    /// `summary` and `favorite` left nil keep what the canvas had; an empty summary clears it.
     @discardableResult
     func publishCanvas(boardID: UUID, id: String?, title: String?, html: String,
-                       queries: [String: CanvasQuery]?) throws -> MateCanvas {
+                       queries: [String: CanvasQuery]?, summary: String? = nil, favorite: Bool? = nil) throws -> MateCanvas {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { throw CanvasError.noBoard }
         guard html.utf8.count <= Self.canvasHTMLLimit else { throw CanvasError.tooLarge }
         var list = live.boards[i].boardCanvases
@@ -667,12 +668,25 @@ final class AppStore {
             canvas = MateCanvas(id: id ?? MateCanvas.newID(), title: name.isEmpty ? "Canvas" : name,
                                  queries: queries?.isEmpty == true ? nil : queries)
         }
+        if let summary { canvas.summary = MateCanvas.cleanSummary(summary) }
+        if let favorite { canvas.favorite = favorite ? true : nil }
         try FileManager.default.createDirectory(at: canvasesDirectory, withIntermediateDirectories: true)
         try Data(html.utf8).write(to: canvasesDirectory.appendingPathComponent("\(canvas.id).html"), options: .atomic)
         if let existing { list[existing] = canvas } else { list.append(canvas) }
         live.boards[i].localCanvases = list
         save()
         return canvas
+    }
+
+    /// Mark a canvas as one of the board's main canvases, or not. Its version and update time stay.
+    func setCanvasFavorite(_ favorite: Bool, id: String, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              let c = live.boards[i].boardCanvases.firstIndex(where: { $0.id == id }),
+              live.boards[i].boardCanvases[c].isFavorite != favorite else { return }
+        var list = live.boards[i].boardCanvases
+        list[c].favorite = favorite ? true : nil
+        live.boards[i].localCanvases = list
+        save()
     }
 
     func canvasHTML(id: String) -> String? {

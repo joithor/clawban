@@ -6,26 +6,36 @@ struct MateCanvasSurface: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
-    /// The canvas to show; nil picks the board's most recently updated one.
+    /// The canvas to show; nil picks the board's newest favorite, else its most recently updated canvas.
     var preferredID: String? = nil
     var showsPicker = true
     @State private var chosenID: String?
 
-    private var canvases: [MateCanvas] { board.boardCanvases }
+    /// Favorites first, then the most recently updated first.
+    private var canvases: [MateCanvas] { MateCanvas.ordered(board.boardCanvases) }
     private var current: MateCanvas? {
         let id = chosenID ?? preferredID
-        return canvases.first { $0.id == id } ?? canvases.max { $0.updatedAt < $1.updatedAt }
+        let list = canvases
+        return list.first { $0.id == id } ?? list.first
     }
 
     var body: some View {
         if let canvas = current {
             VStack(spacing: 0) {
                 if showsPicker && canvases.count > 1 {
-                    Picker("", selection: Binding(get: { canvas.id }, set: { chosenID = $0 })) {
-                        ForEach(canvases) { Text($0.title).tag($0.id) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    CanvasTabRow(canvases: canvases, selectedID: canvas.id, select: { chosenID = $0 },
+                                 setFavorite: { id, on in store.setCanvasFavorite(on, id: id, boardID: board.id) })
+                }
+                if showsPicker, let about = canvas.summary {
+                    Text(about)
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.top, canvases.count > 1 ? 0 : 6).padding(.bottom, 6)
+                        .help(about)
+                }
+                if showsPicker && (canvases.count > 1 || canvas.summary != nil) {
+                    Rectangle().fill(Theme.hairline).frame(height: 1)
                 }
                 CanvasWebView(canvas: canvas, html: store.canvasHTML(id: canvas.id) ?? "",
                               boardJSON: CanvasBoardData.jsonString(CanvasBoardData.snapshot(
@@ -49,6 +59,51 @@ struct MateCanvasSurface: View {
         guard let url = URL(string: link) else { return }
         if let deep = DeepLink(url: url) { Navigator.open(deep, store: store) } else if url.scheme == "https" || url.scheme == "http" {
             if !ChatLinks.openExternal(url) { NSWorkspace.shared.open(url) }
+        }
+    }
+}
+
+/// The board's canvases as a row of tabs that scrolls sideways, so any number of them fit. Favorites carry a star;
+/// right-click a tab to favorite or unfavorite it.
+struct CanvasTabRow: View {
+    var canvases: [MateCanvas]
+    var selectedID: String
+    var select: (String) -> Void
+    var setFavorite: (String, Bool) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(canvases) { c in chip(c).id(c.id) }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+            }
+            .onAppear { proxy.scrollTo(selectedID, anchor: .center) }
+            .onChange(of: selectedID) { _, id in withAnimation(Theme.snappy) { proxy.scrollTo(id, anchor: .center) } }
+        }
+    }
+
+    private func chip(_ c: MateCanvas) -> some View {
+        let picked = c.id == selectedID
+        return Button { select(c.id) } label: {
+            HStack(spacing: 4) {
+                if c.isFavorite {
+                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.amber)
+                }
+                Text(c.title).lineLimit(1).frame(maxWidth: 220)
+            }
+            .font(.system(size: 11.5, weight: picked ? .semibold : .regular))
+            .foregroundStyle(picked ? Theme.text : Theme.textDim)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(picked ? Theme.accent.opacity(0.18) : Theme.cardHover, in: Capsule())
+            .overlay(Capsule().strokeBorder(picked ? Theme.accent.opacity(0.7) : Theme.hairlineStrong, lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(c.summary ?? c.title)
+        .contextMenu {
+            Button(c.isFavorite ? "Unfavorite" : "Favorite") { setFavorite(c.id, !c.isFavorite) }
         }
     }
 }

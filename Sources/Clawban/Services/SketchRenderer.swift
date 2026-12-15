@@ -1,6 +1,6 @@
 import Foundation
 
-/// Turns a small structured spec into a napkin-sketch HTML page: hand-wobbled boxes and arrows, a marker font,
+/// Turns a small structured spec into a napkin-sketch HTML page: hand-wobbled boxes and arrows, the system font,
 /// sticky notes. The mate and the minion describe *what* to draw (nodes, edges, columns, steps) and never write
 /// markup, so a drawing is a few lines of JSON, not a page of HTML. Pure functions; no network, no script.
 ///
@@ -111,7 +111,7 @@ enum SketchRenderer {
                 c1 = (p0.0, min(p0.1, p3.1) - 46); c2 = (p3.0, min(p0.1, p3.1) - 46)
             }
             arrows += "<path d=\"M\(f(p0.0)) \(f(p0.1)) C\(f(c1.0)) \(f(c1.1)) \(f(c2.0)) \(f(c2.1)) \(f(p3.0)) \(f(p3.1))\" "
-                + "fill=\"none\" stroke=\"var(--dim, #cfcabb)\" stroke-width=\"2\" stroke-linecap=\"round\"\(dashed ? " stroke-dasharray=\"7 6\"" : "\"\"") marker-end=\"url(#nk-arrow)\"/>"
+                + "fill=\"none\" stroke=\"var(--dim, #cfcabb)\" stroke-width=\"2\" stroke-linecap=\"round\"\(dashed ? " stroke-dasharray=\"7 6\"" : "") marker-end=\"url(#nk-arrow)\"/>"
             if let label {
                 let mx = 0.125 * p0.0 + 0.375 * c1.0 + 0.375 * c2.0 + 0.125 * p3.0
                 let my = 0.125 * p0.1 + 0.375 * c1.1 + 0.375 * c2.1 + 0.125 * p3.1
@@ -217,24 +217,25 @@ enum SketchRenderer {
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    /// The shapes keep the hand-drawn wobble; the text is the system font, so it reads easily.
     private static let css = #"""
-    .nk{--hand:"Bradley Hand","Noteworthy","Marker Felt","Segoe Print",cursive;font-family:var(--hand);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
-    .nk .nk-title{font:700 26px/1.2 var(--hand);margin:0 0 2px;transform:rotate(-.6deg)}
-    .nk .nk-sub{font:16px/1.35 var(--hand);color:var(--dim,rgba(232,228,214,.62));margin:0 0 14px}
-    .nk-fig{margin:10px 0 18px;overflow-x:auto}.nk-fig figcaption{font:15px var(--hand);color:var(--dim,rgba(232,228,214,.62));margin-top:2px}
-    .nk-fig text{font-family:var(--hand);text-anchor:middle;fill:var(--text,#f1eee2)}.nk-fig .lbl{font-size:16px;font-weight:700}
-    .nk-fig .nt{font-size:12.5px;fill:var(--dim,rgba(241,238,226,.62))}.nk-fig .el{font-size:13px;fill:var(--amber,#e6c46a);paint-order:stroke;stroke:var(--bg,#0F0F12);stroke-width:4px}
+    .nk{--sk:var(--font,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif);font:14.5px/1.5 var(--sk);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
+    .nk .nk-title{font:600 22px/1.25 var(--sk);margin:0 0 2px}
+    .nk .nk-sub{font:14.5px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin:0 0 14px}
+    .nk-fig{margin:10px 0 18px;overflow-x:auto}.nk-fig figcaption{font:13px/1.4 var(--sk);color:var(--dim,rgba(232,228,214,.62));margin-top:2px}
+    .nk-fig text{font-family:var(--sk);text-anchor:middle;fill:var(--text,#f1eee2)}.nk-fig .lbl{font-size:14.5px;font-weight:600}
+    .nk-fig .nt{font-size:12.5px;fill:var(--dim,rgba(241,238,226,.62))}.nk-fig .el{font-size:12.5px;font-weight:500;fill:var(--amber,#e6c46a);paint-order:stroke;stroke:var(--bg,#0F0F12);stroke-width:4px}
     .nk-cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:10px 0 18px}
     .nk-card{border:2px solid var(--text,#e8e4d6);border-radius:255px 18px 225px 18px/18px 225px 18px 255px;padding:12px 16px 14px;background:var(--subtle,rgba(255,255,255,.035))}
-    .nk-card h2{font:700 19px var(--hand);margin:0 0 6px}.nk-card ul{margin:0;padding-left:18px;font-size:15px;line-height:1.45}
-    .nk-card .nk-verdict{margin:10px 0 0;font:700 15px var(--hand);color:var(--amber,#e6c46a)}
-    .nk-steps{list-style:none;margin:10px 0 18px;padding:0;font-size:16px}.nk-steps li{display:flex;gap:10px;align-items:flex-start;padding:3px 0}
-    .nk-steps small{display:block;font-size:13px;color:var(--dim,rgba(232,228,214,.55))}
-    .nk-box{flex:none;width:20px;height:20px;border:2px solid var(--text,#e8e4d6);border-radius:5px 3px 6px 3px;text-align:center;line-height:16px;font-weight:700}
+    .nk-card h2{font:600 16px/1.3 var(--sk);margin:0 0 6px}.nk-card ul{margin:0;padding-left:18px;font-size:14px;line-height:1.5}
+    .nk-card .nk-verdict{margin:10px 0 0;font:600 14px/1.4 var(--sk);color:var(--amber,#e6c46a)}
+    .nk-steps{list-style:none;margin:10px 0 18px;padding:0;font-size:14.5px}.nk-steps li{display:flex;gap:10px;align-items:flex-start;padding:3px 0}
+    .nk-steps small{display:block;font-size:12.5px;color:var(--dim,rgba(232,228,214,.55))}
+    .nk-box{flex:none;width:18px;height:18px;margin-top:1px;border:2px solid var(--text,#e8e4d6);border-radius:5px 3px 6px 3px;text-align:center;font-size:12px;line-height:18px;font-weight:700}
     .st-done .nk-box{border-color:#4DCC85;color:#4DCC85}.st-done>span:last-child{text-decoration:line-through;opacity:.6}
     .st-doing .nk-box{border-color:#FAB838;color:#FAB838}.st-blocked .nk-box{border-color:#F56161;color:#F56161}
-    .nk-sticky{display:inline-block;max-width:520px;margin:6px 0 16px;padding:10px 14px;font:16px/1.4 var(--hand);color:#2a2415;background:#f3e29b;
-      border-radius:3px 6px 4px 8px;box-shadow:2px 3px 0 rgba(0,0,0,.22);transform:rotate(-1deg)}
+    .nk-sticky{display:inline-block;max-width:520px;margin:6px 0 16px;padding:10px 14px;font:13px/1.45 var(--sk);color:#2a2415;background:#f3e29b;
+      border-radius:3px 6px 4px 8px;box-shadow:2px 3px 0 rgba(0,0,0,.22)}
     .nk-sticky.t-good{background:#aee8c4}.nk-sticky.t-bad{background:#f5b3b3}.nk-sticky.t-ask{background:#d9c2fa}
     .nk-card.t-good{border-color:#4DCC85}.nk-card.t-warn{border-color:#FAB838}.nk-card.t-bad{border-color:#F56161}.nk-card.t-ask{border-color:#B37AFA}
     """#

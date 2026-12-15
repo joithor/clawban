@@ -1,7 +1,7 @@
 import Foundation
 
 /// Wraps a canvas's HTML for display: a Content-Security-Policy that blocks every network request (the page can
-/// only read what Clawban hands it), the app's dark theme as CSS, and the `clawban` runtime (live board data,
+/// only read what Clawban hands it), the app's theme (light or dark) as CSS, and the `clawban` runtime (live board data,
 /// Grafana queries, small SVG charts and diagrams).
 enum CanvasHTML {
     static let csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -11,7 +11,8 @@ enum CanvasHTML {
     static func document(for html: String, palette: ThemePalette = .classic) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            + "<style id=\"clawban-theme\">\(css(for: palette))</style><script id=\"clawban-runtime\">\(runtime)</script>", into: html)
+            + "<style id=\"clawban-theme\">\(css(for: palette))</style><script id=\"clawban-runtime\">\(runtime)</script>"
+            + "<script id=\"clawban-readable\">\(readabilityGuard)</script>", into: html)
     }
 
     /// A page an agent rendered in the chat (T3's `html_render`): its own styling, only the network block added.
@@ -24,7 +25,8 @@ enum CanvasHTML {
     static func inboxDocument(for html: String, palette: ThemePalette = .classic) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            + "<style id=\"clawban-theme\">\(css(for: palette))body{padding:8px 10px 10px;max-width:none}</style>", into: html)
+            + "<style id=\"clawban-theme\">\(css(for: palette))body{padding:8px 10px 10px;max-width:none}</style>"
+            + "<script id=\"clawban-readable\">\(readabilityGuard)</script>", into: html)
     }
 
     // Ours goes first in <head>, so the policy is in force before anything of the page's own.
@@ -87,6 +89,30 @@ enum CanvasHTML {
         """
     }
 
+    /// Text colored for the other theme (white text on a light theme, say) is switched to a readable ink. The page
+    /// follows the user's theme, light or dark, and mates wrote earlier pages for the dark one. Runs on load and after
+    /// the page changes.
+    static let readabilityGuard = #"""
+    (function(){
+      var rgb=function(s){var m=s&&s.match(/rgba?\(([^)]+)\)/);if(!m)return null;var p=m[1].split(/[\s,\/]+/).filter(Boolean).map(parseFloat);return{r:p[0],g:p[1],b:p[2],a:p.length>3?p[3]:1}};
+      var lin=function(v){v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)};
+      var lum=function(c){return .2126*lin(c.r)+.7152*lin(c.g)+.0722*lin(c.b)};
+      var over=function(f,b){return{r:f.r*f.a+b.r*(1-f.a),g:f.g*f.a+b.g*(1-f.a),b:f.b*f.a+b.b*(1-f.a),a:1}};
+      var ratio=function(a,b){var x=lum(a),y=lum(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+      var page=function(){var c=rgb(getComputedStyle(document.body).backgroundColor);if(c&&c.a>=.5)return c;
+        c=rgb(getComputedStyle(document.documentElement).backgroundColor);return c&&c.a>=.5?c:{r:128,g:128,b:128,a:1}};
+      var bgOf=function(e,pg){for(;e&&e.nodeType===1&&e!==document.body;e=e.parentElement){var c=rgb(getComputedStyle(e).backgroundColor);if(c&&c.a>=.5)return over(c,pg)}return pg};
+      var hasText=function(e){for(var n=e.firstChild;n;n=n.nextSibling)if(n.nodeType===3&&n.nodeValue.trim())return true;return false};
+      var fix=function(){if(!document.body)return;var pg=page(),all=document.body.getElementsByTagName('*');
+        for(var i=0;i<all.length;i++){var e=all[i];if(e.namespaceURI!=='http://www.w3.org/1999/xhtml'||!hasText(e))continue;
+          var fg=rgb(getComputedStyle(e).color);if(!fg)continue;var b=bgOf(e,pg);
+          if(ratio(over(fg,b),b)<2.2)e.style.setProperty('color',lum(b)>.4?'rgba(24,24,28,.9)':'rgba(248,248,250,.92)','important')}};
+      var queued=false,later=function(){if(queued)return;queued=true;setTimeout(function(){queued=false;fix()},30)};
+      document.addEventListener('DOMContentLoaded',function(){fix();new MutationObserver(later).observe(document.body,{childList:true,subtree:true,characterData:true})});
+      window.__clawbanFixContrast=fix;
+    })();
+    """#
+
     static let runtime = #"""
     (function(){
     var post=function(m){try{window.webkit.messageHandlers.clawban.postMessage(m)}catch(e){}};
@@ -122,8 +148,8 @@ enum CanvasHTML {
       series.forEach(function(s){s.points.forEach(function(p){xs.push(p[0]);if(p[1]!=null){mn=Math.min(mn,p[1]);mx=Math.max(mx,p[1])}})});
       var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs);if(o.zero!==false&&mn>0)mn=0;if(mx===mn)mx=mn+1;
       var X=function(x){return L+(x1===x0?0:(x-x0)/(x1-x0))*(W-L-R)},Y=function(v){return T+(1-(v-mn)/(mx-mn))*(H-T-B)};
-      var g='';for(var i=0;i<=4;i++){var v=mn+(mx-mn)*i/4,y=Y(v);g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="rgba(255,255,255,.07)"/><text x="'+(L-6)+'" y="'+(y+3)+'" text-anchor="end" font-size="10" fill="rgba(255,255,255,.45)">'+num(v)+'</text>'}
-      for(var j=0;j<=4;j++){var tx=x0+(x1-x0)*j/4;g+='<text x="'+X(tx)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" fill="rgba(255,255,255,.45)">'+timeFmt(tx)+'</text>'}
+      var g='';for(var i=0;i<=4;i++){var v=mn+(mx-mn)*i/4,y=Y(v);g+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" style="stroke:var(--line)"/><text x="'+(L-6)+'" y="'+(y+3)+'" text-anchor="end" font-size="10" style="fill:var(--dim)">'+num(v)+'</text>'}
+      for(var j=0;j<=4;j++){var tx=x0+(x1-x0)*j/4;g+='<text x="'+X(tx)+'" y="'+(H-6)+'" text-anchor="middle" font-size="10" style="fill:var(--dim)">'+timeFmt(tx)+'</text>'}
       series.forEach(function(s,k){var c=PAL[k%PAL.length],d='';s.points.forEach(function(p,i){if(p[1]==null)return;d+=(d&&s.points[i-1]&&s.points[i-1][1]!=null?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[1]).toFixed(1)});
         if(o.area&&series.length===1)g+='<path d="'+d+' L'+X(x1)+' '+Y(mn)+' L'+X(x0)+' '+Y(mn)+'Z" fill="'+c+'" opacity=".15"/>';
         g+='<path d="'+d+'" fill="none" stroke="'+c+'" stroke-width="1.8" stroke-linejoin="round"/>'});
@@ -136,9 +162,9 @@ enum CanvasHTML {
     // chart.donut(el, [{label,value,color?}], {center})
     cb.chart.donut=function(target,items,o){var t=el(target);o=o||{};if(!t)return;var tot=(items||[]).reduce(function(a,i){return a+i.value},0);if(!tot)return empty(t);
       var r=52,c=2*Math.PI*r,off=0,g='';items.forEach(function(it,i){var f=it.value/tot*c;g+='<circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+(it.color||PAL[i%PAL.length])+'" stroke-width="16" stroke-dasharray="'+f+' '+(c-f)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 70 70)"/>';off+=f});
-      t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" fill="rgba(255,255,255,.92)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};
+      t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" style="fill:var(--text)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};
     // diagram(el, {nodes:[{id,label,status?,detail?}], edges:[[from,to,label?]], direction:'LR'|'TB'})
-    var SC={done:'#4DCC85',running:'#5C85FF',review:'#B37AFA',todo:'rgba(255,255,255,.55)',blocked:'#F56161',warn:'#FAB838'};
+    var SC={done:'#4DCC85',running:'#5C85FF',review:'#B37AFA',todo:'var(--dim)',blocked:'#F56161',warn:'#FAB838'};
     cb.diagram=function(target,spec){var t=el(target);if(!t)return;var nodes=spec.nodes||[],edges=spec.edges||[],lr=(spec.direction||'LR')!=='TB';
       if(!nodes.length)return empty(t,'Empty diagram');var by={};nodes.forEach(function(n){by[n.id]=n;n._in=[];n._out=[];n._l=0});
       edges.forEach(function(e){if(by[e[0]]&&by[e[1]]){by[e[0]]._out.push(e[1]);by[e[1]]._in.push(e[0])}});
@@ -147,14 +173,14 @@ enum CanvasHTML {
       var NW=function(n){return Math.max(96,Math.min(220,String(n.label||n.id).length*7+28))},NH=40,GX=lr?(edges.some(function(e){return e[2]})?120:64):28,GY=lr?18:54,pos={},W=0,H=0;
       layers.forEach(function(L,li){var x=0;if(lr){var mw=Math.max.apply(null,L.map(NW));var px=0;for(var k=0;k<li;k++)px+=Math.max.apply(null,layers[k].map(NW))+GX;L.forEach(function(n,i){pos[n.id]={x:px,y:i*(NH+GY),w:mw,h:NH}});W=Math.max(W,px+mw);H=Math.max(H,L.length*(NH+GY)-GY)}
         else{var tw=L.reduce(function(a,n){return a+NW(n)+GX},-GX),cx=0;L.forEach(function(n){pos[n.id]={x:cx,y:li*(NH+GY),w:NW(n),h:NH};cx+=NW(n)+GX});W=Math.max(W,tw);H=Math.max(H,li*(NH+GY)+NH)}});
-      var pad=14,g='<defs><marker id="cba" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="rgba(255,255,255,.4)"/></marker></defs>';
+      var pad=14,g='<defs><marker id="cba" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--dim)"/></marker></defs>';
       edges.forEach(function(e){var a=pos[e[0]],b=pos[e[1]];if(!a||!b)return;var x1,y1,x2,y2,d;
         if(lr){x1=a.x+a.w;y1=a.y+a.h/2;x2=b.x;y2=b.y+b.h/2;var m=(x1+x2)/2;d='M'+x1+' '+y1+' C'+m+' '+y1+' '+m+' '+y2+' '+x2+' '+y2}
         else{x1=a.x+a.w/2;y1=a.y+a.h;x2=b.x+b.w/2;y2=b.y;var m2=(y1+y2)/2;d='M'+x1+' '+y1+' C'+x1+' '+m2+' '+x2+' '+m2+' '+x2+' '+y2}
-        g+='<path d="'+d+'" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1.4" marker-end="url(#cba)" transform="translate('+pad+' '+pad+')"/>';
-        if(e[2])g+='<text x="'+((x1+x2)/2+pad)+'" y="'+((y1+y2)/2+pad-4)+'" text-anchor="middle" font-size="10" fill="rgba(255,255,255,.5)">'+esc(e[2])+'</text>'});
-      nodes.forEach(function(n){var p=pos[n.id],c=SC[n.status]||'rgba(255,255,255,.35)',lab=String(n.label||n.id);
-        g+='<g transform="translate('+(p.x+pad)+' '+(p.y+pad)+')"><title>'+esc(n.detail||lab)+'</title><rect width="'+p.w+'" height="'+p.h+'" rx="9" fill="#1D1D22" stroke="'+c+'" stroke-width="1.4"/><circle cx="12" cy="'+p.h/2+'" r="3.5" fill="'+c+'"/><text x="24" y="'+(p.h/2+4)+'" font-size="12" fill="rgba(255,255,255,.92)">'+esc(lab.length>30?lab.slice(0,29)+'…':lab)+'</text></g>'});
+        g+='<path d="'+d+'" fill="none" style="stroke:var(--line2)" stroke-width="1.4" marker-end="url(#cba)" transform="translate('+pad+' '+pad+')"/>';
+        if(e[2])g+='<text x="'+((x1+x2)/2+pad)+'" y="'+((y1+y2)/2+pad-4)+'" text-anchor="middle" font-size="10" style="fill:var(--dim)">'+esc(e[2])+'</text>'});
+      nodes.forEach(function(n){var p=pos[n.id],c=SC[n.status]||'var(--faint)',lab=String(n.label||n.id);
+        g+='<g transform="translate('+(p.x+pad)+' '+(p.y+pad)+')"><title>'+esc(n.detail||lab)+'</title><rect width="'+p.w+'" height="'+p.h+'" rx="9" style="fill:var(--panel);stroke:'+c+'" stroke-width="1.4"/><circle cx="12" cy="'+p.h/2+'" r="3.5" style="fill:'+c+'"/><text x="24" y="'+(p.h/2+4)+'" font-size="12" style="fill:var(--text)">'+esc(lab.length>30?lab.slice(0,29)+'…':lab)+'</text></g>'});
       t.innerHTML='<svg class="cb-chart" style="max-width:'+(W+pad*2)+'px" viewBox="0 0 '+(W+pad*2)+' '+(H+pad*2)+'">'+g+'</svg>'};
     })();
     """#

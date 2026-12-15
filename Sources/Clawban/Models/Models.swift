@@ -170,6 +170,33 @@ struct MateCanvas: Codable, Identifiable, Hashable {
     var updatedAt: Date = .now
     /// Named Grafana queries the page can run with `clawban.query(name)`. The page never sends a query itself.
     var queries: [String: CanvasQuery]?
+    /// One line on what the canvas is for (the tools' `description`). Shown under its tab.
+    var summary: String?
+    /// A main canvas: one that represents the whole project or board, such as its plan and status page. Shown first.
+    var favorite: Bool?
+
+    private enum CodingKeys: String, CodingKey { case id, title, version, updatedAt, queries, summary = "description", favorite }
+
+    var isFavorite: Bool { favorite == true }
+
+    /// How a board's canvases are listed: favorites first, then the most recently updated first.
+    static func ordered(_ list: [MateCanvas]) -> [MateCanvas] {
+        list.sorted { a, b in
+            if a.isFavorite != b.isFavorite { return a.isFavorite }
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.id < b.id
+        }
+    }
+
+    /// The canvas to show when none was picked: the newest favorite, else the newest canvas.
+    static func preferred(in list: [MateCanvas]) -> MateCanvas? { ordered(list).first }
+
+    /// A description as stored: one line, at most 200 characters; nil when blank.
+    static func cleanSummary(_ s: String) -> String? {
+        let line = s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !line.isEmpty else { return nil }
+        return line.count > 200 ? String(line.prefix(199)) + "…" : line
+    }
 
     static func newID() -> String { String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(10)) }
     static func isValidID(_ s: String) -> Bool { !s.isEmpty && s.count <= 40 && s.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } }

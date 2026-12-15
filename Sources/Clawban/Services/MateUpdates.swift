@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 9
+    static let currentVersion = 10
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -44,6 +44,10 @@ enum MateUpdates {
         Entry(version: 8, applies: { _, role in role == .minion }, text: renamedForMinion),
         // Sketches now show in the chat; replies are two sentences with the structure in the sketch.
         Entry(version: 9, applies: { _, role in role != .minion }, text: MateSession.chatBudget),
+        // Canvases follow the user's light or dark theme.
+        Entry(version: 10, applies: { _, _ in true }, text: themedCanvases),
+        // Canvases get a description and can be favorites (main canvases, listed first).
+        Entry(version: 10, applies: { _, _ in true }, text: canvasOrganizing),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
@@ -108,5 +112,23 @@ enum MateUpdates {
     **The master is now the mate.** The thread the user talks to is called the board's **mate**, not the master. \
     Put items in the user's Inbox with `clawban_tell_mate` (it replaces `clawban_tell_master`). The mate's messages \
     to you start with `[Mate]`, and answers it settles arrive as `[Mate] Re: …`.
+    """
+
+    // MARK: Version 10
+
+    static let themedCanvases = """
+    **Canvases follow the user's theme, light or dark.** Canvas and Inbox pages used to be dark only; now they take \
+    the user's theme, which may be light. Never hardcode text or background colors (no white or near-white text, no \
+    dark panels): use the CSS variables (`--text`, `--dim`, `--panel`, `--line`, `--green`, …) and the classes. If a \
+    canvas you drew earlier hardcodes them, republish it with the variables the next time you update it.
+    """
+
+    static let canvasOrganizing = """
+    **Canvas descriptions and favorites.** `clawban_canvas_publish` and `clawban_sketch` take `description` (one line \
+    on what the canvas is for, shown under its tab) and `favorite` (true for a main canvas that represents the whole \
+    project or board, such as its plan and status page). Clawban lists favorites first, then the newest. Give every new \
+    canvas a description, and favorite the one or two canvases that represent the project, never one-off sketches. \
+    Leaving them out of an update keeps them; `clawban_canvas_list` shows both. Next time you update an existing \
+    canvas, add its description, and favorite your main status canvas.
     """
 }

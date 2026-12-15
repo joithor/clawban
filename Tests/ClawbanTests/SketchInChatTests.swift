@@ -54,6 +54,6 @@ final class SketchInChatTests: XCTestCase {
         XCTAssertTrue(MateUpdates.message(since: 8, board: board, role: .mate)?.contains(MateSession.chatBudget) == true)
         board.minion = MateLink(threadID: "n")
         XCTAssertTrue(MateUpdates.message(since: 8, board: board, role: .mateWithMinion)?.contains(MateSession.chatBudget) == true)
-        XCTAssertNil(MateUpdates.message(since: 8, board: board, role: .minion))
+        XCTAssertFalse(MateUpdates.message(since: 8, board: board, role: .minion)?.contains(MateSession.chatBudget) ?? false)
     }
 }
