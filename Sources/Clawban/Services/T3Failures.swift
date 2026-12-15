@@ -68,6 +68,8 @@ enum T3Failures {
         guard let failure, failure != genericMessage else { return "Agent failed" }
         let lower = failure.lowercased()
         if lower.contains("branch_already_exists") { return "Workspace setup failed: branch already exists" }
+        if layoutUnapproved(lower) { return "Workspace setup failed: worktree command not approved" }
+        if lower.contains("worktree layout command") { return "Workspace setup failed: worktree command failed" }
         if lower.hasPrefix("workspace preparation failed") { return "Workspace setup failed" }
         if lower.contains("provider could not start") { return "Provider couldn't start the turn" }
         // T3's own title, the text before the first colon.
@@ -82,6 +84,23 @@ enum T3Failures {
             return "A git branch with this name\(name) already exists, often from an earlier attempt on this card. "
                 + "Check nothing still needs it, delete or rename it, then Retry in T3."
         }
+        if let failure {
+            let lower = failure.lowercased()
+            if layoutUnapproved(lower) {
+                return "This repo makes its worktrees with its own command (worktreeLayout in t3.json, e.g. Clove), "
+                    + "and T3 runs it only once it's approved. Approve it in T3 Code (the project's settings, "
+                    + "Worktree layout), then Retry in T3."
+            }
+            if lower.contains("worktree layout command") {
+                return "The worktreeLayout command in the repo's t3.json failed. If it's Clove's, check clove is "
+                    + "installed and `clove init` has run in the repo, then Retry in T3."
+            }
+        }
         return "Check the error, then Retry in T3."
+    }
+
+    /// T3 refused to run a repo's `worktreeLayout` command because nobody approved its current text.
+    private static func layoutUnapproved(_ lower: String) -> Bool {
+        lower.contains("worktreelayout in t3.json") && lower.contains("approved")
     }
 }

@@ -59,6 +59,11 @@ struct BoardSettingsSheet: View {
     @State private var baseBranch = "main"
     @State private var autoMove = true
     @State private var settleOnDone = true
+    /// How the chosen repo's t3.json lays out worktrees, as last read.
+    @State private var cloveLayout: Clove.Layout = .none
+    @State private var useClove = false
+    @State private var clovePath: String?
+    @State private var cloveError: String?
     @State private var prLabelsText = ""
     @State private var labellingExisting = false
     @State private var labelReport: String?
@@ -128,6 +133,8 @@ struct BoardSettingsSheet: View {
         }
         .frame(width: 520, height: 640)
         .task { await load() }
+        // On the sheet, not the row: a row that scrolls back into view would reload and drop an unsaved choice.
+        .task(id: selectedT3Root) { loadClove() }
     }
 
     // MARK: Sections
@@ -365,6 +372,7 @@ struct BoardSettingsSheet: View {
                            let detected = Git.defaultBranch(root) { baseBranch = detected }
                     }
                     TextField("Base branch", text: $baseBranch)
+                    if t3ProjectID != nil { cloveRows }
                     Toggle("Move cards as agents progress", isOn: $autoMove)
                     Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -376,6 +384,45 @@ struct BoardSettingsSheet: View {
             Text("Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// The chosen T3 project's folder.
+    private var selectedT3Root: String? { t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot }
+
+    @ViewBuilder
+    private var cloveRows: some View {
+        Toggle("Create worktrees with Clove", isOn: $useClove)
+            .disabled(!(cloveLayout == .clove || (cloveLayout == .none && clovePath != nil)))
+        Group {
+            switch cloveLayout {
+            case .other:
+                Text("This repo's t3.json already lays out worktrees with its own command, so Clawban leaves it alone.")
+            case .invalid:
+                Text("This repo's t3.json can't be read as JSON, so Clawban can't change it.")
+            case .none where clovePath == nil:
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Clove makes each agent's worktree as a copy-on-write clone with dependencies and build caches "
+                         + "already warm. Install it first:")
+                    HStack {
+                        Text(Clove.installCommand).font(.caption.monospaced()).textSelection(.enabled)
+                        Link("clove.fast", destination: Clove.docsURL)
+                    }
+                }
+            case .none, .clove:
+                Text("Saves a worktreeLayout to t3.json in the repo, so T3 Code makes every worktree thread there with "
+                     + "`clove new`. Commit it to share it. Run `clove init` in the repo once, and approve the two "
+                     + "commands in T3 Code (the project's settings, Worktree layout).")
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        if let cloveError { Text(cloveError).font(.caption).foregroundStyle(.red) }
+    }
+
+    private func loadClove() {
+        cloveError = nil
+        clovePath = Clove.executable()
+        cloveLayout = selectedT3Root.map { Clove.layout(root: $0) } ?? .none
+        useClove = cloveLayout == .clove
     }
 
     private var parsedPRLabels: [String] { PRLabelLogic.parse(prLabelsText) }
@@ -593,6 +640,14 @@ struct BoardSettingsSheet: View {
     private func save() async {
         saving = true
         defer { saving = false }
+        if useT3, let root = selectedT3Root, useClove != (cloveLayout == .clove) {
+            do {
+                try Clove.setEnabled(useClove, root: root)
+            } catch {
+                cloveError = "Couldn't update t3.json: \(error.localizedDescription)"
+                return
+            }
+        }
         let t3: T3Link? = useT3
             ? t3Projects.first { $0.id == t3ProjectID }.map {
                 T3Link(projectID: $0.id, projectTitle: $0.title, workspaceRoot: $0.workspaceRoot,
