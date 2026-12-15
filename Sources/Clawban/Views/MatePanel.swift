@@ -808,7 +808,12 @@ struct MateConversation: View {
             return
         }
         mentionMatches = CardMentions.search(store.data.cards, query: token.query, boardID: board.id,
-                                             details: { agents.prs.details($0) })
+                                             details: { agents.prs.details($0) },
+                                             column: { card in
+                                                 guard let b = store.board(card.boardID),
+                                                       let i = b.columns.firstIndex(where: { $0.id == card.columnID }) else { return nil }
+                                                 return (i, b.columns[i])
+                                             })
     }
 
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
@@ -846,6 +851,13 @@ struct MateConversation: View {
                         .frame(minWidth: 52, alignment: .leading)
                     Text(m.card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer(minLength: 0)
+                    if let col = m.column {
+                        let tint = col.colorHex.flatMap { Color(hex: $0) } ?? Theme.textDim
+                        Text(col.name)
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(tint.opacity(0.16), in: Capsule())
+                    }
                     if let d = m.detail {
                         Text(d).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
                     } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {

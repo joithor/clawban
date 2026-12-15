@@ -12,6 +12,9 @@ enum CardMentions {
     struct Match: Identifiable, Equatable {
         var card: Card
         var detail: String?
+        /// The column the card sits in, and that column's place on its board (0 = first).
+        var column: BoardColumn?
+        var rank: Int = 0
         var id: UUID { card.id }
     }
 
@@ -39,14 +42,19 @@ enum CardMentions {
     /// Cards matching `query` by Linear identifier, title words, PR number, URL or title, or branch. Cards on
     /// `boardID` come first; an empty query lists that board's cards.
     static func search(_ cards: [Card], query: String, boardID: UUID?, details: (String) -> PRDetails?,
+                       column: (Card) -> (index: Int, column: BoardColumn)? = { _ in nil },
                        limit: Int = 8) -> [Match] {
+        func make(_ card: Card, _ detail: String? = nil) -> Match {
+            let c = column(card)
+            return Match(card: card, detail: detail, column: c?.column, rank: c?.index ?? 0)
+        }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let words = q.split(separator: " ").map(String.init)
         var scored: [(match: Match, score: Int)] = []
         for card in cards where !card.pendingArchive {
             let home = card.boardID == boardID ? 0 : 1000
             if q.isEmpty {
-                if home == 0 { scored.append((Match(card: card), home)) }
+                if home == 0 { scored.append((make(card), home)) }
                 continue
             }
             let title = card.title.lowercased()
@@ -68,9 +76,15 @@ enum CardMentions {
                 else if let b = d?.headRefName?.lowercased(), b.contains(q) { consider(6, label) }
             }
             if let b = card.agent?.branch?.lowercased(), b.contains(q) { consider(6, "branch \(card.agent?.branch ?? "")") }
-            if let best { scored.append((Match(card: card, detail: best.detail), best.score + home)) }
+            if let best { scored.append((make(card, best.detail), best.score + home)) }
         }
-        return scored.sorted { $0.score < $1.score }.prefix(limit).map(\.match)
+        // Best match first; among equally good matches (and for an empty query) the card further left on its
+        // board comes first, so Triage and To Do rise and Done sinks.
+        return scored.sorted {
+            if $0.score != $1.score { return $0.score < $1.score }
+            if $0.match.rank != $1.match.rank { return $0.match.rank < $1.match.rank }
+            return $0.match.card.sortOrder < $1.match.card.sortOrder
+        }.prefix(limit).map(\.match)
     }
 
     /// What goes in the message, e.g. `[PLA-12 Fix export](clawban://card/<id>)`.

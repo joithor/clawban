@@ -41,6 +41,17 @@ final class MateChatComposerTests: XCTestCase {
         XCTAssertEqual(search("nothing like it"), [])
     }
 
+    func testEmptyQueryOrdersByColumnAndCarriesTheStatus() {
+        let cols = [BoardColumn(name: "Triage", role: .backlog), BoardColumn(name: "To Do", role: .todo),
+                    BoardColumn(name: "Done", role: .done)]
+        func inCol(_ i: Int, _ t: String) -> Card { var c = card(t); c.columnID = cols[i].id; return c }
+        let done = inCol(2, "Shipped"), triage = inCol(0, "Fresh"), todo = inCol(1, "Next")
+        let lookup = { (c: Card) in cols.firstIndex { $0.id == c.columnID }.map { ($0, cols[$0]) } }
+        let r = CardMentions.search([done, todo, triage], query: "", boardID: board, details: { _ in nil }, column: lookup)
+        XCTAssertEqual(r.map(\.card.id), [triage.id, todo.id, done.id])
+        XCTAssertEqual(r.map { $0.column?.name }, ["Triage", "To Do", "Done"])
+    }
+
     func testSearchMatchesThePRsTitleFromGitHub() {
         let pr = PullRequestRef(number: 7, url: "u7", state: "open")
         let a = card("Cleanup", prs: [pr])
