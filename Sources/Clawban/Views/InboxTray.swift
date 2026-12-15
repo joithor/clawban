@@ -10,13 +10,24 @@ struct WaitingAgent: Equatable, Identifiable {
     var kind: T3RequestKind?
     var title: String
     var since: Date?
+    var runtime: AgentRuntimeKind = .t3
+    var rex: RexAgentRef? = nil
 
     /// The board's cards whose agents wait on a request for the user, longest waiting first.
     static func on(_ cards: [Card]) -> [WaitingAgent] {
         cards.compactMap { c -> WaitingAgent? in
-            guard let a = c.agent, a.needsInput, let title = a.waitingRequest, !a.isSettled else { return nil }
+            guard let a = c.agent, a.needsInput, !a.isSettled else { return nil }
+            let runtime = a.effectiveRuntime
+            if runtime == .rex {
+                let title = a.waitingRequest ?? "Waiting for your input in Rex"
+                return WaitingAgent(cardID: c.id, cardTitle: MateNotifications.cardLabel(c), threadID: a.threadID,
+                                    link: a.link, kind: a.waitingKind, title: title, since: a.updatedAt,
+                                    runtime: .rex, rex: a.rex)
+            }
+            guard let title = a.waitingRequest else { return nil }
             return WaitingAgent(cardID: c.id, cardTitle: MateNotifications.cardLabel(c), threadID: a.threadID,
-                                link: a.link, kind: a.waitingKind, title: title, since: a.updatedAt)
+                                link: a.link, kind: a.waitingKind, title: title, since: a.updatedAt,
+                                runtime: .t3, rex: nil)
         }
         .sorted { ($0.since ?? .distantPast) < ($1.since ?? .distantPast) }
     }
@@ -193,12 +204,31 @@ private struct InboxRow: View {
     var boardID: UUID
     var onDiscussed: () -> Void
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     @State private var showMessage = false
     @State private var reply = ""
     @State private var busy = false
     @State private var error: String?
 
-    private static let send: InboxActions.Send = { try await T3Client.send(threadID: $0, message: $1) }
+    private var send: InboxActions.Send {
+        let store = store
+        let boardID = boardID
+        let agents = agents
+        return { threadID, message in
+            let currentBoard = await MainActor.run { store.board(boardID) }
+            let rexRuntime = await MainActor.run { agents.rexRuntime }
+            if let target = [currentBoard?.mate, currentBoard?.minion].compactMap({ $0 }).first(where: { $0.threadID == threadID }),
+               target.effectiveRuntime == .rex {
+                guard let rexRuntime else { throw RexClient.ClientError.rexUnavailable }
+                try await rexRuntime.sendToCoordinator(target, message: message, automated: false)
+                return
+            }
+            if threadID.hasPrefix("rex:") {
+                throw RexClient.ClientError.rexUnavailable
+            }
+            try await T3Client.send(threadID: threadID, message: message)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -208,20 +238,26 @@ private struct InboxRow: View {
             if !item.choices.isEmpty { options }
             replyField
             HStack(spacing: 8) {
-                Button("Dismiss") { run { try await InboxActions.dismiss(item, boardID: boardID, store: store, send: Self.send) } }
+                Button("Dismiss") { run { try await InboxActions.dismiss(item, boardID: boardID, store: store, send: send) } }
                 Button("Discuss with mate") {
                     run {
-                        try await InboxActions.discuss(item, boardID: boardID, store: store, send: Self.send)
+                        try await InboxActions.discuss(item, boardID: boardID, store: store, send: send)
                         onDiscussed()
                     }
                 }
-                if let link = cardAgentLink {
-                    Button("Open agent chat") { T3Client.open(link: link) }
-                        .help("Open the card's agent thread in T3 Code")
+                if let card = linkedAgentCard, let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+                    Button(agent.effectiveRuntime == .rex ? "Open in Rex" : "Open agent chat") {
+                        Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                    }
+                    .help(agent.effectiveRuntime == .rex ? "Open the card's agent pane in Rex" : "Open the card's agent thread in T3 Code")
                 }
-                if let link = Self.minionLink(store.board(boardID)) {
-                    Button("Open minion chat") { T3Client.open(link: link) }
-                        .help("Open the minion's thread in T3 Code")
+                if let board = store.board(boardID), let minion = board.minion,
+                   AgentOpener.canOpen(mate: minion, fallbackLink: Self.minionLink(board)) {
+                    Button(minion.effectiveRuntime == .rex ? "Open minion in Rex" : "Open minion chat") {
+                        let fallback = Self.minionLink(board)
+                        Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
+                    }
+                    .help(minion.effectiveRuntime == .rex ? "Open the minion's pane in Rex" : "Open the minion's thread in T3 Code")
                 }
                 Spacer(minLength: 0)
                 if busy { ProgressView().controlSize(.mini) }
@@ -248,8 +284,8 @@ private struct InboxRow: View {
         return String(mate[...slash]) + id
     }
 
-    private var cardAgentLink: String? {
-        item.linkedCardID.flatMap { store.card($0) }?.agent?.link
+    private var linkedAgentCard: Card? {
+        item.linkedCardID.flatMap { store.card($0) }
     }
 
     private var header: some View {
@@ -313,7 +349,7 @@ private struct InboxRow: View {
             ForEach(Array(item.choices.enumerated()), id: \.offset) { i, option in
                 let picked = item.pick == i
                 Button {
-                    run { try await InboxActions.answer(item, with: option.label, boardID: boardID, store: store, send: Self.send) }
+                    run { try await InboxActions.answer(item, with: option.label, boardID: boardID, store: store, send: send) }
                 } label: {
                     HStack(spacing: 4) {
                         Text(option.label)
@@ -350,7 +386,7 @@ private struct InboxRow: View {
     private func sendReply() {
         let text = reply
         guard !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        run { try await InboxActions.answer(item, with: text, boardID: boardID, store: store, send: Self.send) }
+        run { try await InboxActions.answer(item, with: text, boardID: boardID, store: store, send: send) }
     }
 
     /// Runs an action with this row's buttons off; a failure shows on the row and the item stays open.
@@ -392,10 +428,24 @@ private struct WaitingAgentRow: View {
                         .font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(2)
                 }
                 Spacer(minLength: 4)
-                Button(answering ? "Hide" : "Answer") { withAnimation(Theme.snappy) { answering.toggle() } }
-                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: !answering))
+                if agent.runtime == .rex {
+                    Button("Open in Rex") {
+                        guard let rex = agent.rex else { return }
+                        Task { @MainActor in
+                            if let warning = await AgentOpener.openRex(sessionID: rex.sessionID, blockID: rex.blockID), !warning.isEmpty {
+                                store.notice = warning
+                            }
+                        }
+                    }
+                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                    .disabled(agent.rex == nil)
+                    .accessibilityLabel("Open waiting agent in Rex")
+                } else {
+                    Button(answering ? "Hide" : "Answer") { withAnimation(Theme.snappy) { answering.toggle() } }
+                        .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: !answering))
+                }
             }
-            if answering {
+            if answering, agent.runtime == .t3 {
                 ThreadRequestsView(threadID: agent.threadID, link: agent.link, maxHeight: maxHeight,
                                    onAnswered: { Task { await agents.refresh(cardID: agent.cardID) } })
             }

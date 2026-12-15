@@ -686,6 +686,10 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     }
 
     func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool) async throws {
+        try await settle(agent: agent, settled: settled, removeWorktree: removeWorktree, keepForks: false)
+    }
+
+    func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool, keepForks: Bool) async throws {
         guard settled else { throw RuntimeError.unsettleUnsupported }
         guard let rex = agent.rex else { throw RuntimeError.missingRexRef }
 
@@ -716,7 +720,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
         // Remove worktree first when requested (if Clove refuses forks, pane stays alive and card stays open for recovery).
         if let mainRoot = resolvedRepoRoot, let wtPath = agent.worktreePath {
-            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, false, false)
+            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, false, keepForks)
         }
 
         // Close the pane in Rex if it still exists and revoke credentials/prompt/state files.

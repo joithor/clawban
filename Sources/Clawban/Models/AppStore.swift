@@ -1344,6 +1344,118 @@ final class AppStore {
         return card
     }
 
+    /// Add a one-off Rex agent card for `prompt`. Always sets `allowSlashPassthrough = true` on local creation
+    /// so user-typed `/` skills pass through to the launched CLI.
+    @discardableResult
+    func addQuickTask(prompt: String, boardID: UUID, rex: RexWorkspaceLink, handsOff: Bool, columnID: UUID? = nil,
+                      createLinearIssue: Bool? = nil) -> Card? {
+        let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let b = board(boardID),
+              let column = b.columns.first(where: { $0.id == columnID })
+                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
+              var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
+                                 notes: trimmedNotes,
+                                 localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
+        card.rex = rex
+        card.mateHandsOff = handsOff ? true : nil
+        card.allowSlashPassthrough = true
+        updateCard(card)
+        if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = rex.repoPath }
+        save()
+        return card
+    }
+
+    /// Imports an active Rex session/pane as a hands-off card. When `boardID` is nil (e.g. 0-board onboarding),
+    /// creates or reuses a `"Rex Sessions"` personal board automatically.
+    @discardableResult
+    func importRexSession(
+        sessionID: String,
+        windowID: String,
+        blockID: String,
+        title: String,
+        repoPath: String?,
+        cli: RexCLIProvider = .claude,
+        boardID: UUID? = nil,
+        columnID: UUID? = nil,
+        createLinearIssue: Bool? = nil
+    ) throws -> Card {
+        guard RexClient.isValidSessionID(sessionID) else {
+            throw RexClient.ClientError.invalidRexID(sessionID)
+        }
+        guard RexClient.isValidWindowID(windowID) else {
+            throw RexClient.ClientError.invalidRexID(windowID)
+        }
+        guard RexClient.isValidBlockID(blockID) else {
+            throw RexClient.ClientError.invalidRexID(blockID)
+        }
+        let normalizedRepoPath: String?
+        if let rawRepo = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRepo.isEmpty {
+            guard RexClient.isSafeAbsolutePath(rawRepo) else {
+                throw T3Error(message: "Repository path must be a valid absolute path.")
+            }
+            normalizedRepoPath = rawRepo
+        } else {
+            normalizedRepoPath = nil
+        }
+
+        // Deduplicate by (sessionID, blockID) across existing cards and board coordinators.
+        if let existing = live.cards.first(where: { $0.agent?.rex?.sessionID == sessionID && $0.agent?.rex?.blockID == blockID }) {
+            let bName = board(existing.boardID)?.name ?? "a board"
+            throw T3Error(message: "That Rex pane is already on \"\(bName)\" (card \"\(existing.title)\").")
+        }
+        if let mateBoard = live.boards.first(where: {
+            ($0.mate?.rex?.sessionID == sessionID && $0.mate?.rex?.blockID == blockID)
+                || ($0.minion?.rex?.sessionID == sessionID && $0.minion?.rex?.blockID == blockID)
+        }) {
+            throw T3Error(message: "That Rex pane is already the mate/minion of \"\(mateBoard.name)\".")
+        }
+
+        let targetBoard: Board
+        if let boardID, let existingBoard = board(boardID) {
+            targetBoard = existingBoard
+        } else if let existingRexBoard = live.boards.first(where: { $0.name == "Rex Sessions" && !$0.isLinear }) {
+            targetBoard = existingRexBoard
+        } else {
+            let created = addBoard(Board(name: "Rex Sessions", symbol: "terminal", columns: Board.personalColumns()))
+            targetBoard = created
+        }
+
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cardTitle = cleanTitle.isEmpty ? "Rex session \(blockID)" : cleanTitle
+        guard let column = targetBoard.columns.first(where: { $0.id == columnID })
+                ?? targetBoard.column(for: .inProgress) ?? targetBoard.column(for: .todo) ?? targetBoard.columns.first,
+              var card = addCard(title: cardTitle, boardID: targetBoard.id, columnID: column.id,
+                                 localOnly: !(createLinearIssue ?? targetBoard.createsTicketsForSessions)) else {
+            throw T3Error(message: "Board \"\(targetBoard.name)\" has no columns yet.")
+        }
+
+        if let normalizedRepoPath {
+            let repoTitle = URL(fileURLWithPath: normalizedRepoPath).lastPathComponent
+            card.rex = RexWorkspaceLink(repoPath: normalizedRepoPath, repoTitle: repoTitle)
+        }
+        let agentID = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
+        card.agent = CardAgent(
+            threadID: "rex:\(blockID)",
+            status: .running,
+            worktreePath: normalizedRepoPath,
+            runtime: .rex,
+            rex: RexAgentRef(
+                agentID: agentID,
+                sessionID: sessionID,
+                windowID: windowID,
+                blockID: blockID,
+                cli: cli,
+                model: nil,
+                worktreeKind: .none
+            )
+        )
+        card.mateHandsOff = true
+        updateCard(card)
+        selectedBoardID = targetBoard.id
+        selectedCardID = card.id
+        return card
+    }
+
     /// Add a card for a thread the user started in T3 Code and select it: in `columnID`, else the column its state
     /// suggests (see `T3Import.column`). The card is hands-off (the session is the user's) and its title follows the
     /// thread. The thread isn't renamed or messaged. On a Linear board the card is new local work, like a quick task,

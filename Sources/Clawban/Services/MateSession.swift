@@ -423,9 +423,31 @@ enum MateSession {
         try await T3Client.startThread(projectID: $0, title: $1, prompt: $2, baseBranch: nil, branch: nil, model: $3)
     }
 
-    /// Starts a new mate thread in the board's T3 project root (no worktree) and records it on the board.
-    static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start) async throws -> MateLink {
+    /// Live Rex runtime provider wired by `ClawbanApp` (nil in tests unless injected).
+    @MainActor static var defaultRexRuntime: (() -> RexRuntime?)? = nil
+
+    /// Starts a new mate thread (or Rex mate pane on Rex boards) and records it on the board.
+    static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
+                      rexRuntime: RexRuntime? = nil) async throws -> MateLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
+        if board.rex != nil {
+            guard let runtime = rexRuntime ?? defaultRexRuntime?() else {
+                throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex mate.")
+            }
+            let oldMate = board.mate
+            var mate = try await runtime.startCoordinator(role: .mate, board: board, prompt: prompt(for: board, role: .mate))
+            if let oldMate, oldMate.effectiveRuntime == .rex {
+                runtime.revokeCoordinator(oldMate)
+            }
+            mate.instructionsVersion = MateUpdates.currentVersion
+            store.setMate(mate, for: boardID)
+            if var updatedBoard = store.board(boardID), var r = updatedBoard.rex, r.sessionName == nil {
+                r.sessionName = RexRuntime.boardSessionLabel(boardName: updatedBoard.name, boardID: updatedBoard.id)
+                updatedBoard.rex = r
+                store.updateBoard(updatedBoard)
+            }
+            return mate
+        }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
@@ -440,31 +462,59 @@ enum MateSession {
     /// The default way to start a board's mate: a minion that runs the board, then the mate the user talks to (its
     /// prompt then has the mate-with-minion role). A board that already has a minion keeps it. If the minion can't
     /// be started the mate still starts alone, and `minionError` says why; if the mate fails, the minion stays.
-    static func startWithMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start)
+    static func startWithMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
+                                rexRuntime: RexRuntime? = nil)
         async throws -> (mate: MateLink, minionError: Error?) {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         var minionError: Error?
         if board.minion == nil {
             do {
                 // No handover: any mate the board has now is about to be replaced by one whose prompt knows the minion.
-                _ = try await startMinion(boardID: boardID, store: store, startThread: startThread, send: { _, _ in })
+                _ = try await startMinion(boardID: boardID, store: store, startThread: startThread,
+                                          rexRuntime: rexRuntime, send: { _, _ in })
             } catch {
                 minionError = error
             }
         }
-        let mate = try await start(boardID: boardID, store: store, startThread: startThread)
+        let mate = try await start(boardID: boardID, store: store, startThread: startThread, rexRuntime: rexRuntime)
         return (mate, minionError)
     }
 
     static let minionMarker = "[🤖 minion]"
 
-    /// Starts the board's minion (in the board's T3 project root, like the mate) and records it. From then on the
+    /// Starts the board's minion (T3 thread or Rex pane) and records it. From then on the
     /// board's `[Clawban]` events go to the minion. A running mate is told about the split, since its starting
     /// prompt predates it.
     static func startMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
+                            rexRuntime: RexRuntime? = nil,
                             send: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Client.send(threadID: $0, message: $1) })
         async throws -> MateLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
+        if board.rex != nil {
+            guard let runtime = rexRuntime ?? defaultRexRuntime?() else {
+                throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex minion.")
+            }
+            let oldMinion = board.minion
+            var minion = try await runtime.startCoordinator(role: .minion, board: board, prompt: prompt(for: board, role: .minion))
+            if let oldMinion, oldMinion.effectiveRuntime == .rex {
+                runtime.revokeCoordinator(oldMinion)
+            }
+            minion.instructionsVersion = MateUpdates.currentVersion
+            store.setMinion(minion, for: boardID)
+            if var updatedBoard = store.board(boardID), var r = updatedBoard.rex, r.sessionName == nil {
+                r.sessionName = RexRuntime.boardSessionLabel(boardName: updatedBoard.name, boardID: updatedBoard.id)
+                updatedBoard.rex = r
+                store.updateBoard(updatedBoard)
+            }
+            if let mate = store.board(boardID)?.mate {
+                if mate.effectiveRuntime == .rex {
+                    try? await runtime.sendToCoordinator(mate, message: handover, automated: true)
+                } else {
+                    try? await send(mate.threadID, handover)
+                }
+            }
+            return minion
+        }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }

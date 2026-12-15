@@ -104,6 +104,7 @@ struct QueueChip: View {
 /// many PRs are open. The full wording is in `status.text` (the row's hover text).
 struct ReviewStatusIndicators: View {
     var status: PRLogic.ReviewStatus
+    var runtime: AgentRuntimeKind = .t3
 
     var body: some View {
         HStack(spacing: 3) {
@@ -119,7 +120,7 @@ struct ReviewStatusIndicators: View {
             switch status.review {
             case .approved?: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
             case .changesRequested?: Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Color.orange)
-            case .pending?: T3Logo(size: 12)
+            case .pending?: AgentRuntimeLogo(runtime: runtime, size: 12)
             case nil: EmptyView()
             }
             if status.liveCount > 1 {

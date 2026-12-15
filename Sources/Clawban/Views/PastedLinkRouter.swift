@@ -17,9 +17,10 @@ struct PastedLinkRouter: NSViewRepresentable {
 
     static func dismantleNSView(_ view: RouterView, coordinator: ()) { view.removeMonitor() }
 
-    /// What a paste does: the T3 thread to open, the card to show (no thread link), or ⌘K with the text.
+    /// What a paste does: the T3 thread or Rex pane to open, the card to show (no open target), or ⌘K with the text.
     enum Action: Equatable {
         case openThread(String)
+        case openRex(sessionID: String, blockID: String)
         case showCard(UUID)
         case search(String)
     }
@@ -29,6 +30,9 @@ struct PastedLinkRouter: NSViewRepresentable {
         guard let ref = AgentSearch.PastedReference.parse(text) else { return nil }
         let matches = AgentSearch.agentCards(for: ref, in: cards)
         if matches.count == 1, let card = matches.first {
+            if card.agent?.effectiveRuntime == .rex, let rex = card.agent?.rex {
+                return .openRex(sessionID: rex.sessionID, blockID: rex.blockID)
+            }
             if let link = card.agent?.link { return .openThread(link) }
             return .showCard(card.id)
         }
@@ -91,7 +95,21 @@ struct PastedLinkRouter: NSViewRepresentable {
                   let action = PastedLinkRouter.action(for: text, cards: store.cardsWithAgents) else { return false }
             switch action {
             case .openThread(let link):
-                T3Client.open(link: link)
+                if let card = store.cardsWithAgents.first(where: { $0.agent?.link == link }),
+                   card.agent?.hasUnreadFinish() == true {
+                    store.markFinishRead(cardID: card.id)
+                }
+                AgentOpener.openT3Link(link)
+            case .openRex(let sessionID, let blockID):
+                if let card = store.cardsWithAgents.first(where: { $0.agent?.rex?.sessionID == sessionID && $0.agent?.rex?.blockID == blockID }),
+                   card.agent?.hasUnreadFinish() == true {
+                    store.markFinishRead(cardID: card.id)
+                }
+                Task { @MainActor in
+                    if let warning = await AgentOpener.openRex(sessionID: sessionID, blockID: blockID), !warning.isEmpty {
+                        store.notice = warning
+                    }
+                }
             case .showCard(let id):
                 if let card = store.card(id) {
                     store.selectedBoardID = card.boardID

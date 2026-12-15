@@ -5,11 +5,12 @@ import Observation
 /// to `Kind` and a function that builds its status; the footer stays one line however many there are.
 struct IntegrationStatus: Identifiable, Equatable {
     enum Kind: String, CaseIterable {
-        case t3, linear, grafana
+        case t3, rex, linear, grafana
 
         var name: String {
             switch self {
             case .t3: "T3 Code"
+            case .rex: "Rex"
             case .linear: "Linear"
             case .grafana: "Grafana"
             }
@@ -34,6 +35,7 @@ struct IntegrationStatus: Identifiable, Equatable {
     enum Action: Equatable {
         /// Give Clawban its T3 session, right there.
         case connectT3
+        case enableRex
         case syncLinear
         /// Open Settings at the service's section.
         case setUp
@@ -70,6 +72,28 @@ struct IntegrationStatus: Identifiable, Equatable {
             return .init(kind: .t3, level: .ok, detail: "Connected")
         case .serverDown?, nil:
             return .init(kind: .t3, level: .busy, detail: "Checking…")
+        }
+    }
+
+    static func rex(installed: Bool, enabled: Bool, reachable: Bool?) -> IntegrationStatus {
+        guard enabled else {
+            return .init(kind: .rex, level: installed ? .needsSetup : .off,
+                         detail: installed ? "Rex CLI detected on this Mac. Enable Rex Runtime to run agents in Rex." : "Not enabled",
+                         action: installed ? .enableRex : .setUp,
+                         actionTitle: installed ? "Enable Rex…" : "Set Up…")
+        }
+        guard installed else {
+            return .init(kind: .rex, level: .failing,
+                         detail: "Rex CLI wasn't found in trusted directories.",
+                         action: .setUp, actionTitle: "Set Up…")
+        }
+        switch reachable {
+        case true?:
+            return .init(kind: .rex, level: .ok, detail: "Connected")
+        case false?:
+            return .init(kind: .rex, level: .failing, detail: "Rex server not reachable. Open Rex.app or start an agent.")
+        case nil:
+            return .init(kind: .rex, level: .busy, detail: "Checking…")
         }
     }
 

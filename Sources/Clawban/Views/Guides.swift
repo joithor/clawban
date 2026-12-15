@@ -75,10 +75,14 @@ struct ToolbarGuide: View {
             r.append(Row(icon: "arrow.triangle.pull", name: "Pull requests",
                          detail: "Every PR the board's agents opened, with reviews and checks. The number is how many are open."))
         }
+        let sessionName: String = switch RuntimeRegistry.interactiveRuntime(for: board) {
+        case .rex: board.rex != nil ? "New Rex Session" : "New Agent Session"
+        case .t3: "New T3 Session"
+        }
         r += [
             Row(icon: "rectangle.on.rectangle", name: "Canvas",
                 detail: "A status page for the board. Click to open it. The arrow next to it lets you link or copy one."),
-            Row(icon: "bolt.fill", name: "New T3 Session",
+            Row(icon: "bolt.fill", name: sessionName,
                 detail: "Starts a coding agent. Pick a repo, say what you want done, and it gets its own card. ⌘N"),
             Row(icon: "sailboat", name: "Mate",
                 detail: "Opens a chat with the board's mate: an agent you talk to that plans the work and keeps an eye "

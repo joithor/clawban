@@ -9,6 +9,7 @@ struct ClawbanApp: App {
     @State private var api: LocalAPIServer
     @State private var dueToday: DueTodayAutomation
     @State private var themes = ThemeStore.shared
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
@@ -52,6 +53,7 @@ struct ClawbanApp: App {
             guard RuntimeRegistry.rexEnabled() else { return "Rex runtime is not enabled." }
             return await rexRuntime.rexClient.focus(sessionID: sessionID, blockID: blockID)
         }
+        MateSession.defaultRexRuntime = { [weak agents] in agents?.rexRuntime }
         Navigator.store = store
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
@@ -106,9 +108,9 @@ struct ClawbanApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                Button(rexEnabled ? "New Agent Session…" : "New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
-                Button("Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
+                Button(rexEnabled ? "Import Agent Session…" : "Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
@@ -177,11 +179,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         completionHandler()
         // Rex input notifications jump straight to the waiting Rex pane.
         if let rexSession, let rexBlock {
-            Task { @MainActor in _ = await AgentOpener.openRex(sessionID: rexSession, blockID: rexBlock) }
+            Task { @MainActor in
+                if let warning = await AgentOpener.openRex(sessionID: rexSession, blockID: rexBlock), !warning.isEmpty {
+                    Navigator.store?.notice = warning
+                }
+            }
             return
         }
         // "Your turn": the conversation is in T3, so go straight there.
-        if let t3 { Task { @MainActor in T3Client.open(link: t3) }; return }
+        if let t3 { Task { @MainActor in AgentOpener.openT3Link(t3) }; return }
         guard let raw, let url = URL(string: raw) else { return }
         Task { @MainActor in Navigator.handle(url) }
     }

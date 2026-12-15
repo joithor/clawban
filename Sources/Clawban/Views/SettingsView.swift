@@ -478,7 +478,7 @@ struct MenuBarView: View {
                 Text("Agents").font(.headline)
                 ForEach(agentCards) { card in
                     Button {
-                        T3Client.open(link: card.agent?.link)
+                        Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     } label: {
                         HStack {
                             let yourTurn = store.awaitsUser(card)

@@ -11,10 +11,36 @@ final class MateChat {
     private static var cache: [String: MateChat] = [:]
 
     static func forThread(_ id: String) -> MateChat {
-        if let c = cache[id] { return c }
-        let c = MateChat(threadID: id)
-        cache[id] = c
-        return c
+        forAgent(id, runtime: .t3)
+    }
+
+    static func forAgent(
+        _ id: String,
+        runtime: AgentRuntimeKind,
+        rex: RexAgentRef? = nil,
+        workspaceRoot: String? = nil,
+        rexRuntime: RexRuntime? = nil,
+        transcriptSource: (any MateTranscriptSource)? = nil,
+        rexSender: (@Sendable (String) async throws -> Void)? = nil
+    ) -> MateChat {
+        let key = "\(runtime.rawValue):\(id)"
+        if let existing = cache[key] {
+            if runtime == .rex {
+                existing.updateRexContext(rex: rex, workspaceRoot: workspaceRoot, rexRuntime: rexRuntime)
+            }
+            return existing
+        }
+        let chat = MateChat(
+            threadID: id,
+            runtime: runtime,
+            rex: rex,
+            workspaceRoot: workspaceRoot,
+            rexRuntime: rexRuntime,
+            transcriptSource: transcriptSource,
+            rexSender: rexSender
+        )
+        cache[key] = chat
+        return chat
     }
 
     struct PendingSend: Equatable, Identifiable {
@@ -29,7 +55,16 @@ final class MateChat {
     }
 
     let threadID: String
+    let runtime: AgentRuntimeKind
+    @ObservationIgnored private var rexRef: RexAgentRef?
+    @ObservationIgnored private var rexWorkspaceRoot: String?
+    @ObservationIgnored private var rexRuntime: RexRuntime?
+    @ObservationIgnored private var rexTranscriptSource: (any MateTranscriptSource)?
+    @ObservationIgnored private var rexSender: (@Sendable (String) async throws -> Void)?
+    @ObservationIgnored private var confirmedRexSends: [(item: TranscriptItem, sourceCountAtSend: Int)] = []
+    @ObservationIgnored private var lastRexSourceItems: [TranscriptItem] = []
     private(set) var snapshot: T3ThreadSnapshot?
+    private(set) var rexStatus: AgentStatus?
     private(set) var items: [TranscriptItem] = []
     private(set) var runState: MateRunState = .idle
     private(set) var error: String?
@@ -49,19 +84,81 @@ final class MateChat {
     @ObservationIgnored private var polling = false
     @ObservationIgnored private lazy var reader = T3TurnItemReader(threadID: threadID)
 
-    init(threadID: String) { self.threadID = threadID }
-
-    var status: AgentStatus? { snapshot?.status }
-    var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || isSending }
-    var needsInput: Bool {
-        runState == .waitingForInput || snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false
+    init(
+        threadID: String,
+        runtime: AgentRuntimeKind = .t3,
+        rex: RexAgentRef? = nil,
+        workspaceRoot: String? = nil,
+        rexRuntime: RexRuntime? = nil,
+        transcriptSource: (any MateTranscriptSource)? = nil,
+        rexSender: (@Sendable (String) async throws -> Void)? = nil
+    ) {
+        self.threadID = threadID
+        self.runtime = runtime
+        self.rexRef = rex
+        self.rexWorkspaceRoot = workspaceRoot
+        self.rexRuntime = rexRuntime
+        self.rexTranscriptSource = transcriptSource
+        self.rexSender = rexSender
+        if runtime == .rex, self.rexTranscriptSource == nil {
+            self.rexTranscriptSource = Self.makeRexTranscriptSource(rex: rex, workspaceRoot: workspaceRoot, rexRuntime: rexRuntime)
+        }
     }
 
-    /// Refreshes the thread's state (status, link, PRs) through the CLI. Also loads the transcript the first time.
+    private func updateRexContext(rex: RexAgentRef?, workspaceRoot: String?, rexRuntime: RexRuntime?) {
+        var changed = false
+        if let rex, rex != self.rexRef { self.rexRef = rex; changed = true }
+        if let workspaceRoot, workspaceRoot != self.rexWorkspaceRoot { self.rexWorkspaceRoot = workspaceRoot; changed = true }
+        if let rexRuntime, self.rexRuntime == nil { self.rexRuntime = rexRuntime; changed = true }
+        if changed || self.rexTranscriptSource == nil {
+            self.rexTranscriptSource = Self.makeRexTranscriptSource(rex: self.rexRef, workspaceRoot: self.rexWorkspaceRoot, rexRuntime: self.rexRuntime)
+        }
+    }
+
+    private static func makeRexTranscriptSource(
+        rex: RexAgentRef?,
+        workspaceRoot: String?,
+        rexRuntime: RexRuntime?
+    ) -> (any MateTranscriptSource)? {
+        guard let rex else { return nil }
+        let root = workspaceRoot ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let telemetry = rexRuntime?.telemetry
+        let client = rexRuntime?.rexClient ?? RexClient()
+        let agentID = rex.agentID
+        let blockID = rex.blockID
+        return RexTranscriptReader(
+            workspaceRoot: root,
+            sessionID: rex.sessionID,
+            blockID: blockID,
+            cli: rex.cli,
+            transcriptPathProvider: {
+                telemetry?.readHookSnapshot(agentID: agentID, blockID: blockID)?.transcriptPath
+            },
+            captureProvider: { sid, bid in
+                try await client.capture(sessionID: sid, blockID: bid)
+            }
+        )
+    }
+
+    var status: AgentStatus? { runtime == .rex ? rexStatus : snapshot?.status }
+    var isActive: Bool { runState.isActive || status?.isActive == true || isSending }
+    var needsInput: Bool {
+        if runtime == .rex {
+            return runState == .waitingForInput || rexStatus == .waiting
+        }
+        return runState == .waitingForInput || snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false
+    }
+
+    /// Refreshes the thread's (or Rex pane's) state. Also loads the transcript the first time.
     func refresh() async {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
+        if runtime == .rex {
+            await refreshRex()
+            if !loaded { await pollTranscript() }
+            return
+        }
         do {
             let r = try await T3Client.conversation(threadID: threadID, messages: usingCLIFallback ? 30 : 0)
             snapshot = r.snapshot
@@ -73,8 +170,44 @@ final class MateChat {
         if !loaded { await pollTranscript() }
     }
 
+    private func refreshRex() async {
+        guard let rex = rexRef, let rexRuntime else { return }
+        let synthetic = CardAgent(threadID: threadID, status: rexStatus ?? .running,
+                                  worktreePath: rexWorkspaceRoot, runtime: .rex, rex: rex)
+        do {
+            let snap = try await rexRuntime.snapshot(for: synthetic)
+            rexStatus = snap.status
+            let mapped: MateRunState = switch snap.status {
+            case .running, .starting: .running
+            case .waiting: .waitingForInput
+            case .failed: .failed(snap.failure)
+            case .interrupted, .cancelled: .interrupted
+            case .completed: .done
+            default: .idle
+            }
+            if mapped != runState { runState = mapped }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// Reads turn items changed since the last poll and merges them in place.
     func pollTranscript() async {
+        if runtime == .rex {
+            guard !polling else { return }
+            polling = true
+            defer { polling = false }
+            if let source = rexTranscriptSource {
+                let updated = await source.readUpdates()
+                if !updated.isEmpty {
+                    lastRexSourceItems = updated
+                }
+                applyRexTranscript(sourceItems: lastRexSourceItems)
+            }
+            loaded = true
+            return
+        }
         guard !polling, !usingCLIFallback else { return }
         polling = true
         defer { polling = false }
@@ -91,6 +224,35 @@ final class MateChat {
             if let r { snapshot = r.snapshot; applyCLIMessages(r.messages) }
         }
         loaded = true
+    }
+
+    private func applyRexTranscript(sourceItems: [TranscriptItem]) {
+        // Drop confirmed optimistic sends once the backing transcript has recorded a newer matching user message
+        // (or any new capture/JSONL message containing the sent text).
+        confirmedRexSends.removeAll { pending in
+            guard sourceItems.count > pending.sourceCountAtSend else { return false }
+            let tail = sourceItems.dropFirst(pending.sourceCountAtSend)
+            if case .message(_, let sentText, _, _) = pending.item.kind, !sentText.isEmpty {
+                return tail.contains { item in
+                    if case .message(_, let txt, _, _) = item.kind {
+                        return txt.contains(sentText)
+                    }
+                    return false
+                }
+            }
+            return true
+        }
+        var merged = sourceItems
+        var nextOrd = (merged.last?.ordinal ?? 0) + 1
+        for pending in confirmedRexSends {
+            var copy = pending.item
+            copy.ordinal = nextOrd
+            nextOrd += 1
+            merged.append(copy)
+        }
+        if merged != items {
+            items = merged
+        }
     }
 
     private func applyCLIMessages(_ messages: [T3Message]) {
@@ -118,8 +280,9 @@ final class MateChat {
         for i in queue.indices { queue[i].afterOrdinal = recorded[n - 1].ordinal }
     }
 
-    /// Takes a queued message back before the agent gets to it. One still being sent can't be cancelled yet.
+    /// Takes a queued message back before the agent gets to it. Unsupported on Rex (no T3Server call).
     func cancelQueued(_ entry: PendingSend) async {
+        guard runtime == .t3 else { return }
         let delivered = queue.filter(\.delivered)
         guard entry.delivered, let index = delivered.firstIndex(where: { $0.id == entry.id }) else { return }
         let thread = threadID
@@ -140,10 +303,14 @@ final class MateChat {
     }
 
     /// The question, approval or secret request the agent is blocked on, if it can be answered here.
-    var pendingRequest: T3PendingRequest? { MateTranscript.pendingRequest(items) }
+    var pendingRequest: T3PendingRequest? {
+        guard runtime == .t3 else { return nil }
+        return MateTranscript.pendingRequest(items)
+    }
 
     /// Answers the pending request, connecting Clawban to T3 first if it isn't. Returns once T3 records the answer.
     func respond(_ request: T3PendingRequest, _ response: T3RequestResponse) async throws {
+        guard runtime == .t3 else { return }
         try await T3RequestResponder.current.send(response, to: request, threadID: threadID)
         for _ in 0..<20 where pendingRequest?.id == request.id {
             await pollTranscript()
@@ -151,15 +318,62 @@ final class MateChat {
         }
     }
 
-    /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
-    /// Returns false when T3 refused it, so the caller can put the text back in the composer.
+    /// Sends a message. On Rex, exit 0 confirms immediately without leaving a T3 queued entry.
+    /// On T3, queues as the next turn while busy. Returns false on failure so the caller restores the draft.
     @discardableResult
     func send(_ text: String, images: [ComposerImage]) async -> Bool {
         let message = MateAttachments.messageText(text, images: images)
         guard !message.isEmpty else { return false }
-        let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = PendingSend(text: trimmed, images: images,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
         queue.append(entry)
+
+        if runtime == .rex {
+            let previous = sendChain
+            let task = Task { @MainActor () -> Bool in
+                await previous?.value
+                do {
+                    if let customSender = rexSender {
+                        try await customSender(message)
+                    } else {
+                        guard let rex = rexRef, let rexRuntime else {
+                            throw RexClient.ClientError.rexUnavailable
+                        }
+                        let link = MateLink(threadID: threadID, link: nil, startedAt: .now, runtime: .rex, rex: rex)
+                        try await rexRuntime.sendToCoordinator(link, message: message, automated: false)
+                    }
+                    // Confirm immediately on exit 0 (never leave a T3-style queued item, and preserve across
+                    // transcript polls until JSONL / capture catches up).
+                    error = nil
+                    queue.removeAll { $0.id == entry.id }
+                    let nextOrd = (items.last?.ordinal ?? 0) + 1
+                    let sentImages = images.map {
+                        TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent, url: $0.url, sentAsPath: true)
+                    }
+                    let sentItem = TranscriptItem(
+                        id: "rex-sent:\(entry.id.uuidString)",
+                        ordinal: nextOrd,
+                        status: .completed,
+                        streaming: false,
+                        updatedAt: "",
+                        kind: .message(isUser: true, text: trimmed, images: sentImages, fromAgent: false)
+                    )
+                    confirmedRexSends.append((item: sentItem, sourceCountAtSend: lastRexSourceItems.count))
+                    applyRexTranscript(sourceItems: lastRexSourceItems)
+                    return true
+                } catch {
+                    self.error = error.localizedDescription
+                    queue.removeAll { $0.id == entry.id }
+                    return false
+                }
+            }
+            sendChain = Task { _ = await task.value }
+            let ok = await task.value
+            if ok { await pollTranscript() }
+            return ok
+        }
+
         // One CLI call at a time, so quick successive messages keep their order.
         let previous = sendChain
         let task = Task { @MainActor () -> Bool in
@@ -197,11 +411,13 @@ extension TranscriptItem {
 
 /// Small status shown in the board's stats bar.
 struct MateStatusLabel: View {
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
 
     var body: some View {
         if let m = board.mate {
-            let chat = MateChat.forThread(m.threadID)
+            let chat = MateChat.forAgent(m.threadID, runtime: m.effectiveRuntime, rex: m.rex,
+                                         workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
             HStack(spacing: 5) {
                 Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
                 if chat.needsInput {
@@ -281,6 +497,7 @@ struct MatePanelColumn: View {
 
 struct MatePanel: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
     @Binding var editingBoard: Board?
     @State private var starting = false
@@ -303,6 +520,11 @@ struct MatePanel: View {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
 
+    private func chat(for link: MateLink) -> MateChat {
+        MateChat.forAgent(link.threadID, runtime: link.effectiveRuntime, rex: link.rex,
+                          workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -320,12 +542,12 @@ struct MatePanel: View {
                 // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
                 switch tab {
                 case .chat:
-                    MateConversation(board: board, chat: MateChat.forThread(m.threadID),
+                    MateConversation(board: board, chat: chat(for: m),
                                      openCanvas: showCanvas)
                         .id(m.threadID)
                 case .minion:
                     if let minion = board.minion {
-                        MateConversation(board: board, chat: MateChat.forThread(minion.threadID),
+                        MateConversation(board: board, chat: chat(for: minion),
                                          openCanvas: showCanvas,
                                          who: "minion")
                             .id(minion.threadID)
@@ -338,11 +560,20 @@ struct MatePanel: View {
             }
         }
         .background(Theme.column)
-        .modifier(MateThreadPolling(boardID: board.id, threadID: board.mate?.threadID, updateMateLink: true))
-        .modifier(MateThreadPolling(boardID: board.id, threadID: board.minion?.threadID, updateMateLink: false))
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.mate, workspaceRoot: board.rex?.repoPath, updateMateLink: true))
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.minion, workspaceRoot: board.rex?.repoPath, updateMateLink: false))
         .sheet(isPresented: $pickingThread) {
-            ThreadPicker(board: board) { t in
-                store.setMate(MateLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
+            if board.rex != nil || board.mate?.effectiveRuntime == .rex {
+                RexMatePicker(board: board) { link in
+                    if let oldMate = store.board(board.id)?.mate, oldMate.effectiveRuntime == .rex {
+                        agents.rexRuntime?.revokeCoordinator(oldMate)
+                    }
+                    store.setMate(link, for: board.id)
+                }
+            } else {
+                ThreadPicker(board: board) { t in
+                    store.setMate(MateLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
+                }
             }
         }
     }
@@ -354,35 +585,44 @@ struct MatePanel: View {
             Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
             Text("Mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             if let m = board.mate {
-                MateStatusChip(chat: MateChat.forThread(m.threadID))
+                MateStatusChip(chat: chat(for: m))
             }
             if let minion = board.minion {
                 HStack(spacing: 4) {
                     Text("🤖").font(.system(size: 10))
-                    MateStatusChip(chat: MateChat.forThread(minion.threadID))
+                    MateStatusChip(chat: chat(for: minion))
                 }
                 .help("The minion runs the board day to day and gets every board event")
             }
             Spacer()
             if let m = board.mate {
-                let chat = MateChat.forThread(m.threadID)
-                Button("Open in T3") { T3Client.open(link: chat.snapshot?.link ?? m.link) }
-                    .buttonStyle(CardButtonStyle())
-                    .disabled((chat.snapshot?.link ?? m.link) == nil)
+                let c = chat(for: m)
+                Button(AgentOpener.openLabel(for: m.effectiveRuntime)) {
+                    let fallback = c.snapshot?.link
+                    Task { @MainActor in _ = await AgentOpener.open(mate: m, fallbackLink: fallback, store: store) }
+                }
+                .buttonStyle(CardButtonStyle())
+                .disabled(!AgentOpener.canOpen(mate: m, fallbackLink: c.snapshot?.link))
                 Menu {
-                    Button("Use Another Thread…") { pickingThread = true }
+                    Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
+                        pickingThread = true
+                    }
                     Button("Start New Mate Session") { Task { await startMate() } }
-                        .disabled(board.t3 == nil)
+                        .disabled(!board.hasAgentWorkspace)
                     Divider()
                     if board.minion == nil {
                         Button("Start Minion (runs the board for the mate)") { Task { await startMinion() } }
-                            .disabled(board.t3 == nil || startingMinion)
-                    } else {
-                        Button("Open Minion in T3") {
-                            let chat = MateChat.forThread(board.minion!.threadID)
-                            T3Client.open(link: chat.snapshot?.link ?? board.minion?.link)
+                            .disabled(!board.hasAgentWorkspace || startingMinion)
+                    } else if let minion = board.minion {
+                        Button(minion.effectiveRuntime == .rex ? "Open Minion in Rex" : "Open Minion in T3") {
+                            let mc = chat(for: minion)
+                            let fallback = mc.snapshot?.link
+                            Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
                         }
                         Button("Remove Minion") {
+                            if minion.effectiveRuntime == .rex {
+                                agents.rexRuntime?.revokeCoordinator(minion)
+                            }
                             store.setMinion(nil, for: board.id)
                             store.updateMatePanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
                         }
@@ -393,7 +633,12 @@ struct MatePanel: View {
                         NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
                     }
                     Divider()
-                    Button("Remove Mate", role: .destructive) { store.setMate(nil, for: board.id) }
+                    Button("Remove Mate", role: .destructive) {
+                        if m.effectiveRuntime == .rex {
+                            agents.rexRuntime?.revokeCoordinator(m)
+                        }
+                        store.setMate(nil, for: board.id)
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle").foregroundStyle(Theme.textDim)
                 }
@@ -419,14 +664,35 @@ struct MatePanel: View {
             Spacer()
             Image(systemName: "sailboat").font(.system(size: 30)).foregroundStyle(Theme.amber.opacity(0.8))
             Text("No mate for this board").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-            if board.t3 == nil {
-                Text("A mate is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
-                     + "Link the board to a T3 Code project first.")
+            if !board.hasAgentWorkspace {
+                Text(RuntimeRegistry.rexEnabled()
+                     ? "A mate is a Rex pane or T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
+                       + "Link the board to a repository or T3 project first."
+                     : "A mate is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
+                       + "Link the board to a T3 Code project first.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
                 Button("Board Settings…") { editingBoard = board }
                     .buttonStyle(CardButtonStyle(prominent: true))
-            } else {
-                Text("Start two T3 Code threads in \(board.t3!.projectTitle): a mate you talk to, and a minion that "
+            } else if let rex = board.rex {
+                Text("Start two Rex panes in \(rex.repoTitle): a mate you talk to, and a minion that "
+                     + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
+                     + "brings the mate only what needs you.")
+                    .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
+                Button {
+                    Task { await startMate() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if starting { Spinner(color: .white, size: 10) } else { Image(systemName: "sparkles") }
+                        Text(starting ? "Starting…" : "Start mate session")
+                    }
+                }
+                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .disabled(starting)
+                .shimmer(starting, cornerRadius: 6)
+                Button("Use existing Rex pane…") { pickingThread = true }
+                    .buttonStyle(CardButtonStyle())
+            } else if let t3 = board.t3 {
+                Text("Start two T3 Code threads in \(t3.projectTitle): a mate you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
                      + "brings the mate only what needs you.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
@@ -459,7 +725,7 @@ struct MatePanel: View {
         startError = nil
         defer { startingMinion = false }
         do {
-            _ = try await MateSession.startMinion(boardID: board.id, store: store)
+            _ = try await MateSession.startMinion(boardID: board.id, store: store, rexRuntime: agents.rexRuntime)
         } catch {
             store.notice = "Couldn't start the minion: " + error.localizedDescription
         }
@@ -470,7 +736,7 @@ struct MatePanel: View {
         startError = nil
         defer { starting = false }
         do {
-            let started = try await MateSession.startWithMinion(boardID: board.id, store: store)
+            let started = try await MateSession.startWithMinion(boardID: board.id, store: store, rexRuntime: agents.rexRuntime)
             if let e = started.minionError {
                 store.notice = "Started the mate without a minion. Couldn't start the minion: " + e.localizedDescription
             }
@@ -506,30 +772,35 @@ struct MateStatusChip: View {
 /// independent of which tab is currently mounted.
 private struct MateThreadPolling: ViewModifier {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var boardID: UUID
-    var threadID: String?
+    var mateLink: MateLink?
+    var workspaceRoot: String?
     var updateMateLink: Bool
 
     func body(content: Content) -> some View {
+        let pollID = mateLink.map { "\($0.effectiveRuntime.rawValue):\($0.threadID)" }
         content
             // Transcript: fast while a run is active, slow when idle.
-            .task(id: threadID) {
-                guard let threadID else { return }
-                let chat = MateChat.forThread(threadID)
+            .task(id: pollID) {
+                guard let mateLink else { return }
+                let chat = MateChat.forAgent(mateLink.threadID, runtime: mateLink.effectiveRuntime, rex: mateLink.rex,
+                                             workspaceRoot: workspaceRoot, rexRuntime: agents.rexRuntime)
                 while !Task.isCancelled {
                     await chat.pollTranscript()
                     let fast = chat.isActive || chat.needsInput
                     try? await Task.sleep(for: .milliseconds(fast ? 400 : 3000))
                 }
             }
-            // Thread state (link, PRs, status) through the CLI, less often.
-            .task(id: threadID.map { "cli-\($0)" }) {
-                guard let threadID else { return }
-                let chat = MateChat.forThread(threadID)
+            // Thread/pane state through CLI, less often.
+            .task(id: pollID.map { "cli-\($0)" }) {
+                guard let mateLink else { return }
+                let chat = MateChat.forAgent(mateLink.threadID, runtime: mateLink.effectiveRuntime, rex: mateLink.rex,
+                                             workspaceRoot: workspaceRoot, rexRuntime: agents.rexRuntime)
                 while !Task.isCancelled {
                     await chat.refresh()
-                    if updateMateLink, let link = chat.snapshot?.link, let m = store.board(boardID)?.mate,
-                       m.threadID == chat.threadID, m.link != link {
+                    if updateMateLink, mateLink.effectiveRuntime == .t3, let link = chat.snapshot?.link,
+                       let m = store.board(boardID)?.mate, m.threadID == chat.threadID, m.link != link {
                         store.setMate(MateLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: boardID)
                     }
                     try? await Task.sleep(for: .seconds(chat.isActive ? 5 : 15))
@@ -601,11 +872,22 @@ struct MateConversation: View {
     @State private var dropTargeted = false
     @State private var panelHeight: CGFloat = 600
 
-    private var threadLink: String? {
-        chat.snapshot?.link ?? (who == "minion" ? board.minion?.link : board.mate?.link)
+    private var targetMate: MateLink? {
+        who == "minion" ? board.minion : board.mate
     }
 
-    private var openInT3: (() -> Void)? { threadLink.map { link in { T3Client.open(link: link) } } }
+    private var threadLink: String? {
+        chat.snapshot?.link ?? targetMate?.link
+    }
+
+    private var openInRuntime: (() -> Void)? {
+        guard let target = targetMate, AgentOpener.canOpen(mate: target, fallbackLink: threadLink) else { return nil }
+        let fallback = threadLink
+        let store = store
+        return {
+            Task { @MainActor in _ = await AgentOpener.open(mate: target, fallbackLink: fallback, store: store) }
+        }
+    }
 
     var body: some View {
         let pending = chat.pendingRequest
@@ -622,9 +904,9 @@ struct MateConversation: View {
             }
             // The form has its own header, so the bar would only repeat it.
             if form == nil {
-                RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count,
-                            answerLabel: pending != nil ? "Answer" : "Answer in T3",
-                            onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInT3)
+                RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.runtime == .rex ? 0 : chat.queue.filter(\.delivered).count,
+                            answerLabel: pending != nil ? "Answer" : (chat.runtime == .rex ? "Open in Rex" : "Answer in T3"),
+                            onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInRuntime)
             }
             if who == "mate" {
                 BoardInboxTray(board: board, maxHeight: panelHeight * 0.45)
@@ -632,7 +914,7 @@ struct MateConversation: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let form {
                 RequestForm(request: form, who: who, maxHeight: panelHeight * 0.5,
-                            send: { try await chat.respond(form, $0) }, openInT3: openInT3,
+                            send: { try await chat.respond(form, $0) }, openInT3: openInRuntime,
                             writeMessage: { chat.setAsideRequestID = form.id; focusRequest += 1 })
                     .id(form.id)
             } else {
@@ -683,7 +965,8 @@ struct MateConversation: View {
                                 .shimmer()
                         }
                     } else if chat.items.isEmpty && chat.queue.isEmpty {
-                        Text(chat.snapshot?.status == .missing ? "T3 can't find this thread any more."
+                        Text(chat.status == .missing
+                             ? (chat.runtime == .rex ? "Rex can't find this pane any more." : "T3 can't find this thread any more.")
                              : "No messages yet.")
                             .font(.callout).foregroundStyle(Theme.textDim)
                             .frame(maxWidth: .infinity).padding(.top, 30)
@@ -705,7 +988,7 @@ struct MateConversation: View {
                                           images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
                                                                                  url: $0.url, sentAsPath: true) })
                                 .shimmer(!p.delivered).opacity(0.8)
-                            if p.delivered {
+                            if p.delivered && chat.runtime == .t3 {
                                 HStack(spacing: 6) {
                                     Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
                                           : "Queued, sends when the agent finishes this turn", systemImage: "clock")
@@ -770,16 +1053,30 @@ struct MateConversation: View {
 
     private func copyDebug() {
         let board = board, items = chat.items
-        let mateID = board.mate?.threadID, minionID = board.minion?.threadID
+        let mateID = board.mate?.effectiveRuntime == .t3 ? board.mate?.threadID : nil
+        let minionID = board.minion?.effectiveRuntime == .t3 ? board.minion?.threadID : nil
         let digest = agents.digestDebug(boardID: board.id)
-        let reachable = agents.t3Reachable, can = agents.canMessageThreads()
+        let reachable = agents.t3Reachable, rexReachable = agents.rexReachable, can = agents.canMessageThreads()
+        let ghPausedUntil = agents.prs.pausedUntil
+        let isRexBoard = board.rex != nil || board.mate?.effectiveRuntime == .rex
+        let rexMate = board.mate?.rex
+        let rexTelemetry = agents.rexRuntime?.telemetry
         Task {
-            let (m, n) = await Task.detached {
-                (mateID.flatMap { InboxActions.latestRun(threadID: $0) }, minionID.flatMap { InboxActions.latestRun(threadID: $0) })
+            let (m, n, codexTrust, hookSnap) = await Task.detached {
+                let m = mateID.flatMap { InboxActions.latestRun(threadID: $0) }
+                let n = minionID.flatMap { InboxActions.latestRun(threadID: $0) }
+                let trust: RexHookInstaller.CodexTrustStatus? = isRexBoard ? RexHookInstaller.codexTrustStatus() : nil
+                let hook = rexMate.flatMap { rexTelemetry?.readHookSnapshot(agentID: $0.agentID, blockID: $0.blockID) }
+                return (m, n, trust, hook)
             }.value
             let text = MateDebug.report(board: board, chatItems: items, context: .init(
-                now: .now, t3Reachable: reachable, canMessage: can, lastDigestCheck: digest.check,
-                lastDigestAttempt: digest.attempt, mateRun: m, minionRun: n))
+                now: .now, t3Reachable: reachable, canMessage: can,
+                lastDigestCheck: digest.check, lastDigestAttempt: digest.attempt, mateRun: m, minionRun: n,
+                rexReachable: isRexBoard ? rexReachable : nil,
+                rexTelemetryTier: isRexBoard ? (hookSnap != nil ? "Tier 1 (hook)" : "Tier 3 (poll)") : nil,
+                rexHookUpdatedAt: hookSnap?.updatedAt,
+                codexTrustStatus: codexTrust,
+                ghPausedUntil: ghPausedUntil))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copiedDebug = true
@@ -1109,6 +1406,96 @@ struct ThreadPicker: View {
                 return
             }
             do { threads = try await T3Client.threads(projectID: t3.projectID) } catch { self.error = error.localizedDescription }
+            loading = false
+        }
+    }
+}
+
+/// Picks an existing live Rex pane to attach as a Rex board's mate.
+struct RexMatePicker: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+    var onPick: (MateLink) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var panes: [RexImportLogic.PaneCandidate] = []
+    @State private var loading = true
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SheetHeader(title: "Choose a Rex Mate Pane", systemImage: "sailboat",
+                        subtitle: "Attach one of your live Rex panes"
+                            + (board.rex.map { " in \($0.repoTitle)" } ?? "")
+                            + " as this board's mate.")
+            Group {
+                if loading {
+                    HStack { Spinner(); Text("Inspecting Rex panes…").foregroundStyle(.secondary) }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error {
+                    Text(error).foregroundStyle(.red).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if panes.isEmpty {
+                    Text("No active Rex panes found. Start a session in Rex.app first.").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(panes) { p in
+                        let boundBoard = RexImportLogic.existingBoardName(sessionID: p.sessionID, blockID: p.blockID, in: store.data)
+                        Button {
+                            let agentID = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
+                            let link = MateLink(
+                                threadID: "rex:\(p.blockID)",
+                                link: nil,
+                                startedAt: .now,
+                                runtime: .rex,
+                                rex: RexAgentRef(
+                                    agentID: agentID,
+                                    sessionID: p.sessionID,
+                                    windowID: p.windowID,
+                                    blockID: p.blockID,
+                                    cli: p.inferredCLI,
+                                    model: nil,
+                                    worktreeKind: .none
+                                )
+                            )
+                            onPick(link)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                RexLogo(size: 14)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.displayTitle).lineLimit(1)
+                                    Text("\(p.sessionLabel) · \(p.inferredCLI.displayName)")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let boundBoard {
+                                    Chip(text: "In use · \(boundBoard)", tint: Theme.textDim)
+                                } else {
+                                    Text(p.blockID).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(boundBoard != nil)
+                    }
+                }
+            }
+            .frame(height: 320)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 480)
+        .task {
+            let client = agents.rexRuntime?.rexClient ?? RexClient()
+            do {
+                panes = try await RexImportLogic.discoverPanes(client: client)
+            } catch {
+                self.error = error.localizedDescription
+            }
             loading = false
         }
     }
