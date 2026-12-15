@@ -56,10 +56,12 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(sent[0].link, .mate(boardID))
         XCTAssertTrue(sent[0].urgent)
         XCTAssertTrue(sent[0].body.contains("Plans"))
+        XCTAssertTrue(asked.text.contains("AskUserQuestion"), "A question goes on to the picker")
 
         let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "mate-thread")
         XCTAssertFalse(fyi.isError)
         XCTAssertFalse(sent[1].urgent)
+        XCTAssertFalse(fyi.text.contains("AskUserQuestion"))
     }
 
     func testNotifyUserRejectsEmptyMessageAndBadKind() async {

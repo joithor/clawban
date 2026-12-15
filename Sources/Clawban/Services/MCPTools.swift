@@ -298,8 +298,10 @@ final class ToolRouter {
                  "Send the user a macOS notification so they know you need them. Use it whenever you're unsure and "
                  + "would be guessing: an unclear request, a choice between approaches, something costly or hard to "
                  + "undo, or before replying to an agent in a way that's the user's call (kind `question` or "
-                 + "`reply_to_agent`). Put the options and the one you'd pick in the message so they can answer in a "
-                 + "word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
+                 + "`reply_to_agent`). Keep the message to the question itself, then ask it with your built-in question "
+                 + "tool (`AskUserQuestion`, or `request_user_input` on Codex): Clawban shows its options in the mate "
+                 + "chat as a picker, with a field for the user's own answer. Without that tool, put the options and "
+                 + "the one you'd pick in the message so they can answer in a word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
                  + "notifies them when an agent needs input and when a PR is green and ready, so don't repeat those. It is "
                  + "how you ask; a question left only in your thread goes unseen. Clicking it opens the card, or this "
                  + "board's mate chat. Keep the title short and the message to one or two sentences that stand on "
@@ -1899,7 +1901,8 @@ final class ToolRouter {
         let body = scope.isEmpty ? message : scope + " — " + message
         notifier(title, body, "mate-\(kind)", link, kind != "update")
         return ToolResult(text: "Notified the user. \(link?.markdown ?? "") "
-                          + (kind == "update" ? "" : "Now stop and wait for their reply in this thread; don't act on it yet."),
+                          + (kind == "update" ? "" : "Now ask it with your question tool (AskUserQuestion) so they can pick an answer, "
+                             + "or else stop and wait for their reply in this thread; don't act on it yet."),
                           data: ["kind": kind])
     }
 

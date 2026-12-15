@@ -27,7 +27,9 @@ struct UserQuestions: Equatable {
             guard let id = q["id"] as? String, let text = q["question"] as? String else { return nil }
             let options = (q["options"] as? [[String: Any]] ?? []).compactMap { o -> Option? in
                 guard let label = o["label"] as? String else { return nil }
-                return Option(label: label, detail: (o["description"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+                // T3 fills a missing description with the label; showing it twice would only repeat it.
+                let detail = (o["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return Option(label: label, detail: detail.flatMap { $0.isEmpty || $0 == label ? nil : $0 })
             }
             questions.append(Question(id: id, text: text, options: options, multiSelect: q["multiSelect"] as? Bool ?? false))
         }

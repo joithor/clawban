@@ -118,6 +118,28 @@ final class MateMinionTests: XCTestCase {
         XCTAssertTrue(minion.contains("[Clawban]"))
     }
 
+    func testMatesAskWithAPickerAndTheMinionNeverDoes() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        let solo = MateSession.prompt(for: board)
+        XCTAssertTrue(solo.contains(MateSession.askWithOptions))
+        XCTAssertTrue(solo.contains("`AskUserQuestion`"))
+        XCTAssertTrue(solo.contains("don't add an \"Other\" option"))
+        XCTAssertFalse(solo.contains("put the options and the one you would pick in the message"), "Options go in the picker now")
+        XCTAssertFalse(solo.contains(MateSession.minionNoAskTool))
+
+        board.minion = MateLink(threadID: "minion-1")
+        let mate = MateSession.prompt(for: board)
+        XCTAssertTrue(mate.contains(MateSession.askWithOptions))
+        XCTAssertFalse(mate.contains(MateSession.minionNoAskTool))
+
+        let minion = MateSession.prompt(for: board, role: .minion)
+        XCTAssertFalse(minion.contains("Ask with options to pick from"), "Nobody reads the minion's thread")
+        XCTAssertTrue(minion.contains(MateSession.minionNoAskTool))
+        XCTAssertTrue(MateNotifications.operatingReminder.contains("AskUserQuestion"))
+        XCTAssertTrue(MateNotifications.mateWithMinionReminder.contains("AskUserQuestion"))
+        XCTAssertTrue(MateNotifications.minionReminder.contains("never your built-in question tool"))
+    }
+
     func testOlderBoardsDecodeWithoutAMinion() throws {
         let board = Board(name: "B", columns: Board.personalColumns())
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])

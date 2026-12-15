@@ -129,7 +129,7 @@ enum MateSession {
             something directly. \(mateInbox) Clawban itself notifies the user when an agent needs their input and \
             when a PR is green and ready for review, so don't repeat those. **Ask when you're not sure** what the user \
             wants rather than guessing. For status questions, call `clawban_board_status` and read the canvas instead \
-            of asking the minion.
+            of asking the minion. \(askWithOptions)
             4. Your job with the user: understand what they want, turn it into direction for the minion, keep them \
             up to date through the canvas, and help them decide the Inbox items they bring you. Your replies stay short.
             """
@@ -143,7 +143,7 @@ enum MateSession {
         they asked for that's done, a blocker), call `clawban_tell_mate`: it puts an item in the user's Inbox (in \
         Clawban's mate panel, with a notification for decisions and actions). Send one item per decision, with \
         `kind` (`decision`, `action` or `fyi`), a one-line `summary`, the `card`, the `options` and your `pick`, so the \
-        user can answer in one click. Use `fyi` only for what's really worth knowing. The user's answers arrive as \
+        user can answer in one click. \(minionNoAskTool) Use `fyi` only for what's really worth knowing. The user's answers arrive as \
         `[User] Re: …` (or, when the mate settled it, `[Mate] Re: …`) messages: act on them. The mate may also pass on the user's direction as `[Mate]` \
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
@@ -152,6 +152,26 @@ enum MateSession {
 
         \(inboxWriting)
         """
+
+    /// How a user-facing mate asks for a decision: a picker in its chat, not a typed reply. `MateUpdates` v11.
+    static let askWithOptions = """
+        **Ask with options to pick from.** When the user has to decide or choose (between approaches, which cards or \
+        repos, whether to go ahead), ask with your built-in question tool (`AskUserQuestion`, or `request_user_input` \
+        on Codex), not in chat text. Clawban shows it in this chat as a picker the user answers in one click, and \
+        every question also has a field where they can type their own answer, so don't add an "Other" option. Keep \
+        each question to one short sentence with 2 to 4 short options, your recommended one first (end its label with \
+        "(recommended)") and a one-line description on each; set `multiSelect: true` when the choices combine (which \
+        of these to do). Up to 4 related questions go in one call. The tool doesn't notify the user, so call \
+        `clawban_notify_user` (kind `question`) just before it. A sketch can still show the trade-offs, but the \
+        picker carries the choice: don't repeat the options in chat. Open questions with no set answers (what they \
+        want, a name, a description) stay in chat. If you have no such tool, put the options and the one you would \
+        pick in the notification and wait for their reply.
+        """
+
+    /// Why the minion never uses the built-in question tool. Part of its item 3; `MateUpdates` v11.
+    static let minionNoAskTool = "Never use your built-in question tool (`AskUserQuestion`, `request_user_input`): "
+        + "nobody reads your thread, and it would stop you until someone does. Decisions go in the Inbox: it shows your "
+        + "`options` as buttons with your `pick` marked, and a field where the user can type their own answer."
 
     /// How the minion writes an Inbox item. Also `MateUpdates` v5.
     static let inboxWriting = """
@@ -273,10 +293,11 @@ enum MateSession {
         underspecified request, two reasonable readings, a real choice between approaches, missing facts a card's \
         agent would need (which repo, which environment, what "done" means), conflicting priorities, or a step that \
         is costly or hard to undo (starting many agents, large rewrites, anything touching production). Call \
-        `clawban_notify_user` with kind `question`, put the options and the one you would pick in the message so the \
-        user can answer in a word, then wait for their answer in this thread. Batch related questions into one \
-        notification. Don't ask what you can find out yourself (read the board, the agent, the canvas, the Linear \
-        issue) or about small reversible choices: pick the sensible default, say what you chose, and carry on.
+        `clawban_notify_user` with kind `question` (the question in one line), then ask it with options to pick from \
+        (below) and wait for their answer. Batch related questions into one notification and one ask. Don't ask what \
+        you can find out yourself (read the board, the agent, the canvas, the Linear issue) or about small reversible \
+        choices: pick the sensible default, say what you chose, and carry on.
+        \(askWithOptions)
         **What the user hears about.** Clawban itself notifies them when an agent needs their input and when a PR \
         turns green and ready for review, so don't repeat those. You notify them with `clawban_notify_user` when you \
         have a question or need a decision (`question`, or `reply_to_agent` when it's about replying to an agent), and \

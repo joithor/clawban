@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 10
+    static let currentVersion = 11
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -48,6 +48,9 @@ enum MateUpdates {
         Entry(version: 10, applies: { _, _ in true }, text: themedCanvases),
         // Canvases get a description and can be favorites (main canvases, listed first).
         Entry(version: 10, applies: { _, _ in true }, text: canvasOrganizing),
+        // Mates ask for decisions with a picker (the built-in question tool); the minion keeps to the Inbox.
+        Entry(version: 11, applies: { _, role in role != .minion }, text: askWithOptions),
+        Entry(version: 11, applies: { _, role in role == .minion }, text: "**No question tool.** " + MateSession.minionNoAskTool),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
@@ -131,4 +134,10 @@ enum MateUpdates {
     Leaving them out of an update keeps them; `clawban_canvas_list` shows both. Next time you update an existing \
     canvas, add its description, and favorite your main status canvas.
     """
+
+    // MARK: Version 11
+
+    /// The ask-with-options rule, plus the change from before: the options used to go in the notification.
+    static let askWithOptions = MateSession.askWithOptions + " Until now you put the options in the "
+        + "`clawban_notify_user` message; now the notification just says what you're asking, and the options go in the picker."
 }

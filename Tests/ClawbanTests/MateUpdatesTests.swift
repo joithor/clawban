@@ -90,14 +90,29 @@ final class MateUpdatesTests: XCTestCase {
         board.mate = MateLink(threadID: "m")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mate)
         XCTAssertNil(MateUpdates.role(of: "x", on: board))
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 11, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 12, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options")
         board.minion = MateLink(threadID: "n")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mateWithMinion)
         XCTAssertEqual(MateUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 11)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 10, "v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 12)
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 11, "v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool")
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: board, role: .mate).isEmpty)
         XCTAssertNil(MateUpdates.message(since: MateUpdates.currentVersion, board: board, role: .mate))
+    }
+
+    func testVersion11TeachesMatesToAskWithOptionsAndKeepsTheMinionOnTheInbox() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        board.mate = MateLink(threadID: "m")
+        let solo = MateUpdates.message(since: 10, board: board, role: .mate) ?? ""
+        XCTAssertTrue(solo.contains("Ask with options to pick from"))
+        XCTAssertTrue(solo.contains("`AskUserQuestion`"))
+        XCTAssertTrue(solo.contains("now the notification just says what you're asking"))
+        XCTAssertFalse(solo.contains("No question tool"))
+        board.minion = MateLink(threadID: "n")
+        XCTAssertTrue((MateUpdates.message(since: 10, board: board, role: .mateWithMinion) ?? "").contains("`AskUserQuestion`"))
+        let minion = MateUpdates.message(since: 10, board: board, role: .minion) ?? ""
+        XCTAssertTrue(minion.contains("No question tool"))
+        XCTAssertFalse(minion.contains("Ask with options to pick from"), "Nobody reads the minion's thread")
     }
 
     func testFailedSendKeepsTheVersionAndRetriesLater() async {

@@ -24,6 +24,12 @@ final class UserQuestionsTests: XCTestCase {
         XCTAssertNil(try MateTranscript.pendingQuestions([item(payload, status: "completed")]))
     }
 
+    func testADescriptionThatOnlyRepeatsTheLabelIsDropped() throws {
+        let i = try item(#"{"requestId":"r","questions":[{"id":"q","question":"Which?","options":[{"label":"A","description":"A"},{"label":"B","description":" Bee "},{"label":"C","description":""}]}]}"#)
+        let q = try XCTUnwrap(MateTranscript.pendingQuestions([i]))
+        XCTAssertEqual(q.questions[0].options, [.init(label: "A"), .init(label: "B", detail: "Bee"), .init(label: "C")])
+    }
+
     func testQuestionWithoutARequestIDIsLeftToT3() throws {
         let i = try item(#"{"questions":[{"id":"q","question":"Why?"}]}"#)
         XCTAssertNil(MateTranscript.pendingQuestions([i]))

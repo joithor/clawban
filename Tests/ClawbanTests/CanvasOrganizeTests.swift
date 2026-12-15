@@ -154,11 +154,11 @@ final class CanvasOrganizeTests: XCTestCase {
         var board = Board(name: "B", columns: Board.personalColumns())
         board.mate = MateLink(threadID: "m")
         for role: MateSession.Role in [.mate, .mateWithMinion, .minion] {
-            let v10 = MateUpdates.pending(since: 9, board: board, role: role).map(\.text)
+            let v10 = MateUpdates.pending(since: 9, board: board, role: role).filter { $0.version == 10 }.map(\.text)
             XCTAssertEqual(v10, [MateUpdates.themedCanvases, MateUpdates.canvasOrganizing], "\(role)")
             let msg = MateUpdates.message(since: 9, board: board, role: role) ?? ""
             XCTAssertTrue(msg.contains("description") && msg.contains("favorite"), "\(role)")
         }
-        XCTAssertEqual(MateUpdates.currentVersion, 10)
+        XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 10)
     }
 }
