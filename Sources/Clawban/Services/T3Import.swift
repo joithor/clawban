@@ -54,12 +54,12 @@ enum T3Import {
         var out: [String: Claim] = [:]
         let names = Dictionary(data.boards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         for card in data.cards where !card.pendingArchive {
-            guard let agent = card.agent, let name = names[card.boardID] else { continue }
+            guard let agent = card.agent, agent.effectiveRuntime == .t3, let name = names[card.boardID] else { continue }
             out[key(agent.threadID)] = .card(cardID: card.id, boardID: card.boardID, board: name)
         }
         for board in data.boards {
-            if let m = board.mate { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
-            if let m = board.minion { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
+            if let m = board.mate, m.effectiveRuntime == .t3 { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
+            if let m = board.minion, m.effectiveRuntime == .t3 { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
         }
         return out
     }

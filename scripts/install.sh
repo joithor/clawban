@@ -3,8 +3,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 command -v xcodegen >/dev/null && xcodegen generate --quiet
-xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
-  -derivedDataPath build/DerivedData build -quiet
+if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "Apple Development: Sidhartha Premkumar (FE376MLGWE)"; then
+  xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
+    -derivedDataPath build/DerivedData build -quiet
+else
+  echo "Note: Apple Development signing identity not found in Keychain; building with ad-hoc signing (-)." >&2
+  xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
+    -derivedDataPath build/DerivedData build -quiet \
+    CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+fi
 mkdir -p "$HOME/Applications"
 pkill -x Clawban 2>/dev/null || true
 rm -rf "$HOME/Applications/Clawban.app"

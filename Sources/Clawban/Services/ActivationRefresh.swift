@@ -14,9 +14,13 @@ enum ActivationRefresh {
         return now.timeIntervalSince(last) >= minInterval
     }
 
-    /// Cards with a thread worth asking T3 about (a thread T3 no longer has stays as it is).
+    /// Cards with a thread worth asking their runtime about (missing threads and settled Rex cards stay as they are).
     static func agentTargets(_ cards: [Card]) -> [UUID] {
-        cards.filter { $0.agent != nil && $0.agent?.status != .missing }.map(\.id)
+        cards.filter { card in
+            guard let agent = card.agent, agent.status != .missing else { return false }
+            if agent.effectiveRuntime == .rex && agent.isSettled { return false }
+            return true
+        }.map(\.id)
     }
 
     /// PR urls on `cards`, without repeats, whose state can still change: open, draft or not yet known.
