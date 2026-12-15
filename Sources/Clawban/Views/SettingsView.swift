@@ -51,7 +51,7 @@ struct SettingsView: View {
                 Text("Linear")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Create a personal API key in Linear → Settings → Security & access. It is stored in your Keychain.")
+                    Text("Create a personal API key in Linear → Settings → Security & access. It is saved on this Mac in a file only you can read, so updates keep it.")
                     Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
                 }
                 .font(.caption)

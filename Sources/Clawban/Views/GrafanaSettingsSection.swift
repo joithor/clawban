@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings → Grafana: the URL and a service-account token that canvases query (see `GrafanaClient`).
-/// The token lives in the Keychain; it is never shown again, and never reaches a canvas page or the master.
+/// The token is saved by `Secrets` (a file only this user can read); it is never shown again, and never reaches a canvas page or the master.
 struct GrafanaSettingsSection: View {
     @AppStorage(GrafanaClient.urlKey) private var url = ""
     @State private var tokenDraft = ""
@@ -15,13 +15,13 @@ struct GrafanaSettingsSection: View {
             TextField("URL", text: $url, prompt: Text("https://grafana.example.com"))
                 .textContentType(.URL)
             SecureField("Service-account token", text: $tokenDraft,
-                        prompt: Text(hasToken ? "Saved in your Keychain — type to replace" : "glsa_…"))
+                        prompt: Text(hasToken ? "Saved — type to replace" : "glsa_…"))
             HStack {
                 Button("Save & Test") { Task { await saveAndTest() } }
                     .disabled(checking || GrafanaClient.normalizedURL(url) == nil || (tokenDraft.isEmpty && !hasToken))
                 if hasToken {
                     Button("Remove Token", role: .destructive) {
-                        Keychain.remove(GrafanaClient.keyAccount)
+                        Secrets.remove(GrafanaClient.keyAccount)
                         hasToken = false
                         tokenDraft = ""
                         result = nil
@@ -36,11 +36,11 @@ struct GrafanaSettingsSection: View {
             }
         } header: {
             Text("Grafana")
-                .onAppear { hasToken = Keychain.get(GrafanaClient.keyAccount) != nil }
+                .onAppear { hasToken = Secrets.get(GrafanaClient.keyAccount) != nil }
         } footer: {
             Text("A data source for masters' canvases: they can chart Prometheus and ClickHouse queries live. Create a "
                  + "service account with the Viewer role in Grafana → Administration → Service accounts and paste its "
-                 + "token. It is stored in your Keychain; masters never see it, they only name queries Clawban runs. "
+                 + "token. It is saved on this Mac in a file only you can read; masters never see it, they only name queries Clawban runs. "
                  + "Logs and SQL databases are not queryable.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -50,13 +50,13 @@ struct GrafanaSettingsSection: View {
         checking = true
         defer { checking = false }
         let token = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        var client = GrafanaClient(baseURL: GrafanaClient.normalizedURL(url), token: token.isEmpty ? Keychain.get(GrafanaClient.keyAccount) : token)
+        var client = GrafanaClient(baseURL: GrafanaClient.normalizedURL(url), token: token.isEmpty ? Secrets.get(GrafanaClient.keyAccount) : token)
         client.baseURL = GrafanaClient.normalizedURL(url)
         do {
             let org = try await client.check()
             let sources = try await client.datasources()
-            if !token.isEmpty { Keychain.set(token, for: GrafanaClient.keyAccount) }
-            hasToken = Keychain.get(GrafanaClient.keyAccount) != nil
+            if !token.isEmpty { Secrets.set(token, for: GrafanaClient.keyAccount) }
+            hasToken = Secrets.get(GrafanaClient.keyAccount) != nil
             tokenDraft = ""
             ok = true
             result = "Connected to \(org): \(sources.filter(\.allowed).count) queryable datasource(s)"

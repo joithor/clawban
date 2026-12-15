@@ -70,7 +70,7 @@ Screenshots use the demo board: `open Clawban.app --args -demo`.
 ## Setup
 
 1. `./scripts/install.sh` (needs Xcode and `brew install xcodegen`). Installs to `~/Applications` and registers the MCP bridge with Claude Code and T3.
-2. **Linear**: Settings (⌘,), paste a personal API key. It goes in your Keychain.
+2. **Linear**: Settings (⌘,), paste a personal API key. It is saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so it survives updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
 
 Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come through Sparkle.

@@ -13,17 +13,17 @@ final class LinearSync {
     private(set) var isSyncing = false
     private(set) var lastError: String?
     private(set) var lastSyncedAt: Date?
-    /// The Linear key, saved in the keychain by `saveKey` and deleted only by `removeKey` (the user's "Remove Key").
+    /// The Linear key, saved by `saveKey` (see `Secrets`) and deleted only by `removeKey` (the user's "Remove Key").
     private(set) var apiKey: String?
 
     func saveKey(_ key: String) {
         apiKey = key
-        Keychain.set(key, for: "linear-api-key")
+        Secrets.set(key, for: "linear-api-key")
     }
 
     func removeKey() {
         apiKey = nil
-        Keychain.remove("linear-api-key")
+        Secrets.remove("linear-api-key")
     }
 
     @ObservationIgnored private let store: AppStore
@@ -35,7 +35,7 @@ final class LinearSync {
 
     init(store: AppStore) {
         self.store = store
-        self.apiKey = Keychain.get("linear-api-key")
+        self.apiKey = Secrets.get("linear-api-key")
         store.onLocalLinearChange = { [weak self] in self?.scheduleSoon() }
         store.onReferencedIssueMoved = { [weak self] issue, role, name in
             Task { [weak self] in await self?.followMove(issue: issue, role: role, columnName: name) }

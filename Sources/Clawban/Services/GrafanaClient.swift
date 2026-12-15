@@ -1,7 +1,7 @@
 import Foundation
 
-/// Grafana as a data source for canvases: the URL and a service-account token from Settings (the token is in the
-/// Keychain and never reaches a page or the master). Queries go through Grafana's `/api/ds/query`.
+/// Grafana as a data source for canvases: the URL and a service-account token from Settings (the token is in
+/// `Secrets` and never reaches a page or the master). Queries go through Grafana's `/api/ds/query`.
 /// Like Studio's canvases, only metrics and ClickHouse datasources are queried: others (logs, SQL databases)
 /// can hold sensitive rows.
 struct GrafanaClient {
@@ -52,7 +52,7 @@ struct GrafanaClient {
 
     static func current() -> GrafanaClient {
         let raw = (UserDefaults.standard.string(forKey: urlKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return GrafanaClient(baseURL: normalizedURL(raw), token: Keychain.get(keyAccount))
+        return GrafanaClient(baseURL: normalizedURL(raw), token: Secrets.get(keyAccount))
     }
 
     static func normalizedURL(_ raw: String) -> URL? {
