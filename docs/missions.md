@@ -12,6 +12,8 @@ follow-up, so it depends on the mate remembering.
 
 ## The idea
 
+Watch the 80-second explainer: [missions-explainer.mp4](missions/missions-explainer.mp4).
+
 A **mission** is a goal the mate works on over days. Each mission has its own
 thread and its own page (a canvas). The canvas is the memory, so a thread can
 stop and another can pick the work back up from it.
