@@ -4,11 +4,14 @@
 #   scripts/publish-update.sh --dry-run   build, sign and write the appcast into dist/; upload nothing
 #   scripts/publish-update.sh             the same, then create the GitHub release (zip + appcast.xml)
 #
-# Installed release builds check https://github.com/<repo>/releases/latest/download/appcast.xml every hour, so the
+# Installed release builds check https://github.com/<repo>/releases/latest/download/appcast.xml every 30 min, so the
 # newest release's appcast.xml is the feed. Local builds (scripts/install.sh) never self-update.
 #
-# Needs: xcodegen, xcodebuild, gh (logged in, for the real run), and the Sparkle signing key "clawban" in the login
-# keychain (made once with Sparkle's `generate_keys --account clawban`; back it up with `generate_keys --account clawban -x FILE`).
+# Normally run by CI on every push to main (docs/releasing.md); run it by hand only when the runner is down.
+#
+# Needs: xcodegen, xcodebuild, gh (logged in or GH_TOKEN, for the real run), and the Sparkle signing key: either the
+# file ~/.clawban-release/sparkle-ed25519.key (override with CLAWBAN_SPARKLE_KEY_FILE) or the key "clawban" in the
+# login keychain (made once with Sparkle's `generate_keys --account clawban`; export it with `generate_keys --account clawban -x FILE`).
 # Signs with the project's Apple Development identity so the Keychain keeps trusting the app across updates.
 # Version: 0.1.<commit count>; build number: UTC timestamp (Sparkle orders updates by it).
 set -euo pipefail
@@ -55,7 +58,13 @@ ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$DIST/$ZIP"
 
 SIGN=$DD/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
 [ -x "$SIGN" ] || die "sign_update not found at $SIGN"
-ATTRS=$("$SIGN" --account clawban "$DIST/$ZIP") || die "Sparkle signing failed (is the 'clawban' key in the login keychain?)"
+# The Sparkle key comes from a file when there is one (the CI runner: no keychain prompt can block it), else the keychain.
+KEY_FILE=${CLAWBAN_SPARKLE_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
+if [ -f "$KEY_FILE" ]; then
+  ATTRS=$("$SIGN" --ed-key-file "$KEY_FILE" "$DIST/$ZIP") || die "Sparkle signing with $KEY_FILE failed"
+else
+  ATTRS=$("$SIGN" --account clawban "$DIST/$ZIP") || die "Sparkle signing failed: no key file at $KEY_FILE and no 'clawban' key in the login keychain"
+fi
 case "$ATTRS" in *edSignature*) ;; *) die "Sparkle signing gave no signature" ;; esac
 
 # Notes: the commits since the last release (its commit rides in the release body as "Built from `sha`").
@@ -95,4 +104,4 @@ if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; the
 say "Creating the GitHub release $TAG"
 gh release create "$TAG" "$DIST/$ZIP" "$DIST/appcast.xml" --repo "$REPO" --target "$(git rev-parse HEAD)" \
   --title "$APP $VERSION" --notes "$(printf '%s\n\nBuilt from `%s`.' "$NOTES" "$SHA")"
-say "Published $TAG. Installed copies pick it up within the hour."
+say "Published $TAG. Installed copies pick it up within 30 min."

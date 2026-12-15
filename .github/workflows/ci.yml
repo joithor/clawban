@@ -1,13 +1,27 @@
+# Every PR and push to main: build and test on a GitHub-hosted Mac.
+# Push to main (after the tests pass): publish a Sparkle release from the build Mac's self-hosted
+# runner (label clawban-build-mac, ~/actions-runner-clawban, a LaunchAgent so it can use the login
+# keychain's Apple Development identity). Installed copies pick it up within 30 min.
+# See docs/releasing.md.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Release even if nothing the app is built from changed'
+        type: boolean
+        default: false
 
+# PRs: a new push cancels the old run. main: never cancel a run mid-release. A push that lands
+# while one runs waits; if several land, only the newest waits (the release diffs against the last
+# published release, so nothing from the skipped runs is lost).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -47,3 +61,39 @@ jobs:
           name: Clawban-ci
           path: Clawban-ci.zip
           retention-days: 14
+
+  release:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 45
+    concurrency:
+      group: clawban-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # Full history: the version is the commit count, and the plan and notes diff against the last release.
+          fetch-depth: 0
+          # Keep build/ReleaseDD between runs (incremental builds, Sparkle package cache).
+          clean: false
+
+      - name: Plan
+        id: plan
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" = "true" ]; then plan=release; else plan=$(./scripts/ci-release-plan.sh -v); fi
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "### Release plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish
+        if: steps.plan.outputs.plan == 'release'
+        run: |
+          ./scripts/publish-update.sh
+          gh release view --json tagName,url --jq '"Published [\(.tagName)](\(.url))"' >> "$GITHUB_STEP_SUMMARY"

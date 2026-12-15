@@ -98,4 +98,6 @@ Where things live:
 - `Services/MCPTools.swift`, `LocalAPIServer.swift`, `Sources/ClawbanMCP/`: MCP tools and the stdio bridge.
 - `Services/PullRequests.swift`: PR polling. `Views/`: SwiftUI.
 
+Merging to `main` publishes a release once CI passes (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
+
 The diagrams are in `docs/*.excalidraw`; open them on [excalidraw.com](https://excalidraw.com).
