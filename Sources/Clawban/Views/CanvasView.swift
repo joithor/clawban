@@ -30,6 +30,7 @@ struct MasterCanvasSurface: View {
                 CanvasWebView(canvas: canvas, html: store.canvasHTML(id: canvas.id) ?? "",
                               boardJSON: CanvasBoardData.jsonString(CanvasBoardData.snapshot(
                                   board: board, cards: store.cards(in: board.id), pr: { agents.prs.details($0) })),
+                              palette: Theme.palette,
                               onOpen: { open($0) })
             }
         } else {
@@ -58,6 +59,7 @@ struct CanvasWebView: NSViewRepresentable {
     var canvas: MasterCanvas
     var html: String
     var boardJSON: String
+    var palette: ThemePalette
     var onOpen: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -77,12 +79,12 @@ struct CanvasWebView: NSViewRepresentable {
         let c = context.coordinator
         c.canvas = canvas
         c.onOpen = onOpen
-        let key = "\(canvas.id)#\(canvas.version)"
+        let key = "\(canvas.id)#\(canvas.version)|\(palette.id):\(palette.appearance.rawValue)"
         if c.loadedKey != key {
             c.loadedKey = key
             c.lastBoard = nil
             c.pendingBoard = boardJSON
-            web.loadHTMLString(CanvasHTML.document(for: html), baseURL: nil)
+            web.loadHTMLString(CanvasHTML.document(for: html, palette: palette), baseURL: nil)
         } else if c.lastBoard != boardJSON {
             c.push(boardJSON)
         }
@@ -218,7 +220,7 @@ struct InboxHTMLCard: View {
     var body: some View {
         let natural = min(max(measured ?? 120, 60), 6000)
         VStack(spacing: 0) {
-            PlainHTMLView(html: html, key: key, themed: true, onHeight: { measured = $0 })
+            PlainHTMLView(html: html, key: key, themed: true, palette: Theme.palette, onHeight: { measured = $0 })
                 .frame(height: tall ? natural : min(natural, Self.cap))
             if natural > Self.cap {
                 Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
@@ -239,6 +241,7 @@ struct PlainHTMLView: NSViewRepresentable {
     var key: String
     /// Wrap with the app's theme (Inbox pages) instead of leaving the page's own styling.
     var themed = false
+    var palette: ThemePalette = .classic
     /// The page's content height after it loads.
     var onHeight: (CGFloat) -> Void = { _ in }
 
@@ -259,9 +262,10 @@ struct PlainHTMLView: NSViewRepresentable {
 
     func updateNSView(_ web: WKWebView, context: Context) {
         context.coordinator.onHeight = onHeight
-        guard context.coordinator.loaded != key else { return }
-        context.coordinator.loaded = key
-        web.loadHTMLString(themed ? CanvasHTML.inboxDocument(for: html) : CanvasHTML.plainDocument(for: html), baseURL: nil)
+        let effectiveKey = themed ? "\(key)|\(palette.id):\(palette.appearance.rawValue)" : key
+        guard context.coordinator.loaded != effectiveKey else { return }
+        context.coordinator.loaded = effectiveKey
+        web.loadHTMLString(themed ? CanvasHTML.inboxDocument(for: html, palette: palette) : CanvasHTML.plainDocument(for: html), baseURL: nil)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {

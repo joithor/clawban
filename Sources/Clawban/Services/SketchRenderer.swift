@@ -111,7 +111,7 @@ enum SketchRenderer {
                 c1 = (p0.0, min(p0.1, p3.1) - 46); c2 = (p3.0, min(p0.1, p3.1) - 46)
             }
             arrows += "<path d=\"M\(f(p0.0)) \(f(p0.1)) C\(f(c1.0)) \(f(c1.1)) \(f(c2.0)) \(f(c2.1)) \(f(p3.0)) \(f(p3.1))\" "
-                + "fill=\"none\" stroke=\"#cfcabb\" stroke-width=\"2\" stroke-linecap=\"round\"\(dashed ? " stroke-dasharray=\"7 6\"" : "\"\"") marker-end=\"url(#nk-arrow)\"/>"
+                + "fill=\"none\" stroke=\"var(--dim, #cfcabb)\" stroke-width=\"2\" stroke-linecap=\"round\"\(dashed ? " stroke-dasharray=\"7 6\"" : "\"\"") marker-end=\"url(#nk-arrow)\"/>"
             if let label {
                 let mx = 0.125 * p0.0 + 0.375 * c1.0 + 0.375 * c2.0 + 0.125 * p3.0
                 let my = 0.125 * p0.1 + 0.375 * c1.1 + 0.375 * c2.1 + 0.125 * p3.1
@@ -123,7 +123,7 @@ enum SketchRenderer {
         out += "<defs><filter id=\"nk-rough\" x=\"-5%\" y=\"-5%\" width=\"110%\" height=\"110%\"><feTurbulence type=\"fractalNoise\" baseFrequency=\"0.03\" numOctaves=\"2\" seed=\"4\" result=\"n\"/>"
         out += "<feDisplacementMap in=\"SourceGraphic\" in2=\"n\" scale=\"3.2\"/></filter>"
         out += "<marker id=\"nk-arrow\" viewBox=\"0 0 10 10\" refX=\"8\" refY=\"5\" markerWidth=\"8\" markerHeight=\"8\" orient=\"auto-start-reverse\">"
-        out += "<path d=\"M1 1 L9 5 L1 9\" fill=\"none\" stroke=\"#cfcabb\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></marker></defs>"
+        out += "<path d=\"M1 1 L9 5 L1 9\" fill=\"none\" stroke=\"var(--dim, #cfcabb)\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></marker></defs>"
         out += "<g filter=\"url(#nk-rough)\">\(shapes)\(arrows)</g>\(labels)\(arrowLabels)</svg>"
         if let cap = clean(b["caption"]) { out += "<figcaption>\(esc(cap))</figcaption>" }
         return out + "</figure>"
@@ -192,7 +192,7 @@ enum SketchRenderer {
         case "warn": return ("#FAB838", "rgba(250,184,56,.12)")
         case "bad": return ("#F56161", "rgba(245,97,97,.12)")
         case "ask": return ("#B37AFA", "rgba(179,122,250,.14)")
-        default: return ("#e8e4d6", "rgba(255,255,255,.04)")
+        default: return ("var(--text, #e8e4d6)", "var(--subtle, rgba(255,255,255,.04))")
         }
     }
 
@@ -218,23 +218,23 @@ enum SketchRenderer {
     }
 
     private static let css = #"""
-    .nk{--hand:"Bradley Hand","Noteworthy","Marker Felt","Segoe Print",cursive;font-family:var(--hand);color:#e8e4d6;max-width:900px;margin:0 auto}
+    .nk{--hand:"Bradley Hand","Noteworthy","Marker Felt","Segoe Print",cursive;font-family:var(--hand);color:var(--text,#e8e4d6);max-width:900px;margin:0 auto}
     .nk .nk-title{font:700 26px/1.2 var(--hand);margin:0 0 2px;transform:rotate(-.6deg)}
-    .nk .nk-sub{font:16px/1.35 var(--hand);color:rgba(232,228,214,.62);margin:0 0 14px}
-    .nk-fig{margin:10px 0 18px;overflow-x:auto}.nk-fig figcaption{font:15px var(--hand);color:rgba(232,228,214,.62);margin-top:2px}
-    .nk-fig text{font-family:var(--hand);text-anchor:middle;fill:#f1eee2}.nk-fig .lbl{font-size:16px;font-weight:700}
-    .nk-fig .nt{font-size:12.5px;fill:rgba(241,238,226,.62)}.nk-fig .el{font-size:13px;fill:#e6c46a;paint-order:stroke;stroke:#0F0F12;stroke-width:4px}
+    .nk .nk-sub{font:16px/1.35 var(--hand);color:var(--dim,rgba(232,228,214,.62));margin:0 0 14px}
+    .nk-fig{margin:10px 0 18px;overflow-x:auto}.nk-fig figcaption{font:15px var(--hand);color:var(--dim,rgba(232,228,214,.62));margin-top:2px}
+    .nk-fig text{font-family:var(--hand);text-anchor:middle;fill:var(--text,#f1eee2)}.nk-fig .lbl{font-size:16px;font-weight:700}
+    .nk-fig .nt{font-size:12.5px;fill:var(--dim,rgba(241,238,226,.62))}.nk-fig .el{font-size:13px;fill:var(--amber,#e6c46a);paint-order:stroke;stroke:var(--bg,#0F0F12);stroke-width:4px}
     .nk-cols{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:10px 0 18px}
-    .nk-card{border:2px solid #e8e4d6;border-radius:255px 18px 225px 18px/18px 225px 18px 255px;padding:12px 16px 14px;background:rgba(255,255,255,.035)}
+    .nk-card{border:2px solid var(--text,#e8e4d6);border-radius:255px 18px 225px 18px/18px 225px 18px 255px;padding:12px 16px 14px;background:var(--subtle,rgba(255,255,255,.035))}
     .nk-card h2{font:700 19px var(--hand);margin:0 0 6px}.nk-card ul{margin:0;padding-left:18px;font-size:15px;line-height:1.45}
-    .nk-card .nk-verdict{margin:10px 0 0;font:700 15px var(--hand);color:#e6c46a}
+    .nk-card .nk-verdict{margin:10px 0 0;font:700 15px var(--hand);color:var(--amber,#e6c46a)}
     .nk-steps{list-style:none;margin:10px 0 18px;padding:0;font-size:16px}.nk-steps li{display:flex;gap:10px;align-items:flex-start;padding:3px 0}
-    .nk-steps small{display:block;font-size:13px;color:rgba(232,228,214,.55)}
-    .nk-box{flex:none;width:20px;height:20px;border:2px solid #e8e4d6;border-radius:5px 3px 6px 3px;text-align:center;line-height:16px;font-weight:700}
+    .nk-steps small{display:block;font-size:13px;color:var(--dim,rgba(232,228,214,.55))}
+    .nk-box{flex:none;width:20px;height:20px;border:2px solid var(--text,#e8e4d6);border-radius:5px 3px 6px 3px;text-align:center;line-height:16px;font-weight:700}
     .st-done .nk-box{border-color:#4DCC85;color:#4DCC85}.st-done>span:last-child{text-decoration:line-through;opacity:.6}
     .st-doing .nk-box{border-color:#FAB838;color:#FAB838}.st-blocked .nk-box{border-color:#F56161;color:#F56161}
     .nk-sticky{display:inline-block;max-width:520px;margin:6px 0 16px;padding:10px 14px;font:16px/1.4 var(--hand);color:#2a2415;background:#f3e29b;
-      border-radius:3px 6px 4px 8px;box-shadow:2px 3px 0 rgba(0,0,0,.35);transform:rotate(-1deg)}
+      border-radius:3px 6px 4px 8px;box-shadow:2px 3px 0 rgba(0,0,0,.22);transform:rotate(-1deg)}
     .nk-sticky.t-good{background:#aee8c4}.nk-sticky.t-bad{background:#f5b3b3}.nk-sticky.t-ask{background:#d9c2fa}
     .nk-card.t-good{border-color:#4DCC85}.nk-card.t-warn{border-color:#FAB838}.nk-card.t-bad{border-color:#F56161}.nk-card.t-ask{border-color:#B37AFA}
     """#

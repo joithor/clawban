@@ -63,7 +63,7 @@ struct CardDetailView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Theme.textDim)
                     .frame(width: 24, height: 22)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

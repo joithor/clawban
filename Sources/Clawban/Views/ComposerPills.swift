@@ -17,7 +17,8 @@ enum ComposerPills {
     }
 
     /// `markdown` with every card link turned into a pill attachment.
-    static func attributed(from markdown: String, font: NSFont, color: NSColor) -> NSAttributedString {
+    static func attributed(from markdown: String, font: NSFont, color: NSColor,
+                           accent: NSColor = NSColor(red: 0.42, green: 0.45, blue: 0.95, alpha: 1)) -> NSAttributedString {
         let base = baseAttributes(font: font, color: color)
         let ns = markdown as NSString
         let out = NSMutableAttributedString()
@@ -28,7 +29,7 @@ enum ComposerPills {
             }
             let att = Attachment()
             att.markdown = ns.substring(with: m.range)
-            let image = pillImage(label: ns.substring(with: m.range(at: 1)), font: font)
+            let image = pillImage(label: ns.substring(with: m.range(at: 1)), font: font, textColor: color, accent: accent)
             att.image = image
             att.bounds = CGRect(x: 0, y: -4, width: image.size.width, height: image.size.height)
             let piece = NSMutableAttributedString(attachment: att)
@@ -81,7 +82,9 @@ enum ComposerPills {
 
     // MARK: drawing
 
-    static func pillImage(label: String, font: NSFont) -> NSImage {
+    static func pillImage(label: String, font: NSFont,
+                          textColor: NSColor = NSColor(white: 1, alpha: 0.92),
+                          accent: NSColor = NSColor(red: 0.42, green: 0.45, blue: 0.95, alpha: 1)) -> NSImage {
         var ident = "", rest = label
         if let space = label.firstIndex(of: " "), label[..<space].contains("-"),
            label[..<space].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) {
@@ -90,7 +93,7 @@ enum ComposerPills {
         let size = font.pointSize - 1
         let bold = NSFont.systemFont(ofSize: size, weight: .semibold)
         let regular = NSFont.systemFont(ofSize: size, weight: .regular)
-        let color = NSColor(white: 1, alpha: 0.92)
+        let color = textColor
         let text = NSMutableAttributedString()
         let limit = 40
         var shownRest = rest
@@ -106,9 +109,9 @@ enum ComposerPills {
         let imageSize = NSSize(width: ceil(textSize.width) + padX * 2, height: ceil(font.pointSize) + 5)
         return NSImage(size: imageSize, flipped: false) { rect in
             let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-            NSColor(red: 0.42, green: 0.45, blue: 0.95, alpha: 0.30).setFill()
+            accent.withAlphaComponent(0.24).setFill()
             path.fill()
-            NSColor(red: 0.42, green: 0.45, blue: 0.95, alpha: 0.55).setStroke()
+            accent.withAlphaComponent(0.55).setStroke()
             path.lineWidth = 0.75
             path.stroke()
             text.draw(at: NSPoint(x: padX, y: (rect.height - textSize.height) / 2))

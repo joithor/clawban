@@ -142,7 +142,7 @@ struct T3ImportSheet: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .opacity(row.onCard != nil ? 0.6 : 1)
-        .background(Color.white.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { pick(row) }
             .exclusively(before: TapGesture().onEnded { self.highlighted = row.id }))

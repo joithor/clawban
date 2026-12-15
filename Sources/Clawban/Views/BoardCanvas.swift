@@ -158,7 +158,7 @@ struct BoardCanvas: View, Equatable {
                     .frame(width: drag.cardSize.width)
                     .scaleEffect(drag.settling ? 1 : 1.045)
                     .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
-                    .shadow(color: .black.opacity(drag.settling ? 0.25 : 0.6),
+                    .shadow(color: .black.opacity(Theme.shadowOpacity(drag.settling ? 0.25 : 0.6)),
                             radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
                     .offset(x: drag.origin.x, y: drag.origin.y)
                     .allowsHitTesting(false)

@@ -8,13 +8,14 @@ enum InlineMarkdown {
     }
 
     /// `render`, with `code` spans set in a monospaced font a little smaller than `size` on a faint backing.
+    @MainActor
     static func styled(_ s: String, size: CGFloat) -> AttributedString {
         var out = render(s)
         guard s.contains("`") else { return out }
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].swiftUI.font = .system(size: size * 0.9, design: .monospaced)
-            out[run.range].swiftUI.backgroundColor = Color.white.opacity(0.08)
-            out[run.range].swiftUI.foregroundColor = Color(red: 0.86, green: 0.80, blue: 0.98)
+            out[run.range].swiftUI.backgroundColor = Theme.ink.opacity(0.08)
+            out[run.range].swiftUI.foregroundColor = Theme.codeForeground
         }
         return out
     }
@@ -94,7 +95,7 @@ struct RichMarkdownView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 1.25).fill(Theme.indigo.opacity(0.55)).frame(width: 2.5)
+                    RoundedRectangle(cornerRadius: 1.25).fill(Theme.accent.opacity(0.55)).frame(width: 2.5)
                 }
         case .rule:
             Rectangle().fill(Theme.hairlineStrong).frame(height: 1).padding(.vertical, 3)
@@ -171,7 +172,7 @@ struct CodeBlockView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
         .overlay(alignment: .topTrailing) {
             Button {
@@ -230,7 +231,7 @@ struct MarkdownTableView: View {
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: align == .center ? .top : align == .trailing ? .topTrailing : .topLeading)
-            .background(row == 0 ? Color.white.opacity(0.04) : .clear)
+            .background(row == 0 ? Theme.ink.opacity(0.04) : .clear)
             .overlay(alignment: .top) {
                 if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 0.75) }
             }

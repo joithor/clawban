@@ -1,40 +1,61 @@
 import SwiftUI
 
-/// Dark, dense look modeled on Yardmaster: black canvas, slightly lifted columns,
-/// cards with hairline borders, colored accents for state.
+/// Dynamic palette backed by `ThemeStore.shared` (syncs with T3 Code's active theme or a user-picked preset,
+/// defaulting to the classic dark Yardmaster look when T3 isn't detected).
 enum Theme {
-    static let canvas = Color(red: 0.031, green: 0.031, blue: 0.039)       // #08080A
-    static let sidebar = Color(red: 0.043, green: 0.043, blue: 0.051)      // #0B0B0D
-    static let column = Color(red: 0.059, green: 0.059, blue: 0.071)       // #0F0F12
-    static let card = Color(red: 0.090, green: 0.090, blue: 0.106)         // #17171B
-    static let cardHover = Color(red: 0.114, green: 0.114, blue: 0.133)    // #1D1D22
-    static let hairline = Color.white.opacity(0.07)
-    static let hairlineStrong = Color.white.opacity(0.14)
-    static let text = Color.white.opacity(0.92)
-    static let textDim = Color.white.opacity(0.55)
-    static let textFaint = Color.white.opacity(0.32)
+    @MainActor static var palette: ThemePalette { ThemeStore.shared.palette }
+    @MainActor static var isDark: Bool { palette.isDark }
+    @MainActor static var revision: Int { ThemeStore.shared.revision }
 
-    static let blue = Color(red: 0.36, green: 0.52, blue: 1.0)
-    static let indigo = Color(red: 0.42, green: 0.45, blue: 0.95)
-    static let amber = Color(red: 0.98, green: 0.72, blue: 0.22)
-    static let green = Color(red: 0.30, green: 0.80, blue: 0.52)
-    static let purple = Color(red: 0.70, green: 0.48, blue: 0.98)
-    static let red = Color(red: 0.96, green: 0.38, blue: 0.38)
-    static let cyan = Color(red: 0.25, green: 0.78, blue: 0.88)
+    @MainActor static var canvas: Color { palette.canvas }
+    @MainActor static var sidebar: Color { palette.sidebar }
+    @MainActor static var column: Color { palette.column }
+    @MainActor static var card: Color { palette.card }
+    @MainActor static var cardHover: Color { palette.cardHover }
+    @MainActor static var hairline: Color { palette.hairline }
+    @MainActor static var hairlineStrong: Color { palette.hairlineStrong }
+    @MainActor static var text: Color { palette.text }
+    @MainActor static var textDim: Color { palette.textDim }
+    @MainActor static var textFaint: Color { palette.textFaint }
+    @MainActor static var accent: Color { palette.accent }
+    @MainActor static var accentForeground: Color { palette.accentForeground }
+    @MainActor static var ink: Color { palette.ink }
+    @MainActor static var codeBackground: Color { palette.codeBackground }
+    @MainActor static var codeForeground: Color { palette.codeForeground }
 
-    static func roleColor(_ role: ColumnRole) -> Color {
+    @MainActor static var blue: Color { palette.blue }
+    @MainActor static var indigo: Color { palette.indigo }
+    @MainActor static var amber: Color { palette.amber }
+    @MainActor static var green: Color { palette.green }
+    @MainActor static var purple: Color { palette.purple }
+    @MainActor static var red: Color { palette.red }
+    @MainActor static var cyan: Color { palette.cyan }
+
+    /// Readable foreground color on top of an arbitrary prominent tint.
+    @MainActor static func onColor(_ bg: Color) -> Color {
+        guard let srgb = NSColor(bg).usingColorSpace(.sRGB) else { return .white }
+        let tc = ThemeColor(r: srgb.redComponent, g: srgb.greenComponent, b: srgb.blueComponent, a: srgb.alphaComponent)
+        return tc.contrastingForeground().color
+    }
+
+    /// Lighter shadows on light canvases so cards stay crisp instead of muddy.
+    @MainActor static func shadowOpacity(_ darkOpacity: Double) -> Double {
+        isDark ? darkOpacity : darkOpacity * 0.32
+    }
+
+    @MainActor static func roleColor(_ role: ColumnRole) -> Color {
         switch role {
         case .triage: Color.orange
-        case .backlog: Color.white.opacity(0.45)
+        case .backlog: ink.opacity(0.45)
         case .todo: blue
         case .inProgress: amber
         case .review: purple
         case .done: green
-        case .canceled: Color.white.opacity(0.3)
+        case .canceled: ink.opacity(0.3)
         }
     }
 
-    static func accent(for column: BoardColumn) -> Color {
+    @MainActor static func accent(for column: BoardColumn) -> Color {
         // Linear boards keep the team's state colors; local boards use the role palette.
         column.linearStateID != nil ? (Color(hex: column.colorHex) ?? roleColor(column.role)) : roleColor(column.role)
     }
@@ -52,6 +73,7 @@ struct Chip: View {
     var symbol: String? = nil
 
     var body: some View {
+        let base = tint ?? Theme.ink
         HStack(spacing: 3) {
             if let symbol { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)) }
             Text(text).font(mono ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .medium))
@@ -60,8 +82,10 @@ struct Chip: View {
         .foregroundStyle(tint ?? Theme.textDim)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background((tint ?? .white).opacity(tint == nil ? 0.04 : 0.13), in: RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder((tint ?? .white).opacity(tint == nil ? 0.1 : 0.3), lineWidth: 0.5))
+        .background(base.opacity(tint == nil ? (Theme.isDark ? 0.04 : 0.05) : (Theme.isDark ? 0.13 : 0.12)),
+                    in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4)
+            .strokeBorder(base.opacity(tint == nil ? (Theme.isDark ? 0.10 : 0.14) : 0.3), lineWidth: 0.5))
     }
 }
 
@@ -73,14 +97,18 @@ struct CardButtonStyle: ButtonStyle {
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let prominentFg: Color = {
+            if let tint { return Theme.onColor(tint) }
+            return Theme.accentForeground
+        }()
         configuration.label
             .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(prominent ? .white : (tint ?? Theme.text))
+            .foregroundStyle(prominent ? prominentFg : (tint ?? Theme.text))
             .padding(.horizontal, 9)
             .padding(.vertical, 4.5)
             .background(background(configuration.isPressed), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(prominent ? .clear : (tint ?? .white).opacity(hovering ? 0.35 : 0.16), lineWidth: 0.75))
+                .strokeBorder(prominent ? .clear : (tint ?? Theme.ink).opacity(hovering ? 0.35 : 0.16), lineWidth: 0.75))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(Theme.snappy, value: configuration.isPressed)
             .animation(Theme.snappy, value: hovering)
@@ -88,8 +116,8 @@ struct CardButtonStyle: ButtonStyle {
     }
 
     private func background(_ pressed: Bool) -> Color {
-        if prominent { return (tint ?? Theme.blue).opacity(pressed ? 0.75 : (hovering ? 1 : 0.88)) }
-        return (tint ?? .white).opacity(pressed ? 0.16 : (hovering ? 0.1 : 0.05))
+        if prominent { return (tint ?? Theme.accent).opacity(pressed ? 0.75 : (hovering ? 1 : 0.88)) }
+        return (tint ?? Theme.ink).opacity(pressed ? 0.16 : (hovering ? 0.10 : 0.05))
     }
 }
 
@@ -177,7 +205,7 @@ struct PanelFieldStyle: ViewModifier {
             .padding(.vertical, 6)
             .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(focused ? Theme.blue.opacity(0.6) : Theme.hairlineStrong, lineWidth: 1))
+                .strokeBorder(focused ? Theme.accent.opacity(0.6) : Theme.hairlineStrong, lineWidth: 1))
     }
 }
 

@@ -28,6 +28,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            AppearanceSettingsSection()
+
             Section {
                 SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
                 HStack {

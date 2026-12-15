@@ -259,7 +259,7 @@ struct QuickTaskSheet: View {
         .padding(10)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(composerFocused ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
+            .strokeBorder(composerFocused ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
     }
 
     private var skillList: some View {
@@ -286,7 +286,7 @@ struct QuickTaskSheet: View {
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(i == highlighted ? Theme.blue.opacity(0.28) : Color.clear,
+                        .background(i == highlighted ? Theme.accent.opacity(0.28) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(Rectangle())
                         .onTapGesture { choose(skill) }
@@ -341,7 +341,7 @@ struct QuickTaskSheet: View {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background((ticket ? Theme.amber : Theme.blue).opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .background((ticket ? Theme.amber : Theme.accent).opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8)
             .strokeBorder((ticket ? Theme.amber : Theme.hairlineStrong).opacity(ticket ? 0.35 : 1), lineWidth: 0.75))
     }

@@ -73,7 +73,7 @@ struct PRReviewButton: View {
     @ViewBuilder
     private func styled(_ button: some View) -> some View {
         switch style {
-        case .card: button.buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
+        case .card: button.buttonStyle(CardButtonStyle(prominent: true))
         case .compact: button.buttonStyle(CompactReviewButtonStyle())
         }
     }
@@ -86,10 +86,10 @@ private struct CompactReviewButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(hovering ? Theme.blue : Theme.textDim)
+            .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
             .padding(.horizontal, 3)
             .padding(.vertical, 1.5)
-            .background(Theme.blue.opacity(configuration.isPressed ? 0.28 : (hovering ? 0.16 : 0)),
+            .background(Theme.accent.opacity(configuration.isPressed ? 0.28 : (hovering ? 0.16 : 0)),
                         in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
@@ -124,7 +124,7 @@ struct PRReviewPicker: View {
                 GHHint()
                 Spacer()
                 Button("Open all \(pullRequests.count)") { open(pullRequests) }
-                    .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
+                    .buttonStyle(CardButtonStyle(prominent: true))
             }
         }
         .padding(10)
@@ -178,11 +178,11 @@ private struct PRReviewPickerRow: View {
                 }
                 Image(systemName: "arrow.up.forward")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hovering ? Theme.blue : Theme.textFaint)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(hovering ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(hovering ? Theme.ink.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

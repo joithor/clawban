@@ -47,8 +47,10 @@ struct ComposerTextView: NSViewRepresentable {
         tv.allowsUndo = true
         tv.drawsBackground = false
         tv.font = .systemFont(ofSize: fontSize)
-        tv.textColor = NSColor(white: 1, alpha: 0.92)
-        tv.insertionPointColor = NSColor(white: 1, alpha: 0.92)
+        let textNSColor = Theme.palette.textColor.nsColor
+        let accentNSColor = Theme.palette.accentColor.nsColor
+        tv.textColor = textNSColor
+        tv.insertionPointColor = accentNSColor
         tv.textContainerInset = NSSize(width: 0, height: 1)
         tv.textContainer?.lineFragmentPadding = 4
         tv.isAutomaticQuoteSubstitutionEnabled = false
@@ -59,7 +61,8 @@ struct ComposerTextView: NSViewRepresentable {
         tv.textContainer?.widthTracksTextView = true
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
         tv.pillFont = .systemFont(ofSize: fontSize)
-        tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: tv.textColor ?? .white))
+        tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
+        context.coordinator.lastThemeRevision = Theme.revision
         scroll.documentView = tv
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         return scroll
@@ -68,9 +71,22 @@ struct ComposerTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? ComposerNSTextView else { return }
-        if !tv.hasMarkedText(), tv.markdown != text {
-            tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: tv.textColor ?? .white))
-            tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: tv.textColor ?? .white)
+        let rev = Theme.revision
+        let themeChanged = context.coordinator.lastThemeRevision != rev
+        let textNSColor = Theme.palette.textColor.nsColor
+        let accentNSColor = Theme.palette.accentColor.nsColor
+        if themeChanged {
+            context.coordinator.lastThemeRevision = rev
+            tv.textColor = textNSColor
+            tv.insertionPointColor = accentNSColor
+        }
+        if !tv.hasMarkedText(), (tv.markdown != text || themeChanged) {
+            let selection = tv.selectedRange()
+            tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
+            tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: textNSColor)
+            if themeChanged, selection.location <= (tv.textStorage?.length ?? 0) {
+                tv.setSelectedRange(selection)
+            }
             context.coordinator.recalcHeight(tv)
         }
         if let req = cursorRequest, context.coordinator.lastCursorRequest != req.id {
@@ -89,6 +105,7 @@ struct ComposerTextView: NSViewRepresentable {
         var parent: ComposerTextView
         var lastFocusRequest = 0
         var lastCursorRequest: UUID?
+        var lastThemeRevision = -1
 
         init(_ parent: ComposerTextView) {
             self.parent = parent

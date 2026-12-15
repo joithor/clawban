@@ -674,7 +674,7 @@ struct FloatingColumn: View {
                    shownColumnIDs: [], addRequest: .constant(nil), floating: true)
             .frame(width: drag.columnStart.width, height: drag.columnStart.height)
             .scaleEffect(drag.columnSettling ? 1 : 1.025)
-            .shadow(color: .black.opacity(drag.columnSettling ? 0.25 : 0.55),
+            .shadow(color: .black.opacity(Theme.shadowOpacity(drag.columnSettling ? 0.25 : 0.55)),
                     radius: drag.columnSettling ? 3 : 22, y: drag.columnSettling ? 1 : 14)
             .offset(x: drag.columnX, y: drag.columnStart.minY)
             .allowsHitTesting(false)
@@ -693,7 +693,7 @@ struct HeaderIconButton: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
                 .frame(width: 22, height: 22)
-                .background(Color.white.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
+                .background(Theme.ink.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .pointerStyle(.default)  // Over a draggable header, buttons keep the arrow.
@@ -738,7 +738,7 @@ struct AddCardButton: View {
                 .padding(.trailing, 4)
             }
         }
-        .background(Color.white.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.ink.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
         .animation(Theme.snappy, value: hoveringImport)
@@ -977,12 +977,12 @@ private struct CardChrome: ViewModifier {
             .background {
                 RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
                     .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
-                    .shadow(color: .black.opacity(hovering ? 0.35 : 0.18), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
+                    .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.35 : 0.18)), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
             }
             .overlay {
                 if let special { special } else {
                     RoundedRectangle(cornerRadius: 9)
-                        .strokeBorder(isSelected ? Theme.blue : (hovering ? Theme.hairlineStrong : Theme.hairline),
+                        .strokeBorder(isSelected ? Theme.accent : (hovering ? Theme.hairlineStrong : Theme.hairline),
                                       lineWidth: isSelected ? 1.5 : 1)
                 }
             }
@@ -1120,15 +1120,15 @@ struct SkeletonColumns: View {
     var body: some View {
         ForEach(0..<4, id: \.self) { col in
             VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.07)).frame(width: 90, height: 12)
+                RoundedRectangle(cornerRadius: 4).fill(Theme.ink.opacity(0.07)).frame(width: 90, height: 12)
                     .padding(.horizontal, 4).padding(.vertical, 6)
                 ForEach(0..<(3 - col % 2), id: \.self) { row in
                     VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.08)).frame(height: 11)
-                        RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.06)).frame(width: 140 - CGFloat(row * 20), height: 11)
+                        RoundedRectangle(cornerRadius: 3).fill(Theme.ink.opacity(0.08)).frame(height: 11)
+                        RoundedRectangle(cornerRadius: 3).fill(Theme.ink.opacity(0.06)).frame(width: 140 - CGFloat(row * 20), height: 11)
                         HStack(spacing: 5) {
                             ForEach(0..<3, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.05)).frame(width: 42, height: 14)
+                                RoundedRectangle(cornerRadius: 3).fill(Theme.ink.opacity(0.05)).frame(width: 42, height: 14)
                             }
                         }
                     }

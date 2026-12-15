@@ -399,7 +399,7 @@ struct Shimmer: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay {
             if active {
-                SweepingBand(color: .white, peakAlpha: 0.09, widthFraction: 0.6, from: -0.3, to: 1.3,
+                SweepingBand(color: Theme.ink, peakAlpha: 0.09, widthFraction: 0.6, from: -0.3, to: 1.3,
                              duration: 1.4, cornerRadius: cornerRadius)
                     .allowsHitTesting(false)
             }

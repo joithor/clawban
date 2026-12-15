@@ -513,9 +513,9 @@ struct MasterConversation: View {
         }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.blue, style: StrokeStyle(lineWidth: 2, dash: [6]))
-                    .background(Theme.blue.opacity(0.06))
-                    .overlay(Label("Drop images to attach", systemImage: "photo.on.rectangle").foregroundStyle(Theme.blue))
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(Theme.accent.opacity(0.06))
+                    .overlay(Label("Drop images to attach", systemImage: "photo.on.rectangle").foregroundStyle(Theme.accent))
                     .padding(6)
                     .allowsHitTesting(false)
             }
@@ -711,7 +711,7 @@ struct MasterConversation: View {
             .padding(8)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(composerFocused && !chat.isActive ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
+                .strokeBorder(composerFocused && !chat.isActive ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
             HStack(spacing: 8) {
                 Button(action: pickImages) {
                     Image(systemName: "paperclip").foregroundStyle(Theme.textDim)
@@ -729,7 +729,7 @@ struct MasterConversation: View {
                 Button(action: send) {
                     Label("Send", systemImage: "paperplane.fill")
                 }
-                .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
+                .buttonStyle(CardButtonStyle(prominent: true))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSend)
             }
@@ -799,7 +799,7 @@ struct MasterConversation: View {
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(i == mentionHighlight ? Theme.blue.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .background(i == mentionHighlight ? Theme.accent.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
                 .onTapGesture { choose(m.card) }
                 .onHover { if $0 { mentionHighlight = i } }
@@ -809,7 +809,7 @@ struct MasterConversation: View {
         .frame(maxWidth: .infinity)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.5), radius: 12, y: -4)
+        .shadow(color: .black.opacity(Theme.shadowOpacity(0.5)), radius: 12, y: -4)
         .padding(.horizontal, 10)
     }
 

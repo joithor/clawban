@@ -8,6 +8,7 @@ struct ClawbanApp: App {
     @State private var agents: AgentMonitor
     @State private var api: LocalAPIServer
     @State private var dueToday: DueTodayAutomation
+    @State private var themes = ThemeStore.shared
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
@@ -51,6 +52,7 @@ struct ClawbanApp: App {
 
     /// Sync, agent polling and the local MCP API. Safe to call more than once.
     static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer, dueToday: DueTodayAutomation) {
+        if !isTesting { ThemeStore.shared.start() }
         guard !isDemo, !isTesting, !servicesStarted else { return }
         servicesStarted = true
         linear.start()
@@ -68,9 +70,11 @@ struct ClawbanApp: App {
                 .environment(agents)
                 .environment(api)
                 .environment(dueToday)
+                .environment(themes)
             }
                 .frame(minWidth: 900, minHeight: 560)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(themes.colorScheme)
+                .tint(themes.palette.accent)
                 .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.saveNow()
@@ -81,6 +85,7 @@ struct ClawbanApp: App {
         .defaultSize(width: 1280, height: 800)
         .commands {
             UIZoomCommands()
+            ThemeCommands(themes: themes)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateController.shared.checkForUpdates() }
                     .disabled(!UpdateController.shared.enabled)
@@ -116,6 +121,7 @@ struct ClawbanApp: App {
                 .environment(agents)
                 .environment(api)
                 .environment(dueToday)
+                .environment(themes)
         }
 
         MenuBarExtra {

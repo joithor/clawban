@@ -278,12 +278,12 @@ private struct InboxRow: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(option.label)
-                        if picked { Text("← pick").foregroundStyle(Theme.blue) }
+                        if picked { Text("← pick").foregroundStyle(Theme.accent) }
                     }
                     .font(.system(size: 10, weight: picked ? .semibold : .regular))
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(picked ? Theme.blue.opacity(0.22) : Theme.cardHover, in: Capsule())
-                    .overlay(Capsule().strokeBorder(picked ? Theme.blue : Theme.hairlineStrong, lineWidth: 0.75))
+                    .background(picked ? Theme.accent.opacity(0.22) : Theme.cardHover, in: Capsule())
+                    .overlay(Capsule().strokeBorder(picked ? Theme.accent : Theme.hairlineStrong, lineWidth: 0.75))
                     .foregroundStyle(Theme.text)
                 }
                 .buttonStyle(.plain)

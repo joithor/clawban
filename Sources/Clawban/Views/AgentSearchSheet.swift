@@ -106,7 +106,7 @@ struct AgentSearchSheet: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color.white.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { openThread(card) }
             .exclusively(before: TapGesture().onEnded { self.highlighted = card.id }))

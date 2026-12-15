@@ -23,7 +23,7 @@ enum PRActions {
 }
 
 extension Theme {
-    static func prColor(_ s: PRState) -> Color {
+    @MainActor static func prColor(_ s: PRState) -> Color {
         switch s {
         case .open, .unknown: green
         case .draft: textDim
@@ -32,7 +32,7 @@ extension Theme {
         }
     }
 
-    static func prColor(_ a: PRAggregate) -> Color {
+    @MainActor static func prColor(_ a: PRAggregate) -> Color {
         switch a {
         case .failing: red
         case .merged: purple
@@ -211,14 +211,14 @@ struct PullRequestRow: View {
             .buttonStyle(.plain)
             .help("Copy link")
             Button("Open") { PRActions.open(ref.url) }
-                .buttonStyle(CardButtonStyle(tint: selected ? Theme.blue : nil))
+                .buttonStyle(CardButtonStyle(tint: selected ? Theme.accent : nil))
                 .help(PROpener.currentTarget == .browser ? "Open in the browser" : "Open in your chosen app (Settings)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(selected ? Theme.blue.opacity(0.16) : (hovering ? Color.white.opacity(0.05) : .clear),
+        .background(selected ? Theme.accent.opacity(0.16) : (hovering ? Theme.ink.opacity(0.05) : .clear),
                     in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.blue.opacity(0.45) : .clear, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.accent.opacity(0.45) : .clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {

@@ -58,16 +58,16 @@ struct MessageBubble: View {
                 if !text.isEmpty || streaming {
                     HStack(alignment: .lastTextBaseline, spacing: 4) {
                         MarkdownMessageText(text: text)
-                            .tint(Theme.cyan)
+                            .tint(Theme.accent)
                             .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
-                        if streaming { PulseDot(color: Theme.blue, size: 5) }
+                        if streaming { PulseDot(color: Theme.accent, size: 5) }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(isUser ? Theme.blue.opacity(fromClawban ? 0.1 : 0.22) : Theme.card,
+                    .background(isUser ? Theme.accent.opacity(fromClawban ? 0.12 : 0.22) : Theme.card,
                                 in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(isUser ? Theme.blue.opacity(0.35) : Theme.hairline, lineWidth: 0.75))
+                        .strokeBorder(isUser ? Theme.accent.opacity(0.38) : Theme.hairline, lineWidth: 0.75))
                 }
             }
             if !isUser { Spacer(minLength: 40) }
@@ -295,7 +295,7 @@ struct ToolRow: View {
         }
         .frame(maxHeight: 220)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 

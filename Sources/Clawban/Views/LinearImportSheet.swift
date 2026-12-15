@@ -186,7 +186,7 @@ struct HitRowStyle: ButtonStyle {
         @State private var hovering = false
         var body: some View {
             configuration.label
-                .background(Color.white.opacity(configuration.isPressed ? 0.1 : hovering ? 0.06 : 0),
+                .background(Theme.ink.opacity(configuration.isPressed ? 0.1 : hovering ? 0.06 : 0),
                             in: RoundedRectangle(cornerRadius: 6))
                 .onHover { hovering = $0 }
         }
