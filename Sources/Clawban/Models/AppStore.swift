@@ -1043,7 +1043,11 @@ final class AppStore {
             throw LinearError(message: "Board \"\(to.name)\" has no columns yet.")
         }
         var c = card
-        if c.t3 == nil, c.agent != nil, let old = from.t3, old.projectID != to.t3?.projectID { c.t3 = old }
+        if c.agent?.effectiveRuntime == .rex {
+            if c.rex == nil, let old = from.rex, old.repoPath != to.rex?.repoPath { c.rex = old }
+        } else if c.t3 == nil, c.agent != nil, let old = from.t3, old.projectID != to.t3?.projectID {
+            c.t3 = old
+        }
         c.sortOrder = topSortOrder(cards, boardID: to.id, columnID: column, excluding: card.id)
         c.boardID = to.id
         c.columnID = column
@@ -1250,6 +1254,52 @@ final class AppStore {
     nonisolated static func effectiveT3(_ card: Card, _ board: Board?) -> T3Link? { card.t3 ?? board?.t3 }
 
     func t3(for card: Card) -> T3Link? { Self.effectiveT3(card, board(card.boardID)) }
+
+    /// The Rex workspace a card's agent runs in: the card's own, else the board's.
+    nonisolated static func effectiveRex(_ card: Card, _ board: Board?) -> RexWorkspaceLink? { card.rex ?? board?.rex }
+
+    func rex(for card: Card) -> RexWorkspaceLink? { Self.effectiveRex(card, board(card.boardID)) }
+
+    /// The git/workspace root for a card across both T3 and Rex runtimes.
+    nonisolated static func effectiveWorkspaceRoot(_ card: Card, _ board: Board?) -> String? {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex:
+            return effectiveRex(card, board)?.repoPath ?? effectiveT3(card, board)?.workspaceRoot
+        case .t3:
+            return effectiveT3(card, board)?.workspaceRoot ?? effectiveRex(card, board)?.repoPath
+        }
+    }
+
+    func effectiveWorkspaceRoot(for card: Card) -> String? { Self.effectiveWorkspaceRoot(card, board(card.boardID)) }
+
+    /// Whether auto-move with agent progress is enabled for this card's active workspace (T3 or Rex).
+    nonisolated static func effectiveAutoMoveCards(_ card: Card, _ board: Board?) -> Bool {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex: return effectiveRex(card, board)?.autoMoveCards ?? false
+        case .t3: return effectiveT3(card, board)?.autoMoveCards ?? false
+        }
+    }
+
+    func effectiveAutoMoveCards(for card: Card) -> Bool { Self.effectiveAutoMoveCards(card, board(card.boardID)) }
+
+    /// Whether clean finish without a PR moves the card to In Review (T3 or Rex).
+    nonisolated static func effectiveMovesToReviewOnFinish(_ card: Card, _ board: Board?) -> Bool {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex:
+            return effectiveRex(card, board)?.movesToReviewOnFinish == true
+                || board?.rex?.movesToReviewOnFinish == true
+        case .t3:
+            return effectiveT3(card, board)?.movesToReviewOnFinish == true
+                || board?.t3?.movesToReviewOnFinish == true
+        }
+    }
+
+    func effectiveMovesToReviewOnFinish(for card: Card) -> Bool {
+        Self.effectiveMovesToReviewOnFinish(card, board(card.boardID))
+    }
 
     /// A quick task's card title: the prompt's first non-empty line, cut to `limit` characters.
     nonisolated static func quickTaskTitle(_ prompt: String, limit: Int = 80) -> String {

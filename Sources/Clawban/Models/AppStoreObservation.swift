@@ -37,7 +37,7 @@ final class BoardSummary {
             cardIDs = Set(cards.map(\.id))
             needingUserIDs = board.cardsNeedingUser(cards).map(\.id)
             activeIDs = Set(cards.filter { $0.agent?.status.isActive == true }.map(\.id))
-            hasAgentOrT3 = cards.contains { $0.agent != nil || $0.t3 != nil }
+            hasAgentOrT3 = cards.contains { $0.agent != nil || $0.t3 != nil || $0.rex != nil }
             firstLinearURL = cards.compactMap(\.linear).first?.url
             prRefs = cards.flatMap { c in (c.agent?.pullRequests ?? []).map { PRRef(cardID: c.id, ref: $0) } }
             // Most boards have no subtasks: skip the lookup tables then.

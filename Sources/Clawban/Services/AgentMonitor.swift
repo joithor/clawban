@@ -9,13 +9,18 @@ import UserNotifications
 @Observable
 final class AgentMonitor {
     private(set) var t3Reachable: Bool?
+    /// Whether Clawban can talk to Rex; stays nil while Rex is disabled and no Rex boards/cards exist.
+    private(set) var rexReachable: Bool?
     /// Whether Clawban can change threads (settle, rename, answer). Apart from `t3Reachable`, which only says the CLI
     /// can read them. nil until first checked.
     private(set) var t3Control: T3Server.Connection?
     private(set) var lastError: String?
     private(set) var startingCardIDs: Set<UUID> = []
 
+    @ObservationIgnored let runtimes: RuntimeRegistry
     @ObservationIgnored private let store: AppStore
+    @ObservationIgnored private var inFlightRefresh: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var refreshGeneration: [UUID: UInt64] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
@@ -136,13 +141,74 @@ final class AgentMonitor {
     /// Adds GitHub labels (the card's own, else the board's) to new agent PRs.
     let labeler: PRLabeler
 
-    init(store: AppStore) {
+    init(store: AppStore, runtimes: RuntimeRegistry = RuntimeRegistry()) {
         self.store = store
+        self.runtimes = runtimes
         let prs = PullRequestCache()
         self.prs = prs
         labeler = PRLabeler(store: store, prs: prs)
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
         prs.onDetailsChanged = { [weak self] old, new in self?.prDetailsChanged(old: old, new: new) }
+    }
+
+    @discardableResult
+    func bumpRefreshGeneration(for cardID: UUID) -> UInt64 {
+        let next = (refreshGeneration[cardID] ?? 0) &+ 1
+        refreshGeneration[cardID] = next
+        return next
+    }
+
+    func currentRefreshGeneration(for cardID: UUID) -> UInt64 {
+        refreshGeneration[cardID] ?? 0
+    }
+
+    /// Apply a Rex `child_exited` event immediately, bumping `refreshGeneration` and making `.completed`/`.failed` sticky.
+    func applyRexTerminalEvent(cardID: UUID, blockID: String, exitCode: Int32, failure: String? = nil) {
+        bumpRefreshGeneration(for: cardID)
+        guard let card = store.card(cardID), var agent = card.agent,
+              agent.effectiveRuntime == .rex, !agent.isSettled,
+              agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
+        let old = agent
+        if exitCode == 0 {
+            agent.status = .completed
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+            agent.failure = nil
+            agent.failedAt = nil
+            if old.status != .completed { agent.lastFinishedAt = now() }
+        } else {
+            agent.status = .failed
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+            agent.failure = failure ?? "Rex agent exited with status \(exitCode)."
+            agent.failedAt = now()
+        }
+        store.setAgent(agent, for: cardID)
+        transitions(card: card, old: old, new: agent)
+        notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: exitCode != 0)
+    }
+
+    /// Apply a Rex `block-close` event: terminal `.completed`/`.failed` states stay sticky across post-exit auto-close;
+    /// only non-terminal live states transition to `.missing` while preserving `CardAgent` metadata.
+    func applyRexBlockClosed(cardID: UUID, blockID: String) {
+        bumpRefreshGeneration(for: cardID)
+        guard var agent = store.card(cardID)?.agent,
+              agent.effectiveRuntime == .rex, !agent.isSettled,
+              agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
+        if agent.status == .completed || agent.status == .failed {
+            return
+        }
+        guard agent.status != .missing else { return }
+        agent.status = .missing
+        agent.pendingRequestCount = 0
+        agent.waitingRequest = nil
+        agent.waitingKind = nil
+        agent.backgroundWork = nil
+        store.setAgent(agent, for: cardID)
     }
 
     func start() {
@@ -324,15 +390,59 @@ final class AgentMonitor {
     /// (see `lastError`).
     @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
-                    promptOverride: String? = nil, model: T3ModelChoice? = nil) async -> String? {
+                    promptOverride: String? = nil, model: T3ModelChoice? = nil,
+                    rexCLI: RexCLIProvider? = nil, rexModel: String? = nil) async -> String? {
         if let refusal = startRefusal(cardID: cardID) {
             lastError = refusal
             return refusal
         }
-        guard let card = store.card(cardID), let board = store.board(card.boardID),
-              let t3 = AppStore.effectiveT3(card, board) else { return nil }
+        guard let card = store.card(cardID), let board = store.board(card.boardID) else { return nil }
+        let targetRuntime = card.effectiveRuntime ?? board.effectiveRuntime
+        if targetRuntime == .rex, let rexWorkspace = AppStore.effectiveRex(card, board) {
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                let message = "Rex runtime is not enabled."
+                lastError = message
+                return message
+            }
+            startingCardIDs.insert(cardID)
+            defer { startingCardIDs.remove(cardID) }
+            bumpRefreshGeneration(for: cardID)
+            let worktree = (useWorktree ?? rexWorkspace.usesWorktrees) && isGitRepo(rexWorkspace.repoPath)
+            let req = AgentStartRequest(
+                cardID: cardID,
+                boardID: board.id,
+                boardName: board.name,
+                title: card.title,
+                prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
+                baseBranch: worktree ? rexWorkspace.baseBranch : nil,
+                branch: worktree ? Self.branchName(for: card) : nil,
+                useWorktree: worktree,
+                rexWorkspace: rexWorkspace,
+                rexCLI: rexCLI ?? rexWorkspace.models?.agent?.cli,
+                rexModel: rexModel ?? rexWorkspace.models?.agent?.model,
+                allowSlashPassthrough: card.allowSlashPassthrough == true
+            )
+            do {
+                let result = try await runtime.start(req)
+                var agent = CardAgent(threadID: result.threadID, link: result.link, status: .starting,
+                                      branch: result.branch, worktreePath: result.worktreePath,
+                                      runtime: .rex, rex: result.rex)
+                agent.startedAt = now()
+                store.setAgent(agent, for: cardID)
+                mateState.setBaseline(cardID: cardID, agent: agent)
+                lastError = nil
+                if rexWorkspace.autoMoveCards { advance(cardID, to: .inProgress, why: "its agent started") }
+                await refresh(cardID: cardID)
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return nil
+        }
+
+        guard let t3 = AppStore.effectiveT3(card, board) else { return nil }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
+        bumpRefreshGeneration(for: cardID)
         let follows = card.titleFollowsThread == true
         let generate = follows && canRetitle()
         let base = follows ? card.title : (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
@@ -368,9 +478,39 @@ final class AgentMonitor {
     }
 
     func send(cardID: UUID, message: String) async {
-        guard let threadID = store.card(cardID)?.agent?.threadID else { return }
+        guard let initialAgent = store.card(cardID)?.agent else { return }
+        bumpRefreshGeneration(for: cardID)
+        if initialAgent.effectiveRuntime == .rex {
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                lastError = "Rex runtime is not enabled."
+                return
+            }
+            do {
+                try await runtime.send(to: initialAgent, message: message, automated: false)
+                bumpRefreshGeneration(for: cardID)
+                if var updated = store.card(cardID)?.agent, updated.threadID == initialAgent.threadID {
+                    updated.status = .running
+                    updated.pendingRequestCount = 0
+                    updated.waitingRequest = nil
+                    updated.waitingKind = nil
+                    updated.turnDismissed = nil
+                    store.setAgent(updated, for: cardID)
+                }
+                lastError = nil
+                if let card = store.card(cardID), let agent = card.agent,
+                   let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
+                    queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
+                }
+                await refresh(cardID: cardID)
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return
+        }
+        let threadID = initialAgent.threadID
         do {
             try await T3Client.send(threadID: threadID, message: message)
+            bumpRefreshGeneration(for: cardID)
             lastError = nil
             if let card = store.card(cardID), let agent = card.agent,
                let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
@@ -394,8 +534,36 @@ final class AgentMonitor {
     /// Unsettling a settled thread moves the card back to In Progress (like an unsettle in T3); `why` is the move's
     /// reason. When the user asks, Clawban connects to T3 first if it isn't; for an agent (`byUser` false) it doesn't.
     @discardableResult
-    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true) async -> String? {
+    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true,
+                    removeWorktree: Bool = false) async -> String? {
         guard let old = store.card(cardID)?.agent else { return "This card has no agent thread." }
+        bumpRefreshGeneration(for: cardID)
+        if old.effectiveRuntime == .rex {
+            if !settled {
+                let message = "Rex panes cannot be unsettled; start or re-attach a pane instead."
+                lastError = message
+                return message
+            }
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                let message = "Rex runtime is not enabled."
+                lastError = message
+                return message
+            }
+            let threadID = old.threadID
+            do {
+                try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
+                bumpRefreshGeneration(for: cardID)
+                if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
+                    agent.settled = true
+                    store.setAgent(agent, for: cardID)
+                }
+                lastError = nil
+                return nil
+            } catch {
+                lastError = error.localizedDescription
+                return error.localizedDescription
+            }
+        }
         if byUser, let error = await connectIfNeeded() {
             lastError = error
             return error
@@ -405,6 +573,7 @@ final class AgentMonitor {
         defer { if !settled { unsettlingCardIDs.remove(cardID) } }
         do {
             try await settleThread(threadID, settled)
+            bumpRefreshGeneration(for: cardID)
             // Finished cards are polled rarely (merged-PR cards never), so record it here.
             if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
                 agent.settled = settled ? true : nil
@@ -507,6 +676,29 @@ final class AgentMonitor {
             }
             // Nothing left on the agent: not running, no background work, not waiting on the user.
             guard !agent.isWorking, !agent.needsInput, agent.status != .missing else { continue }
+            if agent.effectiveRuntime == .rex {
+                // Never silently auto-settle multi-pane Rex windows (REQ-10).
+                if (agent.rex?.paneCount ?? 1) > 1 { continue }
+                guard let runtime = runtimes.runtime(for: .rex) else { continue }
+                if let a = autoSettleAttempts[card.id],
+                   a.count >= Self.autoSettleMaxAttempts || now().timeIntervalSince(a.last) < Self.autoSettleRetryInterval { continue }
+                let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
+                autoSettleAttempts[card.id] = (attempt, now())
+                do {
+                    let removeWorktree = AppStore.effectiveRex(card, board)?.autoRemovesCleanWorktree == true
+                    try await runtime.settle(agent: agent, settled: true, removeWorktree: removeWorktree)
+                    autoSettleAttempts[card.id] = nil
+                    bumpRefreshGeneration(for: card.id)
+                    guard var latest = store.card(card.id)?.agent, latest.threadID == agent.threadID else { continue }
+                    latest.settled = true
+                    latest.doneSettleHandled = true
+                    store.setAgent(latest, for: card.id)
+                } catch {
+                    let last = attempt >= Self.autoSettleMaxAttempts ? "; giving up until next launch" : ""
+                    Self.log.error("Couldn't settle Rex pane \(agent.threadID, privacy: .public) (attempt \(attempt)\(last, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                }
+                continue
+            }
             if connected == nil { connected = canSettle() }
             guard connected == true else { continue }
             if let a = autoSettleAttempts[card.id],
@@ -532,6 +724,7 @@ final class AgentMonitor {
     func switchThread(cardID: UUID, to thread: T3ThreadSummary) async {
         guard let card = store.card(cardID), card.agent.map({ T3Import.key($0.threadID) }) != T3Import.key(thread.id)
         else { return }
+        bumpRefreshGeneration(for: cardID)
         let agent = ThreadSwitch.agent(switchingTo: thread, from: card.agent)
         store.setAgent(agent, for: cardID)
         mateState.setBaseline(cardID: cardID, agent: agent)
@@ -540,20 +733,22 @@ final class AgentMonitor {
     }
 
     func detach(cardID: UUID) {
+        bumpRefreshGeneration(for: cardID)
         store.setAgent(nil, for: cardID)
         mateState.forget(cardID: cardID)
     }
 
     // MARK: Polling
 
-    private func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
+    func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
+        if agent.effectiveRuntime == .rex && agent.isSettled { return false }
         if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.hasFailed
             || agent.status == .unknown { return true }
         if agent.status == .missing { return false }
         // Merged cards: a settled thread only when T3 shows it unsettled; otherwise now and then, in case the
         // thread ran again and opened another PR.
         if agent.allPRsDone {
-            if agent.isSettled { return unsettled.contains(agent.threadID) }
+            if agent.isSettled { return agent.effectiveRuntime == .t3 && unsettled.contains(agent.threadID) }
             return Self.recheckMerged(lastRefresh: lastRefreshAt[cardID], finishedAt: agent.lastFinishedAt, now: now())
         }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
@@ -583,16 +778,20 @@ final class AgentMonitor {
     }
 
     func pollOnce() async {
-        let settledMerged = store.cardsWithAgents.contains { $0.agent.map { $0.isSettled && $0.allPRsDone } ?? false }
+        let allWithAgents = store.cardsWithAgents
+        let t3Cards = allWithAgents.filter { $0.agent?.effectiveRuntime == .t3 }
+        let rexCards = allWithAgents.filter { $0.agent?.effectiveRuntime == .rex }
+
+        let settledMerged = t3Cards.contains { $0.agent.map { $0.isSettled && $0.allPRsDone } ?? false }
         let unsettledThreads = unsettledThreads
         let unsettled = settledMerged ? await Task.detached { unsettledThreads() }.value : []
-        let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
+        let t3Targets = t3Cards.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
         // A refresh reads T3's database (cheap); the CLI (a whole Electron process) only backs it up now and then, see
         // `T3ThreadReader`. Live cards are refreshed when their latest run changed, or every `liveRefreshInterval`
         // (longer while the app is in the background).
-        let signatures = targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
+        let signatures = t3Targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
         let interval = isAppActive() ? Self.liveRefreshInterval : Self.backgroundRefreshInterval
-        for card in targets {
+        for card in t3Targets {
             guard let threadID = card.agent?.threadID else { continue }
             let signature = signatures[threadID]
             guard T3RunSignatures.needsRefresh(lastRefresh: lastRefreshAt[card.id], now: now(), signature: signature,
@@ -600,10 +799,21 @@ final class AgentMonitor {
             lastSignature[threadID] = signature
             await refresh(cardID: card.id)
         }
-        if !store.cardsWithAgents.isEmpty {
+        if !t3Cards.isEmpty {
             let visits = visits
             store.applyT3Visits(await Task.detached { visits() }.value)
         }
+
+        // Rex cards poll independently in bounded parallel chunks and commit inside `store.batch` without touching T3 SQLite.
+        let rexTargets = rexCards.filter { c in
+            guard let agent = c.agent, shouldPoll(agent, cardID: c.id, unsettled: []) else { return false }
+            guard let last = lastRefreshAt[c.id] else { return true }
+            return now().timeIntervalSince(last) >= interval
+        }
+        if !rexTargets.isEmpty {
+            await pollRexTargets(rexTargets)
+        }
+
         labeler.retryDue()
         announceSettledReady()
         await deliverWatchedPRs()
@@ -612,7 +822,7 @@ final class AgentMonitor {
         await sendInstructionUpdates()
         await sendInboxDigests()
         await settleDoneCards()
-        if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
+        if t3Targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
         }
     }
@@ -627,7 +837,8 @@ final class AgentMonitor {
         guard canRetitle() else { return }
         let read = threadTitle
         for board in store.boards where !board.isCompleted {
-            guard let threadID = board.mate?.threadID else { continue }
+            guard let mate = board.mate, mate.effectiveRuntime == .t3 else { continue }
+            let threadID = mate.threadID
             if let last = mateTitleAttempts[threadID], t.timeIntervalSince(last) < Self.mateTitleRetry { continue }
             let current = await Task.detached { read(threadID) }.value
             // No title read means T3 doesn't know the thread (yet): nothing to fix.
@@ -782,8 +993,37 @@ final class AgentMonitor {
     func refresh(cardID: UUID) async {
         // `-demo` cards have made-up threads: asking T3 about them would find them missing and drop the agents.
         guard !ClawbanApp.isDemo else { return }
+        // Single-flight serialization per card (TLC invariant `SingleFlightMutex`).
+        while let existing = inFlightRefresh[cardID] {
+            await existing.task.value
+        }
+        guard let initialCard = store.card(cardID), let initialOld = initialCard.agent else { return }
+        // Settled Rex cards never poll or regress (TLC invariant `NoRegressSettled`).
+        if initialOld.effectiveRuntime == .rex && initialOld.isSettled { return }
+
+        let gen = bumpRefreshGeneration(for: cardID)
+        let token = UUID()
+        let task = Task { @MainActor [self] in
+            defer {
+                if self.inFlightRefresh[cardID]?.token == token {
+                    self.inFlightRefresh[cardID] = nil
+                }
+            }
+            await self.performRefresh(cardID: cardID, expectedGeneration: gen)
+        }
+        inFlightRefresh[cardID] = (token, task)
+        await task.value
+    }
+
+    private func performRefresh(cardID: UUID, expectedGeneration: UInt64) async {
         guard let card = store.card(cardID), let old = card.agent else { return }
         lastRefreshAt[cardID] = now()
+
+        if old.effectiveRuntime == .rex {
+            await performRexRefresh(card: card, old: old, expectedGeneration: expectedGeneration)
+            return
+        }
+
         let snap: T3ThreadSnapshot
         do {
             snap = try await showThread(old.threadID)
@@ -793,6 +1033,7 @@ final class AgentMonitor {
             lastError = error.localizedDescription
             return
         }
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         // The thread was deleted in T3: drop the stale link instead of failing on it every poll.
         if snap.status == .missing {
             if store.card(cardID)?.agent?.threadID == old.threadID { store.setAgent(nil, for: cardID) }
@@ -804,6 +1045,7 @@ final class AgentMonitor {
         agent.pendingRequestCount = snap.pendingRequestCount
         let waitingRequests = waitingRequests
         let waiting = await Task.detached { waitingRequests(old.threadID) }.value
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
         agent.waitingKind = agent.waitingRequest == nil ? nil : waiting?.kind
         // T3 only holds a thread for background work once its run has ended.
@@ -812,6 +1054,7 @@ final class AgentMonitor {
         } else {
             let backgroundWork = backgroundWork
             agent.backgroundWork = await Task.detached { backgroundWork(old.threadID) }.value
+            guard refreshGeneration[cardID] == expectedGeneration else { return }
         }
         agent.link = snap.link ?? agent.link
         agent.branch = snap.branch ?? agent.branch
@@ -830,6 +1073,7 @@ final class AgentMonitor {
         }
         if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
         let newFailure = await recordFailure(&agent, old: old, snap: snap)
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         // A running thread's update time moves on every poll; that alone isn't worth rewriting the store (and
         // redrawing everything that reads it) every few seconds.
         if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) { store.setAgent(agent, for: cardID) }
@@ -847,6 +1091,153 @@ final class AgentMonitor {
         transitions(card: card, old: old, new: agent)
         notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: newFailure)
         await retitleIfDue(cardID: cardID)
+    }
+
+    private func pollRexTargets(_ targets: [Card]) async {
+        guard let runtime = runtimes.runtime(for: .rex) else { return }
+        for chunk in ActivationRefresh.chunks(targets) {
+            var eligible: [(card: Card, old: CardAgent, gen: UInt64)] = []
+            for card in chunk {
+                if inFlightRefresh[card.id] != nil { continue }
+                guard let current = store.card(card.id), let old = current.agent,
+                      old.effectiveRuntime == .rex, !old.isSettled else { continue }
+                lastRefreshAt[card.id] = now()
+                let gen = bumpRefreshGeneration(for: card.id)
+                eligible.append((current, old, gen))
+            }
+            guard !eligible.isEmpty else { continue }
+            let fetched: [(card: Card, old: CardAgent, gen: UInt64, result: Result<AgentSnapshot, Error>)] =
+                await withTaskGroup(of: (Card, CardAgent, UInt64, Result<AgentSnapshot, Error>).self) { group in
+                    for item in eligible {
+                        group.addTask {
+                            do {
+                                let snap = try await runtime.snapshot(for: item.old)
+                                return (item.card, item.old, item.gen, .success(snap))
+                            } catch {
+                                return (item.card, item.old, item.gen, .failure(error))
+                            }
+                        }
+                    }
+                    var results: [(Card, CardAgent, UInt64, Result<AgentSnapshot, Error>)] = []
+                    for await r in group { results.append(r) }
+                    return results
+                }
+            var postActions: [(card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)] = []
+            store.batch {
+                for item in fetched {
+                    switch item.result {
+                    case .failure(let error):
+                        rexReachable = false
+                        lastError = error.localizedDescription
+                    case .success(let snap):
+                        rexReachable = true
+                        if let outcome = commitRexSnapshot(card: item.card, old: item.old, snap: snap,
+                                                           expectedGeneration: item.gen) {
+                            postActions.append(outcome)
+                        }
+                    }
+                }
+            }
+            for action in postActions {
+                if !action.newPRs.isEmpty {
+                    let prs = prs
+                    let urls = action.newPRs
+                    Task { await prs.refresh(urls, force: true) }
+                    labeler.labelNew(cardID: action.card.id, urls: urls)
+                }
+                transitions(card: action.card, old: action.old, new: action.agent)
+                notifyChanges(card: store.card(action.card.id) ?? action.card, agent: action.agent,
+                              newFailure: action.newFailure)
+            }
+        }
+    }
+
+    private func commitRexSnapshot(
+        card: Card,
+        old: CardAgent,
+        snap: AgentSnapshot,
+        expectedGeneration: UInt64
+    ) -> (card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)? {
+        guard refreshGeneration[card.id] == expectedGeneration else { return nil }
+        guard var agent = store.card(card.id)?.agent, agent.threadID == old.threadID else { return nil }
+        if agent.isSettled { return nil }
+
+        let sameBlock = (snap.rex?.blockID == nil) || (snap.rex?.blockID == agent.rex?.blockID)
+        let wasTerminal = agent.status == .completed || agent.status == .failed
+        var newFailure = false
+
+        if wasTerminal && sameBlock
+            && (snap.status == .missing || snap.status.isActive || snap.status == .waiting || snap.status == .unknown) {
+            // TLC sticky terminal invariants: post-exit auto-close or stale pre-crash hook files never clobber
+            // `.completed` / `.failed` on the same block.
+        } else if snap.status == .missing {
+            // Manual pane close on a non-terminal Rex agent preserves `CardAgent` (branch, worktreePath, pullRequests, rex).
+            agent.status = .missing
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+        } else {
+            agent.status = snap.status
+            agent.pendingRequestCount = snap.pendingRequestCount
+            agent.waitingRequest = snap.waitingRequest
+            agent.waitingKind = snap.waitingKind
+            agent.backgroundWork = snap.status.isActive ? nil : snap.backgroundWork
+            if snap.status == .completed && old.status != .completed {
+                agent.lastFinishedAt = snap.lastFinishedAt ?? now()
+            }
+            if snap.status == .failed {
+                agent.failure = snap.failure ?? agent.failure ?? "Rex agent failed."
+                agent.failedAt = snap.failedAt ?? old.failedAt ?? snap.updatedAt ?? now()
+                newFailure = old.status != .failed || (old.failure == nil && agent.failure != nil)
+                    || agent.failedAt != old.failedAt
+            } else {
+                agent.failure = nil
+                agent.failedAt = nil
+            }
+        }
+
+        agent.link = snap.link ?? agent.link
+        agent.branch = snap.branch ?? agent.branch
+        agent.worktreePath = snap.worktreePath ?? agent.worktreePath
+        // Optional `pullRequests`: nil means the status probe did not query GitHub, so preserve existing PRs.
+        if let snapPRs = snap.pullRequests {
+            agent.pullRequests = snapPRs
+        }
+        agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
+        agent.updatedAt = snap.updatedAt ?? agent.updatedAt
+        if let settled = snap.settled { agent.settled = settled ? true : nil }
+        if let rex = snap.rex { agent.rex = rex }
+        if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
+
+        if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) {
+            store.setAgent(agent, for: card.id)
+        }
+        let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
+        return (card, old, agent, newPRs, newFailure)
+    }
+
+    private func performRexRefresh(card: Card, old: CardAgent, expectedGeneration: UInt64) async {
+        guard let runtime = runtimes.runtime(for: .rex) else { return }
+        let snap: AgentSnapshot
+        do {
+            snap = try await runtime.snapshot(for: old)
+            rexReachable = true
+        } catch {
+            rexReachable = false
+            lastError = error.localizedDescription
+            return
+        }
+        guard let outcome = commitRexSnapshot(card: card, old: old, snap: snap,
+                                              expectedGeneration: expectedGeneration) else { return }
+        if !outcome.newPRs.isEmpty {
+            let prs = prs
+            Task { await prs.refresh(outcome.newPRs, force: true) }
+            labeler.labelNew(cardID: card.id, urls: outcome.newPRs)
+        }
+        transitions(card: outcome.card, old: outcome.old, new: outcome.agent)
+        notifyChanges(card: store.card(card.id) ?? outcome.card, agent: outcome.agent,
+                      newFailure: outcome.newFailure)
     }
 
     /// How far a thread's update time may move with nothing else changing before it's stored.
@@ -1020,7 +1411,7 @@ final class AgentMonitor {
     func reportUserMessages() async {
         var targets: [String: (card: Card, mate: String)] = [:]
         for card in store.cardsWithAgents {
-            guard let agent = card.agent,
+            guard let agent = card.agent, agent.effectiveRuntime == .t3,
                   let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { continue }
             targets[agent.threadID] = (card, mate)
         }
@@ -1166,7 +1557,7 @@ final class AgentMonitor {
 
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
-        guard store.t3(for: card)?.autoMoveCards == true else { return }
+        guard store.effectiveAutoMoveCards(for: card) else { return }
         if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
         if old.isSettled, !new.isSettled, !unsettlingCardIDs.contains(card.id) {
             reopen(card.id, why: "its thread was unsettled in T3")
@@ -1183,8 +1574,7 @@ final class AgentMonitor {
             advance(card.id, to: .review, why: "its agent opened a PR")
         } else if released, new.pullRequests.isEmpty, !new.needsInput,
                   new.status == .completed || new.status == .idle,
-                  (store.t3(for: card)?.movesToReviewOnFinish == true
-                   || store.board(card.boardID)?.t3?.movesToReviewOnFinish == true) {
+                  store.effectiveMovesToReviewOnFinish(for: card) {
             advance(card.id, to: .review, why: "its agent finished")
         }
     }

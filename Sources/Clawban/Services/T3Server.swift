@@ -33,14 +33,11 @@ enum T3Server {
                                           "--ttl", "365d", "--token-only"])
         let token = out.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains(" ") else { throw T3Error(message: "T3 didn't return a token.") }
-        let fm = FileManager.default
-        try fm.createDirectory(at: tokenURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let tmp = tokenURL.appendingPathExtension("tmp")
-        guard fm.createFile(atPath: tmp.path, contents: Data((token + "\n").utf8), attributes: [.posixPermissions: 0o600]) else {
+        do {
+            try SecureFileIO.writeAtomicPrivate(Data((token + "\n").utf8), to: tokenURL)
+        } catch {
             throw T3Error(message: "Couldn't save the T3 token.")
         }
-        _ = try? fm.removeItem(at: tokenURL)
-        try fm.moveItem(at: tmp, to: tokenURL)
     }
 
     /// Forget the token. The session itself stays valid until revoked in T3 (`t3 auth session revoke`).

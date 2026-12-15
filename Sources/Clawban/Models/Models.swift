@@ -140,7 +140,75 @@ struct T3Link: Codable, Hashable {
     }
 }
 
-/// The one T3 thread that coordinates a board ("mate"). Optional on Board so older store files decode.
+/// Which runtime backs a board, card, mate, or agent. Optional on persisted structs so older store files decode as `.t3`.
+enum AgentRuntimeKind: String, Codable, Hashable, Sendable {
+    case t3, rex
+}
+
+/// CLI coding agent launched inside a Rex pane.
+enum RexCLIProvider: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case claude, codex, agy
+    var id: String { rawValue }
+    var displayName: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .agy: "Antigravity (agy)"
+        }
+    }
+}
+
+/// How a Rex card agent's workspace was provisioned.
+enum WorktreeKind: String, Codable, Hashable, Sendable {
+    case clove, git, none
+}
+
+/// Selected CLI provider and optional validated model slug for a Rex agent role.
+struct RexCLIChoice: Codable, Hashable, Sendable {
+    var cli: RexCLIProvider
+    var model: String?
+}
+
+/// Per-board Rex CLI/model defaults across roles. Optional on `RexWorkspaceLink`.
+struct BoardRexModels: Codable, Hashable, Sendable {
+    var mate: RexCLIChoice?
+    var minion: RexCLIChoice?
+    var agent: RexCLIChoice?
+}
+
+/// A board's or card's Rex workspace configuration (local git repo, Clove/worktree options, and CLI defaults).
+struct RexWorkspaceLink: Codable, Hashable, Sendable {
+    var repoPath: String
+    var repoTitle: String
+    var baseBranch: String = "main"
+    var autoMoveCards: Bool = true
+    var moveToReviewOnFinish: Bool? = nil
+    var projectFolder: Bool? = nil
+    var useClove: Bool = true
+    var approveCloveSteps: Bool? = nil
+    var autoRemoveCleanWorktree: Bool? = nil
+    var sessionName: String? = nil
+    var models: BoardRexModels? = nil
+
+    var usesWorktrees: Bool { projectFolder != true }
+    var movesToReviewOnFinish: Bool { moveToReviewOnFinish == true }
+    var approvesCloveSteps: Bool { approveCloveSteps == true }
+    var autoRemovesCleanWorktree: Bool { autoRemoveCleanWorktree == true }
+}
+
+/// Live Rex coordinates and metadata for an agent running in a Rex pane.
+struct RexAgentRef: Codable, Hashable, Sendable {
+    var agentID: String
+    var sessionID: String
+    var windowID: String
+    var blockID: String
+    var cli: RexCLIProvider
+    var model: String?
+    var worktreeKind: WorktreeKind
+    var paneCount: Int? = nil
+}
+
+/// The one thread (or Rex pane) that coordinates a board ("mate"). Optional on Board so older store files decode.
 struct MateLink: Codable, Hashable {
     var threadID: String
     var link: String?
@@ -148,6 +216,11 @@ struct MateLink: Codable, Hashable {
     /// The `MateUpdates.currentVersion` of the instructions this thread has. nil (older store files, and threads
     /// adopted rather than started by Clawban) means version 0: it gets every change since. See `MateUpdates`.
     var instructionsVersion: Int? = nil
+    /// Which runtime backs this coordinator. nil decodes as `.t3` and is omitted when encoding T3 records.
+    var runtime: AgentRuntimeKind? = nil
+    var rex: RexAgentRef? = nil
+
+    var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
 }
 
 /// A board's custom icon. Optional on Board so older store files decode; nil falls back to `symbol`.
@@ -252,6 +325,8 @@ struct Board: Codable, Identifiable, Hashable {
     var columns: [BoardColumn]
     var linear: LinearLink?
     var t3: T3Link?
+    /// Optional Rex workspace for boards running on Rex instead of T3. nil for T3 boards and omitted in JSON.
+    var rex: RexWorkspaceLink? = nil
     /// Optional: older store files have no `mate` key.
     var mate: MateLink?
     /// The board's minion: a second T3 thread that runs the board day to day and gets every `[Clawban]` event, so the
@@ -299,13 +374,15 @@ struct Board: Codable, Identifiable, Hashable {
 
     /// The mate used to be called the master: store files keep the old keys.
     enum CodingKeys: String, CodingKey {
-        case id, name, symbol, columns, linear, t3, minion, icon, prLabels, prLabelError, lastTaskProjectID
+        case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
         case inbox, models, watchedPRs, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 
     var isLinear: Bool { linear != nil }
+    var hasAgentWorkspace: Bool { t3 != nil || rex != nil }
+    var effectiveRuntime: AgentRuntimeKind { rex != nil ? .rex : .t3 }
     var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MateCanvas] { localCanvases ?? [] }
@@ -475,6 +552,12 @@ struct CardAgent: Codable, Hashable {
     /// Optional so older files decode.
     var failure: String?
     var failedAt: Date?
+    /// Which runtime owns this agent. nil decodes as `.t3` and is omitted when encoding T3 records.
+    var runtime: AgentRuntimeKind? = nil
+    /// Live Rex pane coordinates when `effectiveRuntime == .rex`. Omitted when encoding T3 records.
+    var rex: RexAgentRef? = nil
+
+    var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
 
     var isSettled: Bool { settled == true }
     /// The agent's run failed and the user hasn't filed it away (settled).
@@ -536,7 +619,7 @@ struct CardAgent: Codable, Hashable {
         case .completed, .idle: return "Finished"
         case .failed: return "Failed"
         case .interrupted, .cancelled, .rolledBack: return "Stopped"
-        case .missing: return "Thread missing"
+        case .missing: return effectiveRuntime == .rex ? "Pane missing" : "Thread missing"
         default: return status.rawValue.capitalized
         }
     }
@@ -561,6 +644,11 @@ struct Card: Codable, Identifiable, Hashable {
     var agent: CardAgent?
     /// This card's own T3 project; nil uses the board's. Optional so older store files decode.
     var t3: T3Link?
+    /// This card's own Rex workspace; nil uses the board's. Optional so older store files decode.
+    var rex: RexWorkspaceLink? = nil
+    /// Set true only when created locally from QuickTaskSheet so a leading `/skill` prompt passes through verbatim.
+    /// Cleared on MCP/Linear notes edits. Optional so older store files decode.
+    var allowSlashPassthrough: Bool? = nil
     /// Local edits not yet pushed to Linear.
     var dirty: Bool = false
     /// Deleted locally; the Linear issue still has to be archived.
@@ -605,9 +693,16 @@ struct Card: Codable, Identifiable, Hashable {
     /// The mate used to be called the master: store files keep the old key.
     enum CodingKeys: String, CodingKey {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
-        case importedFrom, agent, t3, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
+        case importedFrom, agent, t3, rex, allowSlashPassthrough, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
         case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID
         case mateHandsOff = "masterHandsOff"
+    }
+
+    var effectiveRuntime: AgentRuntimeKind? {
+        if let r = agent?.effectiveRuntime { return r }
+        if rex != nil { return .rex }
+        if t3 != nil { return .t3 }
+        return nil
     }
 
     var isHandsOff: Bool { mateHandsOff == true }
