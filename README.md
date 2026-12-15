@@ -76,15 +76,16 @@ Screenshots use the demo board: `open Clawban.app --args -demo`.
 
 ## Setup
 
-1. `./scripts/install.sh` (needs Xcode and `brew install xcodegen`). Installs to `~/Applications` and registers the MCP bridge with Claude Code and T3.
+1. **Install**: Download the latest prebuilt `Clawban.app` from [GitHub Releases](https://github.com/sidpremkumar/clawban/releases) (recommended), or build from source with `./scripts/install.sh` (needs Xcode and `brew install xcodegen`; falls back to ad-hoc signing if the release signing identity isn't installed).
 2. **Linear**: Settings (⌘,) → **Sign in with Linear**. It signs in through Linear's MCP server (mcp.linear.app) in your browser, so there's no API key to create. Its tokens only work on the MCP server, so a signed-in Clawban talks to Linear through the server's tools. They have no archive tool, so deleting a card moves its issue to Canceled. States come without Linear's colors or exact order, so columns follow the state types (Triage → Backlog → Todo → started → Done → Canceled). A personal API key still works ("Use a personal API key instead") and uses the GraphQL API with none of those limits. Both are saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so they survive updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
+4. **Rex Runtime (optional)**: run Claude Code, Codex, or Antigravity (`agy`) directly in [Rex](https://rex.app) terminal panes with optional [Clove](https://clove.fast) copy-on-write worktrees. Off by default with zero impact on T3 boards. Enable in **Settings → Rex Runtime** — see [docs/rex-runtime.md](docs/rex-runtime.md) for Remote Control, signed hooks, Codex `/hooks` trust, and troubleshooting.
 
 Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come through Sparkle.
 
 ## MCP
 
-The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. Settings → MCP has snippets for Codex and any `mcpServers` client.
+The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. Settings → MCP registers the bridge with Claude Code / T3 Code and (when Rex Runtime is enabled) safely updates `~/.codex/config.toml` and `~/.gemini/config/mcp_config.json` with `0600` atomic backups.
 
 Tool results carry links that open the app: `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
 
@@ -92,8 +93,11 @@ Tool results carry links that open the app: `clawban://board/<id>`, `clawban://b
 
 ```sh
 xcodegen generate
-xcodebuild -project Clawban.xcodeproj -scheme Clawban test
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo   # staged board, no Linear or T3
+xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
+  -derivedDataPath build/DerivedData \
+  CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
+open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo      # staged T3 demo board
+open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex  # staged Rex demo board
 ```
 
 Where things live:
