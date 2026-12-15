@@ -25,6 +25,10 @@ struct SettingsView: View {
     @State private var registerSteps: [MCPSetup.Step] = []
     @State private var t3Connecting = false
     @State private var t3ConnectError: String?
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
+    @State private var showCollapsedT3 = false
+    @State private var registeringRexMCP = false
+    @State private var rexMCPSteps: [MCPSetup.Step] = []
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -176,52 +180,35 @@ struct SettingsView: View {
             } header: {
                 Text("Due Today board")
             } footer: {
-                Text("A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
-                     + "tickets come due. The instructions tell its mate how to triage and run the day. It takes the T3 project "
-                     + "of your last Due Today board (or your Misc board) so the mate can start.")
+                Text(rexEnabled
+                     ? "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
+                       + "tickets come due. The instructions tell its mate how to triage and run the day. It inherits the agent workspace "
+                       + "of your last Due Today board (or your Misc board) so the mate can start."
+                     : "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
+                       + "tickets come due. The instructions tell its mate how to triage and run the day. It takes the T3 project "
+                       + "of your last Due Today board (or your Misc board) so the mate can start.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section {
-                LabeledContent("CLI") {
-                    Text(T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found").foregroundStyle(.secondary)
-                }
-                LabeledContent("Projects") { Text("\(t3ProjectCount)").foregroundStyle(.secondary) }
-                LabeledContent("Status") {
-                    Text(agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
-                        .foregroundStyle(.secondary)
-                }
-                LabeledContent("Thread control") {
-                    HStack(spacing: 8) {
-                        if t3Connecting { ProgressView().controlSize(.small) }
-                        Text(agents.t3Control?.label ?? "Checking…")
-                            .foregroundStyle(agents.t3Control == .connected ? .green : .secondary)
-                        if case .rejected? = agents.t3Control {
-                            Button("Reconnect") { Task { await connectT3() } }.disabled(t3Connecting)
-                        }
-                        if T3Server.hasToken {
-                            Button("Disconnect") {
-                                T3Server.disconnect()
-                                Task { await agents.refreshT3Control() }
-                            }
-                        } else {
-                            Button("Connect") { Task { await connectT3() } }
-                                .disabled(t3Connecting || !T3Client.isInstalled)
-                        }
-                    }
-                }
-                if let t3ConnectError {
-                    Text(t3ConnectError).font(.caption).foregroundStyle(.red)
-                }
-                Text("Thread control lets Clawban settle T3 threads. It uses a T3 session limited to reading and "
-                     + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } header: {
-                Text("T3 Code").id(IntegrationStatus.Kind.t3)
-            }
+            RexSettingsSection()
 
-            ModelSettingsSection()
+            if RexSettingsSection.shouldCollapseT3Section(t3Installed: T3Client.isInstalled, rexEnabled: rexEnabled) {
+                Section {
+                    DisclosureGroup("T3 Code (not installed)", isExpanded: $showCollapsedT3) {
+                        t3SectionContent
+                    }
+                } header: {
+                    Text("T3 Code").id(IntegrationStatus.Kind.t3)
+                }
+            } else {
+                Section {
+                    t3SectionContent
+                } header: {
+                    Text("T3 Code").id(IntegrationStatus.Kind.t3)
+                }
+
+                ModelSettingsSection()
+            }
             UpdatesSettingsSection()
             NotificationSettingsSection()
 
@@ -232,9 +219,51 @@ struct SettingsView: View {
         .onAppear {
             keyDraft = linear.apiKey ?? ""
             showKey = linear.apiKey != nil
-            t3ProjectCount = T3Client.projects().count
+            t3ProjectCount = T3Client.isInstalled ? T3Client.projects().count : 0
         }
-        .task { await agents.refreshT3Control() }
+        .task {
+            if T3Client.isInstalled || !rexEnabled {
+                await agents.refreshT3Control()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var t3SectionContent: some View {
+        LabeledContent("CLI") {
+            Text(T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found").foregroundStyle(.secondary)
+        }
+        LabeledContent("Projects") { Text("\(t3ProjectCount)").foregroundStyle(.secondary) }
+        LabeledContent("Status") {
+            Text(agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
+                .foregroundStyle(.secondary)
+        }
+        LabeledContent("Thread control") {
+            HStack(spacing: 8) {
+                if t3Connecting { ProgressView().controlSize(.small) }
+                Text(agents.t3Control?.label ?? "Checking…")
+                    .foregroundStyle(agents.t3Control == .connected ? .green : .secondary)
+                if case .rejected? = agents.t3Control {
+                    Button("Reconnect") { Task { await connectT3() } }.disabled(t3Connecting)
+                }
+                if T3Server.hasToken {
+                    Button("Disconnect") {
+                        T3Server.disconnect()
+                        Task { await agents.refreshT3Control() }
+                    }
+                } else {
+                    Button("Connect") { Task { await connectT3() } }
+                        .disabled(t3Connecting || !T3Client.isInstalled)
+                }
+            }
+        }
+        if let t3ConnectError {
+            Text(t3ConnectError).font(.caption).foregroundStyle(.red)
+        }
+        Text("Thread control lets Clawban settle T3 threads. It uses a T3 session limited to reading and "
+             + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 
     private func connectT3() async {
@@ -265,6 +294,27 @@ struct SettingsView: View {
                     .disabled(registering || MCPSetup.claudePath() == nil)
                 Spacer()
                 if registering { ProgressView().controlSize(.small) }
+            }
+            if rexEnabled {
+                HStack(spacing: 8) {
+                    Button("Add to Codex") { registerCodexMCP() }
+                        .disabled(registeringRexMCP)
+                        .accessibilityLabel("Add Clawban MCP server to Codex config")
+                    Button("Add to Antigravity (agy)") { registerAntigravityMCP() }
+                        .disabled(registeringRexMCP)
+                        .accessibilityLabel("Add Clawban MCP server to Antigravity config")
+                    Spacer()
+                    if registeringRexMCP { ProgressView().controlSize(.small) }
+                }
+                ForEach(Array(rexMCPSteps.enumerated()), id: \.offset) { _, step in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(step.label, systemImage: step.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                            .foregroundStyle(step.ok ? .green : .red)
+                        if !step.output.isEmpty {
+                            Text(step.output).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
             }
             ForEach(Array(registerSteps.enumerated()), id: \.offset) { _, step in
                 VStack(alignment: .leading, spacing: 2) {
@@ -321,6 +371,26 @@ struct SettingsView: View {
             let steps = await Task.detached { MCPSetup.register(bridge: bridge) }.value
             registerSteps = steps
             registering = false
+        }
+    }
+
+    private func registerCodexMCP() {
+        registeringRexMCP = true
+        let bridge = bridge
+        Task {
+            let step = await Task.detached { MCPSetup.registerCodex(bridge: bridge) }.value
+            rexMCPSteps = [step]
+            registeringRexMCP = false
+        }
+    }
+
+    private func registerAntigravityMCP() {
+        registeringRexMCP = true
+        let bridge = bridge
+        Task {
+            let step = await Task.detached { MCPSetup.registerAntigravity(bridge: bridge) }.value
+            rexMCPSteps = [step]
+            registeringRexMCP = false
         }
     }
 

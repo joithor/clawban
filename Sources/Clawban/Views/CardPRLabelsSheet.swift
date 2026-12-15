@@ -35,7 +35,7 @@ struct CardPRLabelsSheet: View {
             if let card, let board {
                 if loaded {
                     PRLabelsField(boardLabels: board.agentPRLabels,
-                                  repoRoot: AppStore.effectiveT3(card, board)?.workspaceRoot,
+                                  repoRoot: AppStore.effectiveWorkspaceRoot(card, board),
                                   initial: draft) { draft = $0 }
                 }
             }

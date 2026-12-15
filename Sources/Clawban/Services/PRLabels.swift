@@ -41,10 +41,14 @@ enum PRLabelLogic {
     }
 
     /// Board Settings shows "Labels for agent PRs" when agents can open PRs for the board: it hands cards to
-    /// T3 itself, or a card has an agent or its own T3 project (New T3 Session cards on a board without one),
-    /// or the board has labels already (so they can be changed or cleared).
+    /// T3 or Rex itself, or a card has an agent or its own project, or the board has labels already (so they
+    /// can be changed or cleared).
     static func showsSettings(boardUsesT3: Bool, labels: [String], cards: [Card]) -> Bool {
-        boardUsesT3 || !labels.isEmpty || cards.contains { $0.agent != nil || $0.t3 != nil }
+        showsSettings(boardHasAgentWorkspace: boardUsesT3, labels: labels, cards: cards)
+    }
+
+    static func showsSettings(boardHasAgentWorkspace: Bool, labels: [String], cards: [Card]) -> Bool {
+        boardHasAgentWorkspace || !labels.isEmpty || cards.contains { $0.agent != nil || $0.t3 != nil || $0.rex != nil }
     }
 
     /// Open or draft, by gh's state when known, else T3's.
