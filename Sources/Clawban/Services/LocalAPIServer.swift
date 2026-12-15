@@ -74,6 +74,7 @@ final class ScopedTokenStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var records: [String: Record] = [:] // keyed by agentID
+    private var activeRawTokens: [String: String] = [:] // in-memory only (for SecretRedactor registration)
 
     init(directory: URL = ScopedTokenStore.defaultDirectory) {
         self.directory = directory
@@ -102,9 +103,33 @@ final class ScopedTokenStore: @unchecked Sendable {
         guard let decoded = try? JSONDecoder().decode([Record].self, from: data) else {
             return
         }
-        lock.withLock {
-            records = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
+        let loaded = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
+        var reloadedRaw: [String: String] = [:]
+        for rec in loaded.values where rec.status == .active {
+            if let raw = Self.readRawTokenSafely(at: tokenFileURL(for: rec.agentID)) {
+                reloadedRaw[rec.agentID] = raw
+            }
         }
+        lock.withLock {
+            records = loaded
+            for (aid, raw) in reloadedRaw { activeRawTokens[aid] = raw }
+        }
+        for raw in reloadedRaw.values {
+            SecretRedactor.shared.registerSecret(raw)
+        }
+    }
+
+    private static func readRawTokenSafely(at url: URL) -> String? {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size > 0, st.st_size <= 1024 else { return nil }
+        let data = FileHandle(fileDescriptor: fd, closeOnDealloc: false).readData(ofLength: 1024)
+        let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
     }
 
     var allRecords: [Record] {
@@ -134,11 +159,16 @@ final class ScopedTokenStore: @unchecked Sendable {
         do {
             try lock.withLock {
                 records[agentID] = record
+                activeRawTokens[agentID] = rawToken
                 try persistLocked()
             }
+            SecretRedactor.shared.registerSecret(rawToken)
         } catch {
             try? FileManager.default.removeItem(at: tokenURL)
-            _ = lock.withLock { records.removeValue(forKey: agentID) }
+            _ = lock.withLock {
+                records.removeValue(forKey: agentID)
+                activeRawTokens.removeValue(forKey: agentID)
+            }
             throw StoreError.persistenceFailed(error.localizedDescription)
         }
         return tokenURL
@@ -162,17 +192,21 @@ final class ScopedTokenStore: @unchecked Sendable {
         guard CLIModelCatalog.isValidAgentID(agentID) else { return }
         let tokenURL = tokenFileURL(for: agentID)
         try? FileManager.default.removeItem(at: tokenURL)
-        lock.withLock {
+        let oldRaw: String? = lock.withLock {
+            let raw = activeRawTokens.removeValue(forKey: agentID)
             if records.removeValue(forKey: agentID) != nil {
                 try? persistLocked()
             }
+            return raw
         }
+        if let oldRaw { SecretRedactor.shared.unregisterSecret(oldRaw) }
     }
 
     /// Prunes orphaned `.pending` entries and, when `liveBlockIDs` is known, entries whose Rex block is dead.
     @discardableResult
     func pruneOnStartup(liveBlockIDs: Set<String>? = nil) -> Int {
         var removedAgentIDs: [String] = []
+        var removedRawTokens: [String] = []
         lock.withLock {
             for (agentID, rec) in records {
                 if rec.status == .pending {
@@ -183,10 +217,16 @@ final class ScopedTokenStore: @unchecked Sendable {
             }
             for agentID in removedAgentIDs {
                 records.removeValue(forKey: agentID)
+                if let raw = activeRawTokens.removeValue(forKey: agentID) {
+                    removedRawTokens.append(raw)
+                }
             }
             if !removedAgentIDs.isEmpty {
                 try? persistLocked()
             }
+        }
+        for raw in removedRawTokens {
+            SecretRedactor.shared.unregisterSecret(raw)
         }
         for agentID in removedAgentIDs {
             try? FileManager.default.removeItem(at: tokenFileURL(for: agentID))
@@ -278,6 +318,7 @@ final class LocalAPIServer {
         self.preferredPort = preferredPort
         self.maxConcurrentConnections = maxConcurrentConnections
         self.idleReadTimeout = idleReadTimeout
+        SecretRedactor.shared.registerSecret(token)
     }
 
     static var configURL: URL {

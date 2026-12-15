@@ -164,6 +164,11 @@ final class RuntimeRegistry: @unchecked Sendable {
         return lock.withLock { runtimes[kind] }
     }
 
+    /// Returns the registered runtime instance ignoring `rexEnabledChecker` (for cleanup/stop on toggle-off/exit).
+    func registeredRuntimeIgnoringGate(for kind: AgentRuntimeKind) -> (any AgentRuntime)? {
+        lock.withLock { runtimes[kind] }
+    }
+
     func runtime(for agent: CardAgent) -> (any AgentRuntime)? {
         runtime(for: agent.effectiveRuntime)
     }

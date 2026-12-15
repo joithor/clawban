@@ -175,11 +175,12 @@ struct MateNotifications {
         title.flatMap { $0.isEmpty ? nil : " \"\(oneLine($0, limit: 100))\"" } ?? ""
     }
 
-    static func describe(_ event: MateEvent) -> String {
+    static func describe(_ event: MateEvent, runtime: AgentRuntimeKind = .t3) -> String {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
         case .needsInput(let m):
-            return "agent needs your input" + quoted(m) + ". This is the user's to answer in T3: do not answer it or message the agent; tell the user it is waiting"
+            let whereStr = runtime == .rex ? "answer in Rex" : "answer in T3"
+            return "agent needs your input" + quoted(m) + ". This is the user's to \(whereStr): do not answer it or message the agent; tell the user it is waiting"
         case .answered(let reply):
             return "the user answered the agent's question" + (reply.map { " — \"\(oneLine($0, limit: 600))\"" } ?? "")
                 + ". The agent has it; just note it, don't repeat it to the agent"
@@ -230,7 +231,8 @@ struct MateNotifications {
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
     static func line(for card: Card, _ event: MateEvent) -> String {
         let id = card.linearIssue.map { "\($0.identifier) " } ?? ""
-        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
+        let runtime = card.agent?.effectiveRuntime ?? .t3
+        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event, runtime: runtime)). Card: \(DeepLink.card(card.id).string)."
     }
 
     /// The thread to message about this card's agent: the board's minion when it has one, else its mate. Nil when
@@ -264,10 +266,18 @@ struct MateNotifications {
         // failures stay on the board (and go to the mate).
         var out: [(title: String, id: String, detail: String?)] = []
         for event in events {
-            // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
-            // work): there must be an actual open request addressed to the user.
-            if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
-                out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+            if agent.effectiveRuntime == .rex {
+                // Rex Tier 1 hooks set `status == .waiting` explicitly on permission/input requests (even without T3's
+                // pendingRequestCount), so fire macOS "Agent needs your input" directly.
+                if case .needsInput = event, agent.status == .waiting {
+                    out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+                }
+            } else {
+                // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
+                // work): there must be an actual open request addressed to the user.
+                if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
+                    out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+                }
             }
         }
         return out

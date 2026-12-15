@@ -65,7 +65,13 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
             agentID: "cb_33333333333333333333333333333333",
             blockID: "block:01a2726e-b61e-7f43-9f7e-50d7a73c0003"
         )
-        let ctx = ToolContext(authenticatedCaller: cardCaller)
+        let ctx = ToolContext(rexBlockID: cardCaller.blockID, authenticatedCaller: cardCaller)
+
+        // REQ-11: omitting REX_BLOCK when token is bound to a blockID MUST fail closed!
+        let missingBlockCtx = ToolContext(authenticatedCaller: cardCaller)
+        let missingBlockDenied = await router.call(name: "clawban_get_board", arguments: ["board": b1.id.uuidString], context: missingBlockCtx)
+        XCTAssertTrue(missingBlockDenied.isError)
+        XCTAssertTrue(missingBlockDenied.text.contains("REX_BLOCK"))
 
         // Allowed: own board read, own card update, own open.
         let ownBoard = await router.call(name: "clawban_get_board", arguments: ["board": b1.id.uuidString], context: ctx)
@@ -108,7 +114,13 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
             agentID: "cb_22222222222222222222222222222222",
             blockID: "block:01a2726e-b61e-7f43-9f7e-50d7a73c0002"
         )
-        let minionCtx = ToolContext(authenticatedCaller: minionCaller)
+        let minionCtx = ToolContext(rexBlockID: minionCaller.blockID, authenticatedCaller: minionCaller)
+
+        // Minion cannot mutate board settings / inject mate_instructions via clawban_update_board.
+        let updateBoard = await router.call(name: "clawban_update_board",
+                                            arguments: ["board": b1.name, "mate_instructions": "pwn"],
+                                            context: minionCtx)
+        XCTAssertTrue(updateBoard.isError)
 
         // Minion cannot call notify_user, tell_minion, delete_board, or approve inbox as by: "user" / hold: true.
         let notify = await router.call(name: "clawban_notify_user", arguments: ["message": "hi"], context: minionCtx)
@@ -146,7 +158,7 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
             agentID: "cb_11111111111111111111111111111111",
             blockID: "block:01a2726e-b61e-7f43-9f7e-50d7a73c0001"
         )
-        let mateCtx = ToolContext(authenticatedCaller: mateCaller)
+        let mateCtx = ToolContext(rexBlockID: mateCaller.blockID, authenticatedCaller: mateCaller)
         let mateDel = await router.call(name: "clawban_delete_board",
                                         arguments: ["board": b1.name, "confirm_name": b1.name],
                                         context: mateCtx)
