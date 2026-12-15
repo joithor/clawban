@@ -134,6 +134,9 @@ final class MateTranscriptLayoutTests: XCTestCase {
         window.contentView = NSHostingView(rootView: view)
         window.orderFrontRegardless()
         spin(0.6)
+        // The guard is for updates while the chat is in use. The first layout of a cold process (web cards, fonts)
+        // can log one "multiple times per frame" before it settles; that isn't the freeze.
+        started = Date()
         return (model, try transcript())
     }
 
@@ -153,9 +156,20 @@ final class MateTranscriptLayoutTests: XCTestCase {
         (s.documentView?.frame.height ?? 0) - s.contentView.bounds.maxY
     }
 
+    /// Scrolls the way a trackpad does: wheel events to the scroll view. Moving its clip view directly isn't seen by
+    /// SwiftUI's scroll geometry on every macOS, so the transcript would never unpin.
     private func scroll(_ s: NSScrollView, to y: CGFloat) {
-        s.contentView.scroll(to: NSPoint(x: 0, y: y))
-        s.reflectScrolledClipView(s.contentView)
+        for _ in 0..<200 {
+            let left = s.contentView.bounds.minY - y   // > 0: up
+            guard abs(left) > 0.5 else { break }
+            let before = s.contentView.bounds.minY
+            let step = left > 0 ? min(left, 400) : max(left, -400)
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(step.rounded()),
+                             wheel2: 0, wheel3: 0)!
+            if let e = NSEvent(cgEvent: cg) { s.scrollWheel(with: e) }
+            spin(0.02)
+            if s.contentView.bounds.minY == before { break }   // clamped at an edge
+        }
         spin(0.2)
     }
 
@@ -171,7 +185,9 @@ final class MateTranscriptLayoutTests: XCTestCase {
     private func assertQuiet(_ what: String, file: StaticString = #filePath, line: UInt = #line) throws {
         XCTAssertLessThan(idleCPU(), 0.4, "main thread keeps working while \(what)", file: file, line: line)
         let log = try OSLogStore(scope: .currentProcessIdentifier)
+        // `position(date:)` is only a starting hint and can return earlier entries, so filter by date too.
         let warnings = try log.getEntries(at: log.position(date: started))
+            .filter { $0.date >= started }
             .map(\.composedMessage).filter { $0.contains("tried to update multiple times per frame") }
         XCTAssertEqual(warnings, [], file: file, line: line)
     }

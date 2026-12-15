@@ -39,11 +39,16 @@ jobs:
       # The project signs with a personal Apple Development cert that CI doesn't have, so sign ad hoc here.
       - name: Build and test
         run: |
-          set -o pipefail
+          mkdir -p build
+          status=0
           xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
             -derivedDataPath build/DerivedData \
             CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" \
-            | tail -n 60
+            > build/test.log 2>&1 || status=$?
+          # The full log is huge; show what failed, then the summary.
+          grep -E "error: -\[|: error:" build/test.log | head -n 60 || true
+          tail -n 30 build/test.log
+          exit $status
 
       - name: Build Release
         run: |
