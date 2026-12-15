@@ -97,6 +97,19 @@ final class ThreadTitleTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.title, "Do it")
     }
 
+    func testStartAgentUsesTheGivenModelElseTheBoards() async throws {
+        let (store, monitor, t3, _, board) = setUp(token: true)
+        let boards = T3ModelChoice(provider: "codex", model: "b"), given = T3ModelChoice(provider: "claudeAgent", model: "g")
+        var b = try XCTUnwrap(store.board(board.id))
+        b.models = BoardModels(agent: boards)
+        store.updateBoard(b)
+        let one = try XCTUnwrap(store.addCard(title: "One", boardID: board.id, columnID: board.columns[0].id))
+        let two = try XCTUnwrap(store.addCard(title: "Two", boardID: board.id, columnID: board.columns[0].id))
+        await monitor.startAgent(cardID: one.id)
+        await monitor.startAgent(cardID: two.id, model: given)
+        XCTAssertEqual(t3.starts.map(\.model), [boards, given])
+    }
+
     func testNewSessionWithTokenWaitsForGeneratedTitleAndRenamesOnce() async throws {
         let (store, monitor, t3, clock, board) = setUp(token: true)
         let card = try XCTUnwrap(store.addQuickTask(prompt: "fix the login bug\nmore detail", boardID: board.id,

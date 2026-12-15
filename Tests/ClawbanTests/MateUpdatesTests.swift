@@ -150,12 +150,12 @@ final class MateUpdatesTests: XCTestCase {
 
     // MARK: Start mate + minion
 
-    final class Starts { var calls: [(title: String, prompt: String)] = []; var failTitles: [String] = [] }
+    final class Starts { var calls: [(title: String, prompt: String, model: T3ModelChoice?)] = []; var failTitles: [String] = [] }
 
     private func starter(_ starts: Starts) -> MateSession.ThreadStarter {
-        { _, title, prompt in
+        { _, title, prompt, model in
             if starts.failTitles.contains(where: { title.contains($0) }) { throw SendFailed() }
-            starts.calls.append((title, prompt))
+            starts.calls.append((title, prompt, model))
             return (id: "t-\(starts.calls.count)", link: nil)
         }
     }
@@ -181,6 +181,17 @@ final class MateUpdatesTests: XCTestCase {
         XCTAssertEqual(board.mate?.threadID, "t-2")
         XCTAssertEqual(board.minion?.instructionsVersion, MateUpdates.currentVersion)
         XCTAssertEqual(board.mate?.instructionsVersion, MateUpdates.currentVersion)
+    }
+
+    func testMateAndMinionUseTheBoardsModels() async throws {
+        let (store, id) = t3Board()
+        var b = try XCTUnwrap(store.board(id))
+        let big = T3ModelChoice(provider: "claudeAgent", model: "big"), small = T3ModelChoice(provider: "codex", model: "small")
+        b.models = BoardModels(mate: big, minion: small)
+        store.updateBoard(b)
+        let starts = Starts()
+        _ = try await MateSession.startWithMinion(boardID: id, store: store, startThread: starter(starts))
+        XCTAssertEqual(starts.calls.map(\.model), [small, big])
     }
 
     func testAnExistingMinionIsKept() async throws {

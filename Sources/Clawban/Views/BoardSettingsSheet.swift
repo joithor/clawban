@@ -64,6 +64,8 @@ struct BoardSettingsSheet: View {
     @State private var useClove = false
     @State private var clovePath: String?
     @State private var cloveError: String?
+    @State private var models = BoardModels()
+    @State private var providers: [T3Provider] = []
     @State private var prLabelsText = ""
     @State private var labellingExisting = false
     @State private var labelReport: String?
@@ -112,6 +114,7 @@ struct BoardSettingsSheet: View {
                 if kind == .dueDay && isNew { dueDaySection }
                 t3Section
                 if isNew && kind == .linear { newMateSection }
+                if showsModels { modelsSection }
                 if showsPRLabels { prLabelsSection }
                 if !isNew { mateSection }
                 columnsSection
@@ -425,6 +428,23 @@ struct BoardSettingsSheet: View {
         useClove = cloveLayout == .clove
     }
 
+    /// Threads can start on this board: it hands cards to T3, its cards have their own project, or models are set.
+    private var showsModels: Bool {
+        useT3 || !models.isEmpty || existing.map { store.cards(in: $0.id).contains { $0.t3 != nil } } == true
+    }
+
+    private var modelsSection: some View {
+        Section("Models") {
+            ForEach(T3ThreadRole.allCases) { role in
+                T3ModelPicker(title: role.label, unset: "Use Settings", providers: providers, selection: $models[role])
+            }
+            Text(isNew && kind == .dueDay
+                 ? "Left on Use Settings, the board takes over the models of the last Due Today (or Misc) board."
+                 : "For threads this board starts from now on; running threads keep their model.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private var parsedPRLabels: [String] { PRLabelLogic.parse(prLabelsText) }
 
     @ViewBuilder
@@ -578,7 +598,9 @@ struct BoardSettingsSheet: View {
 
     private func load() async {
         t3Projects = T3Client.projects()
+        providers = T3Models.load()
         if let b = existing {
+            models = b.models ?? BoardModels()
             name = b.name
             symbol = b.symbol
             switch b.icon {
@@ -664,6 +686,7 @@ struct BoardSettingsSheet: View {
             b.mateInstructions = MateInstructions.clean(mateInstructions)
             b.autoSettleOnDone = settleOnDone ? nil : false
             b.t3 = t3
+            b.models = models.isEmpty ? nil : models
             let labels = parsedPRLabels
             if b.agentPRLabels != labels {
                 b.prLabels = labels.isEmpty ? nil : labels
@@ -687,7 +710,7 @@ struct BoardSettingsSheet: View {
             dueError = nil
             do {
                 let outcome = try await dueToday.run(day: LinearDates.day(dueDate), name: name, t3: t3, overdue: dueOverdue,
-                                                     instructions: dueInstructions)
+                                                     instructions: dueInstructions, models: useT3 ? models : nil)
                 var b = outcome.board
                 if outcome.created {
                     b.symbol = symbol
@@ -707,6 +730,7 @@ struct BoardSettingsSheet: View {
                           columns: kind == .personal ? columns : [], t3: t3)
         board.icon = chosenIcon
         if !settleOnDone { board.autoSettleOnDone = false }
+        if useT3, !models.isEmpty { board.models = models }
         if useT3, !parsedPRLabels.isEmpty { board.prLabels = parsedPRLabels }
         if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
             let project = projects.first { $0.id == projectID }

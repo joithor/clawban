@@ -43,7 +43,7 @@ final class AgentMonitor {
     /// Starts a T3 thread; replaced in tests.
     @ObservationIgnored var startThread: @Sendable (_ request: StartRequest) async throws -> (id: String, link: String?) = { r in
         try await T3Client.startThread(projectID: r.projectID, title: r.title, prompt: r.prompt,
-                                       baseBranch: r.baseBranch, branch: r.branch)
+                                       baseBranch: r.baseBranch, branch: r.branch, model: r.model)
     }
     /// Reads a thread's state; replaced in tests.
     @ObservationIgnored var showThread: @Sendable (_ threadID: String) async throws -> T3ThreadSnapshot = {
@@ -114,6 +114,8 @@ final class AgentMonitor {
         var prompt: String
         var baseBranch: String?
         var branch: String?
+        /// nil is automatic: T3's project default, else the model last used there.
+        var model: T3ModelChoice? = nil
     }
 
     enum TitleUpdate: Equatable, Sendable {
@@ -244,11 +246,12 @@ final class AgentMonitor {
     /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
     /// The thread is titled `[🦞 board] …`: a card's own title, or for a New T3 Session (a card that follows its
     /// thread) T3's generated title once it arrives (see `retitleIfDue`), else the prompt's first line.
+    /// `model` replaces the one from Board Settings or Settings, for this start only.
     /// Refused (returns why) while the card's agent is live or already starting; nil once started or on other errors
     /// (see `lastError`).
     @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
-                    promptOverride: String? = nil) async -> String? {
+                    promptOverride: String? = nil, model: T3ModelChoice? = nil) async -> String? {
         if let refusal = startRefusal(cardID: cardID) {
             lastError = refusal
             return refusal
@@ -264,7 +267,8 @@ final class AgentMonitor {
             projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
             baseBranch: useWorktree ? t3.baseBranch : nil,
-            branch: useWorktree ? Self.branchName(for: card) : nil)
+            branch: useWorktree ? Self.branchName(for: card) : nil,
+            model: model ?? T3Client.configuredModel(for: .agent, board: board))
         do {
             let result = try await startThread(request)
             var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)

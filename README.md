@@ -33,6 +33,8 @@ The minion never talks to you. When it needs a decision, an action, or has somet
 - **Held** ("with mate"): taken to you in chat, or parked. Out of the count and the notifications.
 - **Open**: money, merges, production, anything irreversible, and every action only you can do. You get a notification if it's still open a few minutes later.
 
+Pick the models in Settings → Models: a default, and one each for mates, minions and card agents. A board can override them in Board Settings. Left on Automatic, Clawban uses the T3 project's default model, then the one last used there.
+
 When an agent needs input, **you** answer it in T3. Neither the mate nor the minion answers for you.
 
 ### A card's life

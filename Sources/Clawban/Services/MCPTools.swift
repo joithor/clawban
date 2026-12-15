@@ -256,7 +256,11 @@ final class ToolRouter {
                   "parent_ok": ["type": "boolean", "description":
                     "true: start an agent on a card that has subtasks anyway (normally the agents run on the subtasks)."],
                   "project": str("Optional T3 project for this card (id or title, see clawban_list_t3_projects). "
-                                 + "Saved on the card; overrides the board's project.")],
+                                 + "Saved on the card; overrides the board's project."),
+                  "model": str("Optional model for this agent: an id or name as T3 Code lists it (e.g. claude-opus-5-5). Leave it out "
+                               + "to use the model the user set in Clawban; pass it only when the user or their instructions ask for one. "
+                               + "An unknown model starts nothing and returns the available ones."),
+                  "provider": str("Optional T3 provider instance id (e.g. claudeAgent), when several offer `model`.")],
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
@@ -1117,6 +1121,8 @@ final class ToolRouter {
             throw ToolError("\(name) is a parent of \(shown): start agents on the subtasks; pass `parent_ok: true` to start one "
                             + "on the parent anyway. \(DeepLink.card(card.id).markdown)")
         }
+        // Checked before the project is saved, so a bad model changes nothing.
+        let model = try Self.agentModel(args, providers: T3Models.load())
         if let raw = Self.nonEmpty(args["project"]) {
             card.t3 = T3Link.link(for: try resolveT3Project(raw), board: board.t3)
             store.updateCard(card)
@@ -1128,14 +1134,28 @@ final class ToolRouter {
         guard let agents else { throw ToolError("Agents aren't available in this Clawban session.") }
         guard T3Client.isInstalled else { throw ToolError("T3 Code's CLI isn't installed (~/.t3/bin/t3).") }
         let before = card.agent?.threadID
-        if let refusal = await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "") {
+        if let refusal = await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "",
+                                                 model: model) {
             throw ToolError("Not started: \(refusal)")
         }
         guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {
             throw ToolError("Couldn't start the agent: \(agents.lastError ?? "unknown error"). Is T3 Code running?")
         }
-        return result("Started an agent on \"\(now.title)\" (thread \(agent.threadID)). \(DeepLink.card(now.id).markdown)",
+        return result("Started an agent on \"\(now.title)\" (thread \(agent.threadID)\(model.map { ", model \($0.stored)" } ?? "")). "
+                      + DeepLink.card(now.id).markdown,
                       cardInfo(now, board: board, includeNotes: false))
+    }
+
+    /// The model `clawban_start_agent` was asked for, or nil when it wasn't.
+    static func agentModel(_ args: [String: Any], providers: @autoclosure () -> [T3Provider]) throws -> T3ModelChoice? {
+        let provider = nonEmpty(args["provider"])
+        guard let model = nonEmpty(args["model"]) else {
+            if provider != nil { throw ToolError("Pass `model` along with `provider`.") }
+            return nil
+        }
+        do { return try T3Models.resolve(model: model, provider: provider, in: providers()) } catch {
+            throw ToolError(error.localizedDescription)
+        }
     }
 
     func boardStatus(_ args: [String: Any], context: ToolContext = ToolContext()) throws -> ToolResult {

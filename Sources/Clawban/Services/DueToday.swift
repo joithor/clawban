@@ -38,6 +38,7 @@ enum DueToday {
         b.dueToday = DueTodayLink(day: day, includeOverdue: includeOverdue)
         b.mateInstructions = instructions
         b.t3 = inheriting?.t3
+        b.models = inheriting?.models
         return b
     }
 
@@ -143,7 +144,8 @@ final class DueTodayAutomation {
     /// Builds today's board, or adds newly due tickets to it. `overdue` nil uses the Settings choice.
     @discardableResult
     func run(day requested: String? = nil, name: String? = nil, t3: T3Link? = nil, overdue: Bool? = nil,
-             instructions: String? = nil, startMateIfNew: Bool = true) async throws -> DueToday.Outcome {
+             instructions: String? = nil, models: BoardModels? = nil,
+             startMateIfNew: Bool = true) async throws -> DueToday.Outcome {
         guard !isRunning else { throw LinearError(message: "Already building today's board.") }
         isRunning = true
         defer { isRunning = false }
@@ -173,6 +175,12 @@ final class DueTodayAutomation {
                 }
                 if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { new.name = name }
                 if let t3 { new.t3 = t3 }
+                if let models, !models.isEmpty {
+                    // Roles without a model keep the inherited one.
+                    var merged = new.models ?? BoardModels()
+                    for role in T3ThreadRole.allCases { if let m = models[role] { merged[role] = m } }
+                    new.models = merged
+                }
                 board = store.addBoardQuietly(new)
             }
             guard let board else { throw LinearError(message: "Couldn't create the board.") }

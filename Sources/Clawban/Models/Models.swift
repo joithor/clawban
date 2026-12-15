@@ -253,6 +253,8 @@ struct Board: Codable, Identifiable, Hashable {
     /// What the minion brought to the user (`clawban_tell_mate`): open items and the last resolved ones. Optional
     /// so older store files decode.
     var inbox: [InboxItem]?
+    /// Models for this board's threads, instead of the ones in Settings. Optional so older store files decode.
+    var models: BoardModels?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -260,7 +262,7 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, symbol, columns, linear, t3, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, createdAt, sortOrder
+        case inbox, models, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 

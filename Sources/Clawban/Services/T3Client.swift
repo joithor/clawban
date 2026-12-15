@@ -54,12 +54,6 @@ struct T3ThreadListing {
     var errors: [String] = []
 }
 
-/// A provider instance id plus model slug, always passed to `t3 thread start` together.
-struct T3ModelChoice: Equatable {
-    var provider: String
-    var model: String
-}
-
 /// Talks to the running T3 Code app through its `t3` CLI. Clawban never runs agents itself.
 struct T3Client {
     static var launcherPath: String {
@@ -104,11 +98,17 @@ struct T3Client {
     static let providerDefaultsKey = "t3Provider"
     static let modelDefaultsKey = "t3Model"
 
-    /// The "Agent model" override from Settings; nil when either field is empty (automatic).
+    /// The default model from Settings; nil when either part is empty (automatic).
     static func userModelSetting(_ defaults: UserDefaults = .standard) -> T3ModelChoice? {
         let provider = (defaults.string(forKey: providerDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let model = (defaults.string(forKey: modelDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return provider.isEmpty || model.isEmpty ? nil : T3ModelChoice(provider: provider, model: model)
+    }
+
+    /// The model the user chose for this kind of thread: the board's, else the role's in Settings, else the default
+    /// in Settings. nil means automatic (see `resolveModel`).
+    static func configuredModel(for role: T3ThreadRole, board: Board?, defaults: UserDefaults = .standard) -> T3ModelChoice? {
+        board?.models?[role] ?? T3ModelChoice(stored: defaults.string(forKey: role.defaultsKey)) ?? userModelSetting(defaults)
     }
 
     /// Parses T3's model selection JSON, e.g. `{"instanceId":"cursor","model":"auto-smart"}`. Nil for null/empty/partial.
@@ -131,11 +131,9 @@ struct T3Client {
         return nil
     }
 
-    /// Picks the first available choice: an explicit Settings model, else the project default, else the model
-    /// last used in the project, else the fallback. (Empty Settings means automatic.)
-    static func chooseModel(projectDefault: T3ModelChoice?, lastUsed: T3ModelChoice?,
-                            userSetting: T3ModelChoice?) -> T3ModelChoice {
-        userSetting ?? projectDefault ?? lastUsed ?? fallbackModel
+    /// The automatic model: the project default, else the model last used in the project, else the fallback.
+    static func chooseModel(projectDefault: T3ModelChoice?, lastUsed: T3ModelChoice?) -> T3ModelChoice {
+        projectDefault ?? lastUsed ?? fallbackModel
     }
 
     /// The project's `default_model_selection_json`, read from T3's state database (read-only).
@@ -156,16 +154,15 @@ struct T3Client {
         return parseModelSelection(String(cString: c))
     }
 
-    /// Resolves the provider/model for a new thread (see `chooseModel`). Only lists threads when needed.
+    /// Resolves the automatic model for a new thread (see `chooseModel`). Only lists threads when needed.
     static func resolveModel(projectID: String) async -> T3ModelChoice {
-        let setting = userModelSetting()
-        let projectDefault = setting == nil ? projectDefaultModel(projectID: projectID) : nil
+        let projectDefault = projectDefaultModel(projectID: projectID)
         var lastUsed: T3ModelChoice?
-        if setting == nil, projectDefault == nil,
+        if projectDefault == nil,
            let out = try? await run(["thread", "list", "--project", projectID, "--json"]) {
             lastUsed = parseLastUsedModel(threadListJSON: out)
         }
-        return chooseModel(projectDefault: projectDefault, lastUsed: lastUsed, userSetting: setting)
+        return chooseModel(projectDefault: projectDefault, lastUsed: lastUsed)
     }
 
     // MARK: Threads
@@ -184,12 +181,12 @@ struct T3Client {
         return nil
     }
 
-    /// Starts a thread in a new worktree and returns its id and link. Without an explicit `provider` and `model`
-    /// the model is resolved (project default, last used, Settings, fallback) because T3 requires one.
+    /// Starts a thread in a new worktree and returns its id and link. A nil `model` is automatic:
+    /// resolved here (project default, last used, fallback) because T3 requires one.
     /// A nil `title` lets T3 name the thread (its first line at once, then a generated title).
     static func startThread(projectID: String, title: String?, prompt: String,
                             baseBranch: String?, branch: String?,
-                            provider: String? = nil, model: String? = nil) async throws -> (id: String, link: String?) {
+                            model: T3ModelChoice?) async throws -> (id: String, link: String?) {
         var args = ["thread", "start", "--json"]
         if let title { args += ["--title", title] }
         if let baseBranch, !baseBranch.isEmpty {
@@ -197,8 +194,8 @@ struct T3Client {
             if let branch, !branch.isEmpty { args += ["--branch", branch] }
         }
         let choice: T3ModelChoice
-        if let provider, !provider.isEmpty, let model, !model.isEmpty {
-            choice = T3ModelChoice(provider: provider, model: model)
+        if let model {
+            choice = model
         } else {
             choice = await resolveModel(projectID: projectID)
         }

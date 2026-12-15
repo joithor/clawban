@@ -302,10 +302,11 @@ enum MateSession {
         return " Linked now: " + list.map { "\($0.title) (\($0.url.absoluteString), id `\($0.id)`)" }.joined(separator: "; ") + "."
     }
 
-    /// Starts a T3 thread: project id, title, prompt. Replaced in tests.
-    typealias ThreadStarter = (_ projectID: String, _ title: String, _ prompt: String) async throws -> (id: String, link: String?)
+    /// Starts a T3 thread: project id, title, prompt, model (nil is automatic). Replaced in tests.
+    typealias ThreadStarter = (_ projectID: String, _ title: String, _ prompt: String,
+                                _ model: T3ModelChoice?) async throws -> (id: String, link: String?)
     static let t3Start: ThreadStarter = {
-        try await T3Client.startThread(projectID: $0, title: $1, prompt: $2, baseBranch: nil, branch: nil)
+        try await T3Client.startThread(projectID: $0, title: $1, prompt: $2, baseBranch: nil, branch: nil, model: $3)
     }
 
     /// Starts a new mate thread in the board's T3 project root (no worktree) and records it on the board.
@@ -314,7 +315,8 @@ enum MateSession {
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await startThread(t3.projectID, MateTitle.title(board: board), prompt(for: board))
+        let result = try await startThread(t3.projectID, MateTitle.title(board: board), prompt(for: board),
+                                           T3Client.configuredModel(for: .mate, board: board))
         let mate = MateLink(threadID: result.id, link: result.link, startedAt: .now,
                                 instructionsVersion: MateUpdates.currentVersion)
         store.setMate(mate, for: boardID)
@@ -352,7 +354,8 @@ enum MateSession {
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await startThread(t3.projectID, "\(minionMarker): \(board.name)", prompt(for: board, role: .minion))
+        let result = try await startThread(t3.projectID, "\(minionMarker): \(board.name)", prompt(for: board, role: .minion),
+                                           T3Client.configuredModel(for: .minion, board: board))
         let minion = MateLink(threadID: result.id, link: result.link, startedAt: .now,
                                 instructionsVersion: MateUpdates.currentVersion)
         store.setMinion(minion, for: boardID)

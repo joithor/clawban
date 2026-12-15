@@ -157,6 +157,18 @@ final class DueTodayTests: XCTestCase {
         XCTAssertEqual(started().count, 1)
     }
 
+    func testNewDayInheritsModelsAndKeepsThePickedOnes() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let a1 = T3ModelChoice(provider: "claudeAgent", model: "a"), b1 = T3ModelChoice(provider: "codex", model: "b")
+        var misc = Board(name: "Misc", columns: Board.personalColumns())
+        misc.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/tmp/p")
+        misc.models = BoardModels(mate: a1, agent: a1)
+        store.addBoardQuietly(misc)
+        let (a, _) = automation(store, issues: [issue("1")])
+        let day = try await a.run(models: BoardModels(agent: b1))
+        XCTAssertEqual(day.board.models, BoardModels(mate: a1, agent: b1))
+    }
+
     func testNoInstructionsMeansNoMate() async throws {
         let store = AppStore(fileURL: fileURL)
         var misc = Board(name: "Misc", columns: Board.personalColumns())

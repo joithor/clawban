@@ -17,8 +17,6 @@ struct SettingsView: View {
     @State private var signInTask: Task<Void, Never>?
     @State private var showKey = false
     @State private var t3ProjectCount = 0
-    @AppStorage("t3Provider") private var t3Provider = ""
-    @AppStorage("t3Model") private var t3Model = ""
     @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.Target.donzo.rawValue
     @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
@@ -198,14 +196,9 @@ struct SettingsView: View {
                      + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextField("Agent provider", text: $t3Provider, prompt: Text("Automatic (e.g. claudeAgent)"))
-                TextField("Agent model", text: $t3Model, prompt: Text("Automatic (e.g. claude-opus-5-5)"))
-                Text("Agent model: leave both empty for automatic, which uses the project's default model, then the "
-                     + "model last used in that project. Set both to always start agents with that provider and model.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
+            ModelSettingsSection()
             UpdatesSettingsSection()
             NotificationSettingsSection()
 
