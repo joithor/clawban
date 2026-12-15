@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 11
+    static let currentVersion = 12
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -51,6 +51,8 @@ enum MateUpdates {
         // Mates ask for decisions with a picker (the built-in question tool); the minion keeps to the Inbox.
         Entry(version: 11, applies: { _, role in role != .minion }, text: askWithOptions),
         Entry(version: 11, applies: { _, role in role == .minion }, text: "**No question tool.** " + MateSession.minionNoAskTool),
+        // Mates can show the whole board in their T3 thread, for reading on another device.
+        Entry(version: 12, applies: { _, role in role != .minion }, text: MateSession.showBoard),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.

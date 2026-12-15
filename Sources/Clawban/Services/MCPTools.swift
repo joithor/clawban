@@ -108,6 +108,7 @@ final class ToolRouter {
             case "clawban_update_card": return try updateCard(arguments)
             case "clawban_start_agent": return try await startAgent(arguments)
             case "clawban_board_status": return try boardStatus(arguments, context: context)
+            case "clawban_show_board": return try showBoard(arguments, context: context)
             case "clawban_set_mate": return try setMate(arguments, context: context)
             case "clawban_open": return try open(arguments)
             case "clawban_create_due_today_board": return try await createDueTodayBoard(arguments)
@@ -314,6 +315,12 @@ final class ToolRouter {
                  + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (steer a card's "
                  + "agent; never answer its questions to the user), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
+            tool("clawban_show_board",
+                 "Draw the board as a page the user can see in this thread from any device with T3 Code (their phone, another "
+                 + "computer): what needs them, columns and cards, agents, PRs. Use it whenever the user asks to see the board. "
+                 + "Clawban writes the page to a file; show it by passing the returned path, title and height to T3's "
+                 + "`html_render`. A snapshot: call it again for a fresh one. To read the board yourself, use clawban_board_status.",
+                 ["board": boardArg]),
             tool("clawban_set_mate",
                  "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
                  + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
@@ -1461,6 +1468,19 @@ final class ToolRouter {
             "inbox": b.openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
+    }
+
+    /// `clawban_show_board`: writes the board as an HTML page (`BoardPage`) for the caller to show with T3's `html_render`.
+    private func showBoard(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let html = BoardPage.html(board: b, cards: store.cards(in: b.id), pr: { [agents] in agents?.prs.details($0) })
+        let file = store.boardPagesDirectory.appendingPathComponent("\(b.id.uuidString).html")
+        try FileManager.default.createDirectory(at: store.boardPagesDirectory, withIntermediateDirectories: true)
+        try Data(html.utf8).write(to: file, options: .atomic)
+        return result("The page is ready but the user can't see it yet. Show it now: call T3's `html_render` with the `path`, "
+                      + "`title` and `height` below, as they are. Skip `html_preview` and don't rewrite the page. Then reply in "
+                      + "one sentence at most, without repeating what the page shows.",
+                      ["path": file.path, "title": "\(b.name.prefix(180)) board", "height": BoardPage.frameHeight])
     }
 
     /// " — move it to Done" and the like, when a parent's column doesn't match its subtasks. Empty when it does.

@@ -43,6 +43,10 @@ When an agent needs input, **you** answer it in T3. Neither the mate nor the min
 
 Turn **Auto-move with agent** off on a card to keep it where you put it, for work with more steps after the first PR merges. Settling a thread files it away in T3; Clawban does it when a card reaches Done.
 
+### From your phone
+
+The mate's thread is a T3 thread, so you can open it on any device T3 reaches ([T3 Connect](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), LAN, Tailscale). Say "show me the board" and it posts a page with what needs you, every column, and links to agents and PRs. The page is a snapshot; ask again for a fresh one. This Mac has to be awake with T3 Code and Clawban running.
+
 ## What's in the app
 
 - **Personal boards** stay on this Mac.

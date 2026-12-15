@@ -128,6 +128,8 @@ final class AppStore {
     @ObservationIgnored let iconsDirectory: URL
     /// The mate's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
     @ObservationIgnored let canvasesDirectory: URL
+    /// Where `clawban_show_board` writes its pages, one file per board.
+    var boardPagesDirectory: URL { fileURL.deletingLastPathComponent().appendingPathComponent("board-pages", isDirectory: true) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?

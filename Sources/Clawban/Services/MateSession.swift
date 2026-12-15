@@ -97,7 +97,7 @@ enum MateSession {
         8. End every reply with the link to the board: \(link)
 
         """
-        if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget }
+        if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
@@ -255,6 +255,15 @@ enum MateSession {
     status `done`, options are a `compare`, how pieces connect is a `flow`, and what you need from the user is a \
     `note` with tone `ask`. One sketch holds several blocks, so a recap, a plan and an ask is one sketch. Then reply \
     with what it shows and the one thing you need. About to write a third sentence or a list? Put it in the sketch.
+    """
+
+    /// How a user-facing mate shows the whole board. Also `MateUpdates` v12.
+    static let showBoard = """
+    **Show the board when asked.** When the user asks to see the board ("show me the board", "what's on the board?"), \
+    call `clawban_show_board`, then pass the path, title and height it returns to T3's `html_render`. Clawban draws the \
+    page, so don't design, preview or sketch one yourself. They may be reading on their phone, where `clawban://` links \
+    and your canvas don't open, and this page does. It's a snapshot: after you change something they asked for from the \
+    page, or when they ask again, call it again.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.
