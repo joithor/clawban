@@ -36,6 +36,11 @@ final class MateChat {
     private(set) var loaded = false
     /// Messages being sent or waiting for the agent's next turn, shown as optimistic bubbles in send order.
     private(set) var queue: [PendingSend] = []
+    /// Half-typed composer draft, kept on the cached thread model so switching tabs doesn't need hidden chat views alive.
+    var draft = ""
+    var draftImages: [ComposerImage] = []
+    /// The request set aside with "Write a message instead"; a new request shows its form again.
+    var setAsideRequestID: String?
     @ObservationIgnored private var sendChain: Task<Void, Never>?
     var isSending: Bool { queue.contains { !$0.delivered } }
     /// Set when T3's state database can't be read; the transcript then falls back to `t3 thread show` text.
@@ -310,28 +315,31 @@ struct MatePanel: View {
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let m = board.mate {
-                // The chat stays built under the canvas, so a half-typed message survives a tab switch.
-                ZStack {
+                // Only mount the active tab: keeping hidden LazyVStack/WKWebView conversations alive in a ZStack
+                // doubles layout churn and can trap SwiftUI's lazy layout cache when Settings or themes update.
+                // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
+                switch tab {
+                case .chat:
                     MateConversation(board: board, chat: MateChat.forThread(m.threadID),
-                                       openCanvas: showCanvas)
+                                     openCanvas: showCanvas)
                         .id(m.threadID)
-                        .opacity(tab == .chat ? 1 : 0)
-                        .allowsHitTesting(tab == .chat)
+                case .minion:
                     if let minion = board.minion {
                         MateConversation(board: board, chat: MateChat.forThread(minion.threadID),
-                                           openCanvas: showCanvas,
-                                           who: "minion")
+                                         openCanvas: showCanvas,
+                                         who: "minion")
                             .id(minion.threadID)
-                            .opacity(tab == .minion ? 1 : 0)
-                            .allowsHitTesting(tab == .minion)
                     }
-                    if tab == .canvas { MateCanvasSurface(board: board).background(Theme.column) }
+                case .canvas:
+                    MateCanvasSurface(board: board).background(Theme.column)
                 }
             } else {
                 emptyState
             }
         }
         .background(Theme.column)
+        .modifier(MateThreadPolling(boardID: board.id, threadID: board.mate?.threadID, updateMateLink: true))
+        .modifier(MateThreadPolling(boardID: board.id, threadID: board.minion?.threadID, updateMateLink: false))
         .sheet(isPresented: $pickingThread) {
             ThreadPicker(board: board) { t in
                 store.setMate(MateLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
@@ -492,6 +500,80 @@ struct MateStatusChip: View {
     }
 }
 
+// MARK: Thread Polling
+
+/// Keeps a mate or minion thread's transcript and header status chip updated while the panel is open,
+/// independent of which tab is currently mounted.
+private struct MateThreadPolling: ViewModifier {
+    @Environment(AppStore.self) private var store
+    var boardID: UUID
+    var threadID: String?
+    var updateMateLink: Bool
+
+    func body(content: Content) -> some View {
+        content
+            // Transcript: fast while a run is active, slow when idle.
+            .task(id: threadID) {
+                guard let threadID else { return }
+                let chat = MateChat.forThread(threadID)
+                while !Task.isCancelled {
+                    await chat.pollTranscript()
+                    let fast = chat.isActive || chat.needsInput
+                    try? await Task.sleep(for: .milliseconds(fast ? 400 : 3000))
+                }
+            }
+            // Thread state (link, PRs, status) through the CLI, less often.
+            .task(id: threadID.map { "cli-\($0)" }) {
+                guard let threadID else { return }
+                let chat = MateChat.forThread(threadID)
+                while !Task.isCancelled {
+                    await chat.refresh()
+                    if updateMateLink, let link = chat.snapshot?.link, let m = store.board(boardID)?.mate,
+                       m.threadID == chat.threadID, m.link != link {
+                        store.setMate(MateLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: boardID)
+                    }
+                    try? await Task.sleep(for: .seconds(chat.isActive ? 5 : 15))
+                }
+            }
+    }
+}
+
+// MARK: Scroll Pinning
+
+/// Pure bottom-pinning predicate for `onScrollGeometryChange(for: Bool.self)`.
+/// Projecting a single `Bool` (instead of raw continuous scroll metrics) prevents `LazyVStack`
+/// height-estimate passes from firing multiple geometry updates per frame, while
+/// `.defaultScrollAnchor(pinnedToBottom ? .bottom : nil, for: .sizeChanges)` follows growth natively.
+enum TranscriptScrollPin {
+    static let bottomThreshold: CGFloat = 60
+
+    static func isAtBottom(offset: CGFloat, content: CGFloat, container: CGFloat) -> Bool {
+        guard content > 0, container > 0 else { return true }
+        return offset + container >= content - bottomThreshold
+    }
+}
+
+/// Non-observable coalescer so scheduling a deferred `scrollTo` never mutates view `@State`.
+@MainActor
+private final class ScrollToBottomCoalescer {
+    private var task: Task<Void, Never>?
+
+    func schedule(_ action: @escaping @MainActor () -> Void) {
+        guard task == nil else { return }
+        task = Task { @MainActor [weak self] in
+            await Task.yield()
+            self?.task = nil
+            guard !Task.isCancelled else { return }
+            action()
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+    }
+}
+
 // MARK: Conversation
 
 struct MateConversation: View {
@@ -503,7 +585,6 @@ struct MateConversation: View {
     var who = "mate"
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
-    @State private var draft = ""
     @State private var copiedDebug = false
     // `@` completion: cards by identifier, title, PR or branch
     @State private var mention: CardMentions.Token?
@@ -511,16 +592,14 @@ struct MateConversation: View {
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
     @State private var cursorRequest: ComposerTextView.CursorRequest?
-    @State private var images: [ComposerImage] = []
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
     @State private var focusRequest = 0
     @State private var pinnedToBottom = true
+    @State private var scrollCoalescer = ScrollToBottomCoalescer()
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
     @State private var panelHeight: CGFloat = 600
-    /// The request set aside with "Write a message instead"; a new request shows its form again.
-    @State private var setAsideRequestID: String?
 
     private var threadLink: String? {
         chat.snapshot?.link ?? (who == "minion" ? board.minion?.link : board.mate?.link)
@@ -530,7 +609,7 @@ struct MateConversation: View {
 
     var body: some View {
         let pending = chat.pendingRequest
-        let form = pending?.id == setAsideRequestID ? nil : pending
+        let form = pending?.id == chat.setAsideRequestID ? nil : pending
         VStack(spacing: 0) {
             transcript
                 .modifier(ChatLinkScope(boardID: board.id))
@@ -545,7 +624,7 @@ struct MateConversation: View {
             if form == nil {
                 RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count,
                             answerLabel: pending != nil ? "Answer" : "Answer in T3",
-                            onAnswer: pending != nil ? { setAsideRequestID = nil } : openInT3)
+                            onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInT3)
             }
             if who == "mate" {
                 BoardInboxTray(board: board, maxHeight: panelHeight * 0.45)
@@ -554,7 +633,7 @@ struct MateConversation: View {
             if let form {
                 RequestForm(request: form, who: who, maxHeight: panelHeight * 0.5,
                             send: { try await chat.respond(form, $0) }, openInT3: openInT3,
-                            writeMessage: { setAsideRequestID = form.id; focusRequest += 1 })
+                            writeMessage: { chat.setAsideRequestID = form.id; focusRequest += 1 })
                     .id(form.id)
             } else {
                 // In the layout, above the input, so it pushes the transcript up instead of covering the field.
@@ -576,24 +655,8 @@ struct MateConversation: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
-        // Transcript: fast while a run is active, slow when idle.
-        .task(id: chat.threadID) {
-            while !Task.isCancelled {
-                await chat.pollTranscript()
-                let fast = chat.isActive || chat.needsInput
-                try? await Task.sleep(for: .milliseconds(fast ? 400 : 3000))
-            }
-        }
-        // Thread state (link, PRs, status) through the CLI, less often.
-        .task(id: "cli-" + chat.threadID) {
-            while !Task.isCancelled {
-                await chat.refresh()
-                if let link = chat.snapshot?.link, let m = store.board(board.id)?.mate,
-                   m.threadID == chat.threadID, m.link != link {
-                    store.setMate(MateLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: board.id)
-                }
-                try? await Task.sleep(for: .seconds(chat.isActive ? 5 : 15))
-            }
+        .onDisappear {
+            scrollCoalescer.cancel()
         }
     }
 
@@ -601,7 +664,12 @@ struct MateConversation: View {
 
     private var inlineCanvases: [String: String] { MateTranscript.inlineCanvases(chat.items) }
 
-    private struct ScrollMetrics: Equatable { var offset: CGFloat; var content: CGFloat; var container: CGFloat }
+    private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
+        scrollCoalescer.schedule {
+            guard pinnedToBottom else { return }
+            proxy.scrollTo("bottom", anchor: .bottom)
+        }
+    }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
@@ -659,24 +727,21 @@ struct MateConversation: View {
                 .padding(12)
             }
             .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: ScrollMetrics.self) { g in
-                ScrollMetrics(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
-            } action: { old, m in
-                let atBottom = m.offset + m.container >= m.content - 60
-                if m.content > old.content, pinnedToBottom, !atBottom {
-                    // The content grew under us (streamed text, a new row), not the user scrolling away: keep following.
-                    proxy.scrollTo("bottom", anchor: .bottom)
-                } else {
+            .defaultScrollAnchor(pinnedToBottom ? .bottom : nil, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                TranscriptScrollPin.isAtBottom(offset: g.contentOffset.y, content: g.contentSize.height, container: g.containerSize.height)
+            } action: { _, atBottom in
+                if pinnedToBottom != atBottom {
                     pinnedToBottom = atBottom
+                    if !atBottom { scrollCoalescer.cancel() }
                 }
             }
             .onChange(of: chat.items.last) { _, _ in
-                if pinnedToBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+                if pinnedToBottom { scheduleScrollToBottom(proxy) }
             }
             .onChange(of: chat.queue.count) { old, new in
                 if new > old { pinnedToBottom = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
-            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .overlay(alignment: .bottomTrailing) {
                 if !pinnedToBottom && chat.loaded {
                     Button {
@@ -700,7 +765,7 @@ struct MateConversation: View {
     // MARK: Composer
 
     private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+        (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.draftImages.isEmpty)
     }
 
     private func copyDebug() {
@@ -724,12 +789,13 @@ struct MateConversation: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        @Bindable var chat = chat
+        return VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 8) {
-                if !images.isEmpty {
+                if !chat.draftImages.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
-                            ForEach(images) { img in
+                            ForEach(chat.draftImages) { img in
                                 ComposerThumbnail(image: img, onRemove: { remove(img) },
                                                   onOpen: { preview = PreviewTarget(url: img.url, name: img.url.lastPathComponent) })
                             }
@@ -738,17 +804,17 @@ struct MateConversation: View {
                     }
                 }
                 ZStack(alignment: .topLeading) {
-                    if draft.isEmpty {
-                        Text(!images.isEmpty ? "Add a message, or just send the images"
+                    if chat.draft.isEmpty {
+                        Text(!chat.draftImages.isEmpty ? "Add a message, or just send the images"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
                              : chat.isActive ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
                     }
-                    ComposerTextView(text: $draft, height: $composerHeight, focusRequest: focusRequest,
+                    ComposerTextView(text: $chat.draft, height: $composerHeight, focusRequest: focusRequest,
                                      onSubmit: send,
-                                     onImages: { images.append(contentsOf: $0) },
+                                     onImages: { chat.draftImages.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
                                          DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
@@ -830,8 +896,8 @@ struct MateConversation: View {
 
     private func choose(_ card: Card) {
         guard let mention else { return }
-        let result = CardMentions.insert(card, into: draft, replacing: mention.range)
-        draft = result.text
+        let result = CardMentions.insert(card, into: chat.draft, replacing: mention.range)
+        chat.draft = result.text
         cursorRequest = .init(location: result.cursor)
         self.mention = nil
         mentionMatches = []
@@ -877,21 +943,21 @@ struct MateConversation: View {
 
     private func send() {
         guard canSend, !mentionOpen else { return }
-        let text = draft, imgs = images
-        draft = ""
-        images = []
+        let text = chat.draft, imgs = chat.draftImages
+        chat.draft = ""
+        chat.draftImages = []
         pinnedToBottom = true
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            if await chat.send(text, images: imgs) == false, draft.isEmpty, images.isEmpty {
-                draft = text
-                images = imgs
+            if await chat.send(text, images: imgs) == false, chat.draft.isEmpty, chat.draftImages.isEmpty {
+                chat.draft = text
+                chat.draftImages = imgs
             }
         }
     }
 
     private func remove(_ img: ComposerImage) {
-        images.removeAll { $0.id == img.id }
+        chat.draftImages.removeAll { $0.id == img.id }
         MateAttachments.discard(img)
     }
 
@@ -902,7 +968,7 @@ struct MateConversation: View {
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         guard panel.runModal() == .OK else { return }
-        images += panel.urls.compactMap(MateAttachments.copy(file:))
+        chat.draftImages += panel.urls.compactMap(MateAttachments.copy(file:))
         focusRequest += 1
     }
 
@@ -914,7 +980,7 @@ struct MateConversation: View {
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.isFileURL, MateAttachments.isImageFile(url) else { return }
                     Task { @MainActor in
-                        if let img = MateAttachments.copy(file: url) { images.append(img) }
+                        if let img = MateAttachments.copy(file: url) { chat.draftImages.append(img) }
                     }
                 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -922,7 +988,7 @@ struct MateConversation: View {
                 p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data, let ns = NSImage(data: data) else { return }
                     Task { @MainActor in
-                        if let img = MateAttachments.save(image: ns) { images.append(img) }
+                        if let img = MateAttachments.save(image: ns) { chat.draftImages.append(img) }
                     }
                 }
             }

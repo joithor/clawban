@@ -629,8 +629,12 @@ extension SidebarView {
 }
 
 
-/// Syncs the hosting NSWindow's background color, appearance, and titlebar chrome with the active theme so
+/// Syncs the hosting NSWindow's background color and titlebar chrome with the active theme so
 /// the titlebar and window edges match the canvas instead of showing macOS's default grey chrome.
+///
+/// Window appearance (`darkAqua` / `aqua`) is owned by `.preferredColorScheme(themes.colorScheme)` on the
+/// scene root (`ClawbanApp`); mutating `window.appearance` here synchronously re-enters AppKit's appearance
+/// propagation and ping-pongs with SwiftUI's `AppKitWindowController` when switching light/dark themes.
 private struct WindowThemeBridge: NSViewRepresentable {
     var palette: ThemePalette
 
@@ -659,10 +663,6 @@ private struct WindowThemeBridge: NSViewRepresentable {
             if window.backgroundColor != bg { window.backgroundColor = bg }
             if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
-            let target: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
-            if window.appearance?.name != target {
-                window.appearance = NSAppearance(named: target)
-            }
         }
     }
 }
