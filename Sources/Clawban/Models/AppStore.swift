@@ -74,47 +74,47 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
-    /// Each board's master panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
-    /// Chat). Saved to `panelDefaults` on every change (see `MasterPanelStates`).
-    private(set) var masterPanels: [UUID: MasterPanelState] = [:]
-    /// Where `masterPanels` is saved; nil keeps it in memory only.
+    /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
+    /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
+    private(set) var matePanels: [UUID: MatePanelState] = [:]
+    /// Where `matePanels` is saved; nil keeps it in memory only.
     @ObservationIgnored private let panelDefaults: UserDefaults?
 
-    /// The board's master panel state.
-    func masterPanel(for boardID: UUID) -> MasterPanelState { masterPanels[boardID] ?? MasterPanelState() }
+    /// The board's mate panel state.
+    func matePanel(for boardID: UUID) -> MatePanelState { matePanels[boardID] ?? MatePanelState() }
 
-    /// Changes the board's master panel state and saves it (only when something changed).
-    func updateMasterPanel(for boardID: UUID, _ change: (inout MasterPanelState) -> Void) {
-        var state = masterPanel(for: boardID)
+    /// Changes the board's mate panel state and saves it (only when something changed).
+    func updateMatePanel(for boardID: UUID, _ change: (inout MatePanelState) -> Void) {
+        var state = matePanel(for: boardID)
         change(&state)
-        guard state != masterPanel(for: boardID) else { return }
-        masterPanels[boardID] = state
-        if let panelDefaults { MasterPanelStates.save(masterPanels, to: panelDefaults) }
+        guard state != matePanel(for: boardID) else { return }
+        matePanels[boardID] = state
+        if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
     }
 
-    /// Opens the board's master panel on `tab`.
-    func openMasterPanel(for boardID: UUID, tab: MasterPanelTab) {
-        updateMasterPanel(for: boardID) { $0.isOpen = true; $0.tab = tab }
+    /// Opens the board's mate panel on `tab`.
+    func openMatePanel(for boardID: UUID, tab: MatePanelTab) {
+        updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = tab }
     }
 
-    /// The board's master panel width: the one the user dragged it to, else the width saved before widths were per
+    /// The board's mate panel width: the one the user dragged it to, else the width saved before widths were per
     /// board, else the ideal. Clamped to the panel's limits (not to the window; the view does that).
-    func masterPanelWidth(for boardID: UUID) -> CGFloat {
-        if let w = masterPanel(for: boardID).width { return PanelWidth.master.clamp(CGFloat(w)) }
-        return panelDefaults.map { PanelWidth.master.saved(in: $0) } ?? PanelWidth.master.ideal
+    func matePanelWidth(for boardID: UUID) -> CGFloat {
+        if let w = matePanel(for: boardID).width { return PanelWidth.mate.clamp(CGFloat(w)) }
+        return panelDefaults.map { PanelWidth.mate.saved(in: $0) } ?? PanelWidth.mate.ideal
     }
 
-    func setMasterPanelWidth(_ width: CGFloat, for boardID: UUID) {
-        let w = Double(PanelWidth.master.clamp(width).rounded())
-        updateMasterPanel(for: boardID) { $0.width = w }
+    func setMatePanelWidth(_ width: CGFloat, for boardID: UUID) {
+        let w = Double(PanelWidth.mate.clamp(width).rounded())
+        updateMatePanel(for: boardID) { $0.width = w }
     }
 
-    /// Whether the selected board's master panel is open.
-    var masterPanelOpen: Bool {
-        get { selectedBoardID.map { masterPanel(for: $0).isOpen } ?? false }
+    /// Whether the selected board's mate panel is open.
+    var matePanelOpen: Bool {
+        get { selectedBoardID.map { matePanel(for: $0).isOpen } ?? false }
         set {
             guard let id = selectedBoardID else { return }
-            updateMasterPanel(for: id) { $0.isOpen = newValue }
+            updateMatePanel(for: id) { $0.isOpen = newValue }
         }
     }
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
@@ -126,7 +126,7 @@ final class AppStore {
     @ObservationIgnored private let fileURL: URL
     /// Board icon images live in an `icons` folder next to the store file.
     @ObservationIgnored let iconsDirectory: URL
-    /// The master's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
+    /// The mate's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
     @ObservationIgnored let canvasesDirectory: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
@@ -135,7 +135,7 @@ final class AppStore {
     /// should follow. (Cards on Linear boards are pushed by the sync instead.)
     @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole, _ columnName: String) -> Void)?
 
-    /// `panelDefaults` is where each board's master panel state is saved; nil (the default) uses the app's defaults
+    /// `panelDefaults` is where each board's mate panel state is saved; nil (the default) uses the app's defaults
     /// for the app's own store file and keeps it in memory for any other file (tests).
     init(fileURL: URL? = nil, panelDefaults: UserDefaults? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
@@ -157,7 +157,7 @@ final class AppStore {
             storage = AppData()
         }
         if live.boards.isEmpty { seed() }
-        if let panelDefaults = self.panelDefaults { masterPanels = MasterPanelStates.load(from: panelDefaults) }
+        if let panelDefaults = self.panelDefaults { matePanels = MatePanelStates.load(from: panelDefaults) }
         selectedBoardID = live.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
         refreshAggregates()
     }
@@ -636,21 +636,21 @@ final class AppStore {
         save()
     }
 
-    // MARK: Board canvases (HTML the master draws)
+    // MARK: Board canvases (HTML the mate draws)
 
     static let canvasHTMLLimit = 2_000_000
 
     /// Create a canvas on the board (`id` nil), or replace one's HTML and bump its version. Returns it as stored.
     @discardableResult
     func publishCanvas(boardID: UUID, id: String?, title: String?, html: String,
-                       queries: [String: CanvasQuery]?) throws -> MasterCanvas {
+                       queries: [String: CanvasQuery]?) throws -> MateCanvas {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { throw CanvasError.noBoard }
         guard html.utf8.count <= Self.canvasHTMLLimit else { throw CanvasError.tooLarge }
         var list = live.boards[i].boardCanvases
         let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var canvas: MasterCanvas
+        var canvas: MateCanvas
         let existing = id.flatMap { id in list.firstIndex { $0.id == id } }
-        if let id, existing == nil, !MasterCanvas.isValidID(id) { throw CanvasError.badID }
+        if let id, existing == nil, !MateCanvas.isValidID(id) { throw CanvasError.badID }
         if let existing {
             canvas = list[existing]
             canvas.version += 1
@@ -658,7 +658,7 @@ final class AppStore {
             if !name.isEmpty { canvas.title = name }
             canvas.queries = queries?.isEmpty == true ? nil : queries
         } else {
-            canvas = MasterCanvas(id: id ?? MasterCanvas.newID(), title: name.isEmpty ? "Canvas" : name,
+            canvas = MateCanvas(id: id ?? MateCanvas.newID(), title: name.isEmpty ? "Canvas" : name,
                                  queries: queries?.isEmpty == true ? nil : queries)
         }
         try FileManager.default.createDirectory(at: canvasesDirectory, withIntermediateDirectories: true)
@@ -670,7 +670,7 @@ final class AppStore {
     }
 
     func canvasHTML(id: String) -> String? {
-        guard MasterCanvas.isValidID(id) else { return nil }
+        guard MateCanvas.isValidID(id) else { return nil }
         return try? String(contentsOf: canvasesDirectory.appendingPathComponent("\(id).html"), encoding: .utf8)
     }
 
@@ -709,32 +709,32 @@ final class AppStore {
         save()
     }
 
-    func setMaster(_ master: MasterLink?, for boardID: UUID) {
+    func setMate(_ mate: MateLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        live.boards[i].master = Self.keepingVersion(master, of: live.boards[i].master)
+        live.boards[i].mate = Self.keepingVersion(mate, of: live.boards[i].mate)
         save()
     }
 
-    func setMinion(_ minion: MasterLink?, for boardID: UUID) {
+    func setMinion(_ minion: MateLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].minion = Self.keepingVersion(minion, of: live.boards[i].minion)
         save()
     }
 
     /// A link rebuilt for the same thread (e.g. its T3 link refreshed) keeps the instructions version it had, so the
-    /// thread isn't sent `MasterUpdates` again.
-    static func keepingVersion(_ new: MasterLink?, of old: MasterLink?) -> MasterLink? {
+    /// thread isn't sent `MateUpdates` again.
+    static func keepingVersion(_ new: MateLink?, of old: MateLink?) -> MateLink? {
         guard var new, let old, new.threadID == old.threadID, new.instructionsVersion == nil else { return new }
         new.instructionsVersion = old.instructionsVersion
         return new
     }
 
-    /// Records that the board's master or minion `threadID` has been told about instructions up to `version`.
-    /// Does nothing when the thread is no longer the board's master or minion.
+    /// Records that the board's mate or minion `threadID` has been told about instructions up to `version`.
+    /// Does nothing when the thread is no longer the board's mate or minion.
     func setInstructionsVersion(_ version: Int, threadID: String, boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         var changed = false
-        if live.boards[i].master?.threadID == threadID { live.boards[i].master?.instructionsVersion = version; changed = true }
+        if live.boards[i].mate?.threadID == threadID { live.boards[i].mate?.instructionsVersion = version; changed = true }
         if live.boards[i].minion?.threadID == threadID { live.boards[i].minion?.instructionsVersion = version; changed = true }
         if changed { save() }
     }
@@ -778,7 +778,7 @@ final class AppStore {
         save()
     }
 
-    /// Moves an open item to (or back from) "with the master": still open, but out of the user's count and notifications.
+    /// Moves an open item to (or back from) "with the mate": still open, but out of the user's count and notifications.
     func holdInboxItem(_ itemID: String, boardID: UUID, held: Bool = true, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
               var items = live.boards[i].inbox,
@@ -789,7 +789,7 @@ final class AppStore {
         save()
     }
 
-    /// Records that these items went out in a digest to the master.
+    /// Records that these items went out in a digest to the mate.
     func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false
@@ -821,9 +821,9 @@ final class AppStore {
             live.cards.removeAll { $0.boardID == id }
         }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
-        if masterPanels[id] != nil {
-            masterPanels[id] = nil
-            if let panelDefaults { MasterPanelStates.save(masterPanels, to: panelDefaults) }
+        if matePanels[id] != nil {
+            matePanels[id] = nil
+            if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
         }
         save()
     }
@@ -1251,7 +1251,7 @@ final class AppStore {
                                  notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                  localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
         card.t3 = t3
-        card.masterHandsOff = handsOff ? true : nil
+        card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
         updateCard(card)
         if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = t3.projectID }
@@ -1263,14 +1263,14 @@ final class AppStore {
     /// suggests (see `T3Import.column`). The card is hands-off (the session is the user's) and its title follows the
     /// thread. The thread isn't renamed or messaged. On a Linear board the card is new local work, like a quick task,
     /// and becomes an issue on the next sync unless `createLinearIssue` is false (nil: the board's remembered
-    /// choice); then it's local-only. Throws if the thread is a board's master or already on a card.
+    /// choice); then it's local-only. Throws if the thread is a board's mate or already on a card.
     @discardableResult
     func importT3Thread(_ thread: T3ThreadSummary, t3: T3Link, boardID: UUID, columnID: UUID? = nil,
                         createLinearIssue: Bool? = nil) throws -> Card {
         guard let b = board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         switch T3Import.claims(live)[T3Import.key(thread.id)] {
-        case .master(_, let name):
-            throw T3Error(message: "That thread is the master of \"\(name)\", so it can't be a card.")
+        case .mate(_, let name):
+            throw T3Error(message: "That thread is the mate of \"\(name)\", so it can't be a card.")
         case .card(let cardID, _, let name):
             let title = card(cardID)?.title ?? "a card"
             throw T3Error(message: "That thread is already on \"\(name)\" (card \"\(title)\").")
@@ -1284,7 +1284,7 @@ final class AppStore {
         }
         card.t3 = t3
         card.agent = T3Import.agent(for: thread)
-        card.masterHandsOff = true
+        card.mateHandsOff = true
         card.titleFollowsThread = true
         updateCard(card)
         selectedCardID = card.id

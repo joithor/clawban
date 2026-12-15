@@ -96,7 +96,7 @@ final class AutoSettleTests: XCTestCase {
         // A card already in Done from before this update (no handled flag), hands-off included.
         let r = try rig(column: .done, agent: CardAgent(threadID: "t-1", status: .completed, pullRequests: [mergedPR]))
         var c = try XCTUnwrap(r.store.card(r.card.id))
-        c.masterHandsOff = true
+        c.mateHandsOff = true
         r.store.updateCard(c)
         let other = try XCTUnwrap(r.store.addCard(title: "Old", boardID: r.board.id,
                                                   columnID: try XCTUnwrap(r.board.column(for: .done)).id))
@@ -114,9 +114,9 @@ final class AutoSettleTests: XCTestCase {
         XCTAssertEqual(r.fake.calls, ["t-1"])
     }
 
-    func testNeverSettlesMasterThread() async throws {
-        let r = try rig(column: .done, agent: CardAgent(threadID: "master-1", status: .completed)) {
-            $0.master = MasterLink(threadID: "master-1")
+    func testNeverSettlesMateThread() async throws {
+        let r = try rig(column: .done, agent: CardAgent(threadID: "mate-1", status: .completed)) {
+            $0.mate = MateLink(threadID: "mate-1")
         }
         await r.monitor.settleDoneCards()
         XCTAssertEqual(r.fake.calls, [])

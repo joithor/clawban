@@ -11,7 +11,7 @@ final class ChatNotesTests: XCTestCase {
     }
 
     func testOtherKinds() {
-        XCTAssertEqual(ChatNote.classify("[Master] Start PLA-2." + ChatNote.hints[1], fromAgent: true)?.body, "Start PLA-2.")
+        XCTAssertEqual(ChatNote.classify("[Mate] Start PLA-2." + ChatNote.hints[1], fromAgent: true)?.body, "Start PLA-2.")
         XCTAssertEqual(ChatNote.classify("[Clawban] PLA-1 \"x\": agent finished.", fromAgent: true)?.kind, .clawban)
         XCTAssertEqual(ChatNote.classify("You are the **minion** for the Clawban board", fromAgent: true)?.kind, .instructions)
     }

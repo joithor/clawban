@@ -2,7 +2,7 @@ import XCTest
 @testable import Clawban
 
 /// `[Clawban]` events from outside the agents' own runs: PR changes no agent is watching, and messages the user
-/// typed to an agent themselves. Both go to the board's minion (else its master).
+/// typed to an agent themselves. Both go to the board's minion (else its mate).
 @MainActor
 final class BoardSignalsTests: XCTestCase {
     private var fileURL: URL!
@@ -37,12 +37,12 @@ final class BoardSignalsTests: XCTestCase {
         let store = AppStore(fileURL: fileURL)
         var b = Board(name: "Work", columns: Board.projectColumns())
         b.t3 = project
-        b.master = MasterLink(threadID: "master-1")
-        if minion { b.minion = MasterLink(threadID: "minion-1") }
+        b.mate = MateLink(threadID: "mate-1")
+        if minion { b.minion = MateLink(threadID: "minion-1") }
         let board = store.addBoard(b)
         let col = try XCTUnwrap(board.column(for: .review))
         var card = try XCTUnwrap(store.addCard(title: "Fix the export", boardID: board.id, columnID: col.id))
-        card.masterHandsOff = handsOff ? true : nil
+        card.mateHandsOff = handsOff ? true : nil
         store.updateCard(card)
         var agent = CardAgent(threadID: "t-1", status: .completed, pullRequests: [pr])
         agent.backgroundWork = backgroundWork
@@ -50,7 +50,7 @@ final class BoardSignalsTests: XCTestCase {
 
         let monitor = AgentMonitor(store: store)
         let sent = Sent(), messages = Messages()
-        monitor.masterBatchDelay = .milliseconds(1)
+        monitor.mateBatchDelay = .milliseconds(1)
         monitor.postNotification = { _, _, _, _, _ in }
         monitor.sendToThread = { thread, text in sent.add(thread, text) }
         monitor.userMessages = { ids in messages.latest.filter { ids.contains($0.key) } }
@@ -65,7 +65,7 @@ final class BoardSignalsTests: XCTestCase {
     }
 
     private func flush(_ monitor: AgentMonitor) async throws {
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
     }
 
@@ -105,11 +105,11 @@ final class BoardSignalsTests: XCTestCase {
         XCTAssertTrue(sent.items[0].text.contains("isn't watching"))
     }
 
-    func testChangesRequestedGoToTheMasterWithoutAMinion() async throws {
+    func testChangesRequestedGoToTheMateWithoutAMinion() async throws {
         let (_, monitor, sent, _, _) = try setUp(minion: false)
         monitor.prDetailsChanged(old: details(), new: details(review: .changesRequested))
         try await flush(monitor)
-        XCTAssertEqual(sent.items.map(\.thread), ["master-1"])
+        XCTAssertEqual(sent.items.map(\.thread), ["mate-1"])
         XCTAssertTrue(sent.items[0].text.contains("requested changes on PR #42"), sent.items[0].text)
     }
 
@@ -194,14 +194,14 @@ final class BoardSignalsTests: XCTestCase {
     func testEventsPromptAndUpdateMentionTheNewSignals() throws {
         let store = AppStore(fileURL: fileURL)
         var b = Board(name: "Work", columns: Board.projectColumns())
-        b.master = MasterLink(threadID: "m")
-        b.minion = MasterLink(threadID: "n")
+        b.mate = MateLink(threadID: "m")
+        b.minion = MateLink(threadID: "n")
         let board = store.addBoard(b)
-        XCTAssertTrue(MasterSession.prompt(for: board, role: .minion).contains(MasterSession.outsideSignals))
-        XCTAssertTrue(MasterSession.prompt(for: board, role: .master).contains(MasterSession.outsideSignals))
-        XCTAssertFalse(MasterSession.prompt(for: board, role: .masterWithMinion).contains(MasterSession.outsideSignals))
-        XCTAssertTrue(MasterUpdates.message(since: 1, board: board, role: .minion)?.contains("More `[Clawban]` events") == true)
-        XCTAssertFalse(MasterUpdates.message(since: 1, board: board, role: .masterWithMinion)?.contains("More `[Clawban]` events") ?? false,
+        XCTAssertTrue(MateSession.prompt(for: board, role: .minion).contains(MateSession.outsideSignals))
+        XCTAssertTrue(MateSession.prompt(for: board, role: .mate).contains(MateSession.outsideSignals))
+        XCTAssertFalse(MateSession.prompt(for: board, role: .mateWithMinion).contains(MateSession.outsideSignals))
+        XCTAssertTrue(MateUpdates.message(since: 1, board: board, role: .minion)?.contains("More `[Clawban]` events") == true)
+        XCTAssertFalse(MateUpdates.message(since: 1, board: board, role: .mateWithMinion)?.contains("More `[Clawban]` events") ?? false,
                        "It doesn't get the events")
     }
 }

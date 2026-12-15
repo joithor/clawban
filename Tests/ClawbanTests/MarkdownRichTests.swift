@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Block-level markdown in master chat messages.
+/// Block-level markdown in mate chat messages.
 final class MarkdownRichTests: XCTestCase {
     func testPlainTextIsOneParagraph() {
         XCTAssertEqual(RichMarkdown.parse("Hello there, **all** good."), [.paragraph("Hello there, **all** good.")])

@@ -159,7 +159,7 @@ final class PRLabelTests: XCTestCase {
         XCTAssertFalse(set.isError, set.text)
         XCTAssertEqual(store.board(id)?.prLabels, ["security-audit", "ai-generated"])
         XCTAssertEqual((set.data as? [String: Any])?["pr_labels"] as? [String], ["security-audit", "ai-generated"])
-        XCTAssertTrue(MasterSession.prompt(for: try XCTUnwrap(store.board(id))).contains("`security-audit`"))
+        XCTAssertTrue(MateSession.prompt(for: try XCTUnwrap(store.board(id))).contains("`security-audit`"))
 
         let cleared = await r.call(name: "clawban_set_pr_labels", arguments: ["board": "L", "labels": [String]()])
         XCTAssertFalse(cleared.isError, cleared.text)

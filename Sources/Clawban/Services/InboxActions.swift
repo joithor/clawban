@@ -1,8 +1,8 @@
 import Foundation
 import SQLite3
 
-/// The board inbox's behaviour: what the minion's `clawban_tell_master` turns into, the messages the user's answers
-/// become, and when the master hears about it. Items live on `Board.inbox` (see `InboxItem`).
+/// The board inbox's behaviour: what the minion's `clawban_tell_mate` turns into, the messages the user's answers
+/// become, and when the mate hears about it. Items live on `Board.inbox` (see `InboxItem`).
 enum InboxActions {
     /// Sends a message to a T3 thread: the real T3 send in the app, a fake in tests.
     typealias Send = (_ threadID: String, _ message: String) async throws -> Void
@@ -22,7 +22,7 @@ enum InboxActions {
         return cap(flat, summaryLimit)
     }
 
-    /// The item ids a master's message answers: "Re: ib-1a2b3c".
+    /// The item ids a mate's message answers: "Re: ib-1a2b3c".
     static func settledItemIDs(in message: String) -> [String] {
         guard let re = try? NSRegularExpression(pattern: #"Re:\s*(ib-[0-9a-f]{6})"#, options: .caseInsensitive) else { return [] }
         let range = NSRange(message.startIndex..., in: message)
@@ -104,18 +104,18 @@ enum InboxActions {
     static func answerMessage(_ item: InboxItem, answer: String, by: Responder = .user) -> String {
         switch by {
         case .user: return "[User] Re: \(item.summary) — \(answer)"
-        case .master: return "[Master] Re: \(item.summary) — \(answer) (the master settled this from the user's instructions; "
+        case .mate: return "[Mate] Re: \(item.summary) — \(answer) (the mate settled this from the user's instructions; "
             + "the user hasn't seen it, and it is still theirs to change)"
         }
     }
 
     /// Who answered an inbox item.
-    enum Responder { case user, master }
+    enum Responder { case user, mate }
 
-    /// Ends the `[Inbox]` message: Clawban's note to the master, cut from the chat's view of it (`ChatNote`).
+    /// Ends the `[Inbox]` message: Clawban's note to the mate, cut from the chat's view of it (`ChatNote`).
     static let discussHintMarker = "\n\n(The user brought this from their inbox"
 
-    /// What the master hears when the user brings an item to talk through.
+    /// What the mate hears when the user brings an item to talk through.
     static func discussMessage(_ item: InboxItem, card: Card?) -> String {
         var lines = ["[Inbox] \(item.summary)"]
         if let card { lines.append("Card: \(label(card)) \(DeepLink.card(card.id).string)") }
@@ -132,7 +132,7 @@ enum InboxActions {
             + "the answer to the minion.)"
     }
 
-    /// What the master hears when items come in and it's quiet: one line each with its id. It settles what it can
+    /// What the mate hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
     static func digestMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
         let lines = items.map { item -> String in
@@ -142,7 +142,7 @@ enum InboxActions {
         }
         let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
         return "[Clawban] Inbox triage: \(count) from the minion.\n" + lines.joined(separator: "\n")
-            + "\n\n" + MasterSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
+            + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
     }
 
     static func label(_ card: Card) -> String {
@@ -160,8 +160,8 @@ enum InboxActions {
     // MARK: Actions
 
     enum Failure: LocalizedError {
-        case noMaster
-        var errorDescription: String? { "This board has no master to talk it through with." }
+        case noMate
+        var errorDescription: String? { "This board has no mate to talk it through with." }
     }
 
     /// Sends the user's answer to the board's minion as `[User] Re: …`, then resolves the item. A send that fails throws
@@ -174,7 +174,7 @@ enum InboxActions {
         if let minion = store.board(boardID)?.minion {
             try await send(minion.threadID, answerMessage(item, answer: text, by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .master ? "Master: " + text : text)
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Mate: " + text : text)
     }
 
     /// Dismisses an item. The minion hears "[User] Re: <summary> — dismissed" for decisions and actions; an FYI
@@ -184,16 +184,16 @@ enum InboxActions {
         if item.kind.needsUser, let minion = store.board(boardID)?.minion {
             try await send(minion.threadID, answerMessage(item, answer: "dismissed", by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .master ? "Master dismissed it" : "Dismissed")
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Mate dismissed it" : "Dismissed")
     }
 
-    /// Brings an item to the master as an `[Inbox]` message, to talk it through with the user. Leaves it open, but
-    /// "with the master": out of the user's count and notifications until it is resolved.
+    /// Brings an item to the mate as an `[Inbox]` message, to talk it through with the user. Leaves it open, but
+    /// "with the mate": out of the user's count and notifications until it is resolved.
     @MainActor
     static func discuss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send) async throws {
-        guard let master = store.board(boardID)?.master else { throw Failure.noMaster }
+        guard let mate = store.board(boardID)?.mate else { throw Failure.noMate }
         let card = item.linkedCardID.flatMap { store.card($0) }
-        try await send(master.threadID, discussMessage(item, card: card))
+        try await send(mate.threadID, discussMessage(item, card: card))
         store.holdInboxItem(item.id, boardID: boardID)
     }
 
@@ -206,12 +206,12 @@ enum InboxActions {
     }
 
     static let activeStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
-    /// How long after the master got an item for triage it still counts as unsettled and notifies the user.
+    /// How long after the mate got an item for triage it still counts as unsettled and notifies the user.
     static let triageGrace: TimeInterval = 3 * 60
-    /// An item the master never got (it's busy or T3 is down) notifies anyway after this long.
+    /// An item the mate never got (it's busy or T3 is down) notifies anyway after this long.
     static let notifyAnywayAfter: TimeInterval = 10 * 60
 
-    /// Whether the user should hear about an open decision or action now: the master has had it for `triageGrace` and
+    /// Whether the user should hear about an open decision or action now: the mate has had it for `triageGrace` and
     /// didn't settle it, or it has waited `notifyAnywayAfter` unseen.
     static func shouldNotify(_ item: InboxItem, now: Date) -> Bool {
         guard item.isOpen, !item.isHeld, item.kind.needsUser, item.notifiedAt == nil else { return false }
@@ -219,12 +219,12 @@ enum InboxActions {
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }
 
-    /// How long the master must have been quiet before it gets a digest.
+    /// How long the mate must have been quiet before it gets a digest.
     static let lull: TimeInterval = 60
     /// At most one digest per board this often.
     static let digestSpacing: TimeInterval = 5 * 60
 
-    /// Whether the master has been quiet long enough for a digest.
+    /// Whether the mate has been quiet long enough for a digest.
     static func isLull(_ run: LatestRun, now: Date) -> Bool {
         guard !run.active else { return false }
         return run.endedAt.map { now.timeIntervalSince($0) >= lull } ?? true

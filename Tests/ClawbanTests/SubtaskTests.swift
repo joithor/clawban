@@ -391,27 +391,27 @@ final class SubtaskTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(["tools": tools]))
     }
 
-    // MARK: Master instructions
+    // MARK: Mate instructions
 
-    func testSubtasksGuidanceReachesMasterAndMinionPromptsOnly() {
+    func testSubtasksGuidanceReachesMateAndMinionPromptsOnly() {
         let board = Board(name: "B", columns: Board.personalColumns())
-        XCTAssertTrue(MasterSession.prompt(for: board, role: .master).contains(MasterSession.subtasksGuidance))
-        XCTAssertTrue(MasterSession.prompt(for: board, role: .minion).contains(MasterSession.subtasksGuidance))
-        XCTAssertFalse(MasterSession.prompt(for: board, role: .masterWithMinion).contains(MasterSession.subtasksGuidance))
-        XCTAssertTrue(MasterSession.subtasksGuidance.contains("never start a T3 agent on the parent"))
+        XCTAssertTrue(MateSession.prompt(for: board, role: .mate).contains(MateSession.subtasksGuidance))
+        XCTAssertTrue(MateSession.prompt(for: board, role: .minion).contains(MateSession.subtasksGuidance))
+        XCTAssertFalse(MateSession.prompt(for: board, role: .mateWithMinion).contains(MateSession.subtasksGuidance))
+        XCTAssertTrue(MateSession.subtasksGuidance.contains("never start a T3 agent on the parent"))
     }
 
-    func testMasterUpdateV3CarriesSubtasksGuidance() {
+    func testMateUpdateV3CarriesSubtasksGuidance() {
         var board = Board(name: "B", columns: Board.personalColumns())
-        XCTAssertGreaterThanOrEqual(MasterUpdates.currentVersion, 3)
-        for role in [MasterSession.Role.master, .minion] {
-            let pending = MasterUpdates.pending(since: 2, board: board, role: role).filter { $0.version == 3 }
+        XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 3)
+        for role in [MateSession.Role.mate, .minion] {
+            let pending = MateUpdates.pending(since: 2, board: board, role: role).filter { $0.version == 3 }
             XCTAssertEqual(pending.count, 1)
-            XCTAssertEqual(pending.first?.text, "**Subtasks.** " + MasterSession.subtasksGuidance)
-            XCTAssertTrue(MasterUpdates.message(since: 2, board: board, role: role)?.contains("parent ticket is the sum of its subtasks") ?? false)
+            XCTAssertEqual(pending.first?.text, "**Subtasks.** " + MateSession.subtasksGuidance)
+            XCTAssertTrue(MateUpdates.message(since: 2, board: board, role: role)?.contains("parent ticket is the sum of its subtasks") ?? false)
         }
-        board.minion = MasterLink(threadID: "n")
-        XCTAssertTrue(MasterUpdates.pending(since: 2, board: board, role: .masterWithMinion).filter { $0.version == 3 }.isEmpty)
-        XCTAssertFalse(MasterUpdates.message(since: 2, board: board, role: .masterWithMinion)?.contains("parent ticket is the sum") ?? false)
+        board.minion = MateLink(threadID: "n")
+        XCTAssertTrue(MateUpdates.pending(since: 2, board: board, role: .mateWithMinion).filter { $0.version == 3 }.isEmpty)
+        XCTAssertFalse(MateUpdates.message(since: 2, board: board, role: .mateWithMinion)?.contains("parent ticket is the sum") ?? false)
     }
 }

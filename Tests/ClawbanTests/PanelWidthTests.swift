@@ -53,7 +53,7 @@ final class PanelWidthTests: XCTestCase {
     }
 
     func testPanelKindsUseDistinctKeys() {
-        let keys = [PanelWidth.card.key, PanelWidth.master.key, PanelWidth.sidebar.key]
+        let keys = [PanelWidth.card.key, PanelWidth.mate.key, PanelWidth.sidebar.key]
         XCTAssertEqual(Set(keys).count, 3)
         XCTAssertEqual(PanelWidth.card.key, "cardPanelWidth", "keeps widths users already saved")
     }

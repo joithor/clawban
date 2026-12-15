@@ -1,7 +1,7 @@
 import Foundation
 
 /// Turns a small structured spec into a napkin-sketch HTML page: hand-wobbled boxes and arrows, a marker font,
-/// sticky notes. The master and the minion describe *what* to draw (nodes, edges, columns, steps) and never write
+/// sticky notes. The mate and the minion describe *what* to draw (nodes, edges, columns, steps) and never write
 /// markup, so a drawing is a few lines of JSON, not a page of HTML. Pure functions; no network, no script.
 ///
 /// Spec: `{title?, subtitle?, blocks: [Block]}` where a block is one of

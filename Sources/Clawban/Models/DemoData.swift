@@ -184,7 +184,7 @@ enum DemoAutoScroll {
 }
 
 /// `-demo -demo-toggle-panel`, a profiling aid: visits every board once (so each canvas is kept alive),
-/// ends on the first, then opens and closes the master panel every 1.5s. Demo-only.
+/// ends on the first, then opens and closes the mate panel every 1.5s. Demo-only.
 @MainActor
 enum DemoPanelToggle {
     static func startIfRequested(store: AppStore) {
@@ -201,7 +201,7 @@ enum DemoPanelToggle {
             // `-demo-no-toggle`: only visit the boards, to measure the idle cost of the alive canvases.
             let toggle = !ProcessInfo.processInfo.arguments.contains("-demo-no-toggle")
             while toggle, !Task.isCancelled {
-                withAnimation(Theme.springy) { store.masterPanelOpen.toggle() }
+                withAnimation(Theme.springy) { store.matePanelOpen.toggle() }
                 try? await Task.sleep(for: .seconds(1.5))
             }
         }

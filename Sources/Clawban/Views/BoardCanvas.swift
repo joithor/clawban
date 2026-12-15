@@ -59,7 +59,7 @@ struct BoardCanvas: View, Equatable {
     var onImportSession: (UUID) -> Void
 
     /// The last size this canvas had while active. A hidden canvas keeps it as a fixed frame, so the
-    /// window or the master panel changing the board's width never re-lays out its columns.
+    /// window or the mate panel changing the board's width never re-lays out its columns.
     @State private var activeSize: CGSize?
     /// What a hidden canvas reads instead of the live store: a copy taken when it was hidden, so the
     /// agent polling that mutates `AppStore.data` every few seconds doesn't re-evaluate it.

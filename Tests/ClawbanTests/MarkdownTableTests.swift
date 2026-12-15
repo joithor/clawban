@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// GFM table detection in master chat messages.
+/// GFM table detection in mate chat messages.
 final class MarkdownTableTests: XCTestCase {
     private func tables(_ text: String) -> [MarkdownTable] {
         MarkdownBlocks.parse(text).compactMap { if case .table(let t) = $0 { return t }; return nil }

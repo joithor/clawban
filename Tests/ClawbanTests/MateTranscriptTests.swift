@@ -2,17 +2,17 @@ import XCTest
 @testable import Clawban
 
 /// Parsing of T3 turn-item rows (captured from `orchestration_v2_projection_turn_items`, scrubbed) into the
-/// master chat's transcript.
-final class MasterTranscriptTests: XCTestCase {
+/// mate chat's transcript.
+final class MateTranscriptTests: XCTestCase {
     private func fixtureRows() throws -> [T3TurnItemRow] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/master_turn_items.json")
+            .appendingPathComponent("Fixtures/mate_turn_items.json")
         return try JSONDecoder().decode([T3TurnItemRow].self, from: Data(contentsOf: url))
     }
 
     private func items() throws -> [TranscriptItem] {
         var items: [TranscriptItem] = []
-        MasterTranscript.merge(try fixtureRows(), into: &items)
+        MateTranscript.merge(try fixtureRows(), into: &items)
         return items
     }
 
@@ -69,66 +69,66 @@ final class MasterTranscriptTests: XCTestCase {
         XCTAssertEqual(withImage?.first?.sentAsPath, false)
         XCTAssertTrue(withImage?.first?.url.path.hasSuffix(".t3/userdata/attachments/11111111-2222-3333-4444-555555555555-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png") == true)
 
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "completed", items: items), .waitingForInput)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "completed", items: items), .waitingForInput)
     }
 
     func testIncrementalMergeUpdatesInPlace() throws {
         var rows = try fixtureRows()
         var items: [TranscriptItem] = []
-        MasterTranscript.merge(Array(rows.prefix(3)), into: &items)
+        MateTranscript.merge(Array(rows.prefix(3)), into: &items)
         XCTAssertEqual(items.count, 3)
 
         // A streaming assistant message grows; merge updates the same item instead of appending.
         let streamingPayload = #"{"type":"assistant_message","text":"Hel","streaming":true}"#
         let streaming = T3TurnItemRow(turn_item_id: "stream-1", ordinal: 99_000_001, type: "assistant_message",
                                       status: "running", updated_at: "2026-12-04T19:00:00.000Z", payload_json: streamingPayload)
-        XCTAssertTrue(MasterTranscript.merge([streaming], into: &items))
+        XCTAssertTrue(MateTranscript.merge([streaming], into: &items))
         var grown = streaming
         grown.payload_json = #"{"type":"assistant_message","text":"Hello there","streaming":false}"#
         grown.status = "completed"
-        XCTAssertTrue(MasterTranscript.merge([grown], into: &items))
+        XCTAssertTrue(MateTranscript.merge([grown], into: &items))
         XCTAssertEqual(items.count, 4)
         XCTAssertEqual(items.last?.id, "stream-1")
         XCTAssertEqual(items.last?.streaming, false)
         if case .message(false, let t, _, _)? = items.last?.kind { XCTAssertEqual(t, "Hello there") } else { XCTFail() }
 
         // Re-merging unchanged rows reports no change.
-        XCTAssertFalse(MasterTranscript.merge([grown] + Array(rows.prefix(3)), into: &items))
+        XCTAssertFalse(MateTranscript.merge([grown] + Array(rows.prefix(3)), into: &items))
 
         // Older rows arriving late are inserted by ordinal.
         rows = Array(rows.dropFirst(3))
-        MasterTranscript.merge(rows, into: &items)
+        MateTranscript.merge(rows, into: &items)
         XCTAssertEqual(items.map(\.ordinal), items.map(\.ordinal).sorted())
     }
 
     func testCheckpointsAreSkipped() {
         let row = T3TurnItemRow(turn_item_id: "c", ordinal: 1, type: "checkpoint", status: "completed",
                                 updated_at: "x", payload_json: #"{"type":"checkpoint"}"#)
-        XCTAssertNil(MasterTranscript.item(from: row))
+        XCTAssertNil(MateTranscript.item(from: row))
     }
 
     func testImagesSentAsFilePathsRoundTrip() {
-        let url = MasterTranscript.attachmentsDir.appendingPathComponent("image-1.png")
-        let text = MasterAttachments.messageText("  What's wrong here? ", images: [ComposerImage(url: url)])
+        let url = MateTranscript.attachmentsDir.appendingPathComponent("image-1.png")
+        let text = MateAttachments.messageText("  What's wrong here? ", images: [ComposerImage(url: url)])
         XCTAssertTrue(text.hasPrefix("What's wrong here?\n\n[Attached image, sent as a file path."))
-        let (body, images) = MasterTranscript.extractPathImages(text)
+        let (body, images) = MateTranscript.extractPathImages(text)
         XCTAssertEqual(body, "What's wrong here?")
         XCTAssertEqual(images.map(\.url), [url])
         XCTAssertEqual(images.first?.sentAsPath, true)
 
-        let onlyImage = MasterAttachments.messageText("", images: [ComposerImage(url: url)])
-        XCTAssertEqual(MasterTranscript.extractPathImages(onlyImage).text, "Please look at the attached image.")
-        XCTAssertEqual(MasterAttachments.messageText("  ", images: []), "")
+        let onlyImage = MateAttachments.messageText("", images: [ComposerImage(url: url)])
+        XCTAssertEqual(MateTranscript.extractPathImages(onlyImage).text, "Please look at the attached image.")
+        XCTAssertEqual(MateAttachments.messageText("  ", images: []), "")
     }
 
     func testRunState() {
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: nil, items: []), .idle)
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "running", items: []), .running)
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "preparing", items: []), .running)
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "completed", items: []), .done)
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "interrupted", items: []), .interrupted)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: nil, items: []), .idle)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "running", items: []), .running)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "preparing", items: []), .running)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "completed", items: []), .done)
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "interrupted", items: []), .interrupted)
         let err = TranscriptItem(id: "e", ordinal: 1, status: .failed, streaming: false, updatedAt: "",
                                  kind: .notice(text: "boom", isError: true))
-        XCTAssertEqual(MasterTranscript.runState(latestRunStatus: "failed", items: [err]), .failed("boom"))
+        XCTAssertEqual(MateTranscript.runState(latestRunStatus: "failed", items: [err]), .failed("boom"))
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Grafana as a data source for canvases: the URL and a service-account token from Settings (the token is in
-/// `Secrets` and never reaches a page or the master). Queries go through Grafana's `/api/ds/query`.
+/// `Secrets` and never reaches a page or the mate). Queries go through Grafana's `/api/ds/query`.
 /// Like Studio's canvases, only metrics and ClickHouse datasources are queried: others (logs, SQL databases)
 /// can hold sensitive rows.
 struct GrafanaClient {

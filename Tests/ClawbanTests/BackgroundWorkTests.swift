@@ -250,10 +250,10 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(fake.notifications.count, 0)
     }
 
-    // MARK: Master notifications
+    // MARK: Mate notifications
 
-    func testMasterHearsFinishedAtRunEndAndHoldsPROpenedWhileWatching() {
-        var n = MasterNotifications()
+    func testMateHearsFinishedAtRunEndAndHoldsPROpenedWhileWatching() {
+        var n = MateNotifications()
         let card = UUID()
         var a = CardAgent(threadID: "t", status: .running)
         _ = n.observe(cardID: card, agent: a) // baseline

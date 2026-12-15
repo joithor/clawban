@@ -1,8 +1,8 @@
 import SwiftUI
 import WebKit
 
-/// The board's canvases: pages the master draws in HTML. Shown in the master panel's Canvas tab and inline in its chat.
-struct MasterCanvasSurface: View {
+/// The board's canvases: pages the mate draws in HTML. Shown in the mate panel's Canvas tab and inline in its chat.
+struct MateCanvasSurface: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
@@ -11,8 +11,8 @@ struct MasterCanvasSurface: View {
     var showsPicker = true
     @State private var chosenID: String?
 
-    private var canvases: [MasterCanvas] { board.boardCanvases }
-    private var current: MasterCanvas? {
+    private var canvases: [MateCanvas] { board.boardCanvases }
+    private var current: MateCanvas? {
         let id = chosenID ?? preferredID
         return canvases.first { $0.id == id } ?? canvases.max { $0.updatedAt < $1.updatedAt }
     }
@@ -37,7 +37,7 @@ struct MasterCanvasSurface: View {
             VStack(spacing: 10) {
                 Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 28)).foregroundStyle(Theme.textFaint)
                 Text("No canvas yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("The master keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
+                Text("The mate keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
                     .font(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
             }
             .padding(30)
@@ -56,7 +56,7 @@ struct MasterCanvasSurface: View {
 /// One canvas in a sandboxed web view: no network (the page's CSP), no persistent storage, links opened outside.
 /// The page reads the live board and runs the Grafana queries it declared through `window.clawban`.
 struct CanvasWebView: NSViewRepresentable {
-    var canvas: MasterCanvas
+    var canvas: MateCanvas
     var html: String
     var boardJSON: String
     var palette: ThemePalette
@@ -106,7 +106,7 @@ struct CanvasWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         weak var web: WKWebView?
-        var canvas: MasterCanvas?
+        var canvas: MateCanvas?
         var onOpen: (String) -> Void = { _ in }
         var loadedKey: String?
         var lastBoard: String?

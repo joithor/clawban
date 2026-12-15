@@ -94,9 +94,9 @@ struct CardDetailView: View {
             }
             out.append(MenuChoice(title: "Detach thread") { agents.detach(cardID: id) })
         }
-        out.append(MenuChoice(title: "Hands-off: the master leaves this card alone", checked: card.isHandsOff) {
+        out.append(MenuChoice(title: "Hands-off: the mate leaves this card alone", checked: card.isHandsOff) {
             var c = card
-            c.masterHandsOff = card.isHandsOff ? nil : true
+            c.mateHandsOff = card.isHandsOff ? nil : true
             store.updateCard(c)
         })
         if card.agent != nil || AppStore.effectiveT3(card, board) != nil {

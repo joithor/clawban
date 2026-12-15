@@ -13,9 +13,9 @@ struct BoardView: View {
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
-    /// The master panel's measured width (divider included) and its board, while it is shown and, after it
-    /// closes, until it has slid out (see `masterInset`).
-    @State private var masterRoom: MasterRoom?
+    /// The mate panel's measured width (divider included) and its board, while it is shown and, after it
+    /// closes, until it has slid out (see `mateInset`).
+    @State private var mateRoom: MateRoom?
     @State private var quickTaskOpen = false
     @State private var canvasSheetOpen = false
     @State private var importTarget: ColumnTarget?
@@ -28,18 +28,18 @@ struct BoardView: View {
     @State private var switchThreadTarget: PRLabelsTarget?
     @State private var resyncOpen = false
 
-    /// The room the selected canvas leaves on its trailing edge for the master panel, which sits beside the
+    /// The room the selected canvas leaves on its trailing edge for the mate panel, which sits beside the
     /// board in it, never over it. The room never animates (that would re-lay out the board every frame): on open
     /// the board narrows at once and the panel slides into the room; on close the panel slides out of it and the
     /// board widens once it has gone. Before the panel is measured, the board's saved width, so the first open
     /// doesn't snap a frame late.
-    private var masterInset: CGFloat {
-        if let room = masterRoom, room.board == board.id { return room.width }
-        guard store.masterPanelOpen else { return 0 }
-        return PanelWidth.master.clamp(store.masterPanelWidth(for: board.id), available: panelLayout.safe.width) + 1
+    private var mateInset: CGFloat {
+        if let room = mateRoom, room.board == board.id { return room.width }
+        guard store.matePanelOpen else { return 0 }
+        return PanelWidth.mate.clamp(store.matePanelWidth(for: board.id), available: panelLayout.safe.width) + 1
     }
     /// About when `Theme.springy` (the toggle's animation) has landed.
-    private static let masterSlide: Duration = .milliseconds(400)
+    private static let mateSlide: Duration = .milliseconds(400)
 
     /// Search and Show Done for the selected board; another board's leftovers read as defaults.
     private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
@@ -55,34 +55,34 @@ struct BoardView: View {
         @Bindable var store = store
         // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
         // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
-        // The master panel sits in the room the selected canvas leaves on its trailing edge (trailing inset).
+        // The mate panel sits in the room the selected canvas leaves on its trailing edge (trailing inset).
         // Only the selected canvas makes room, so opening or closing it never changes the size the hidden
         // canvases are offered.
         canvases
             // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its own frame
-            // is too big; the card panel docks to this area (minus the master panel), clipped to the safe frame.
+            // is too big; the card panel docks to this area (minus the mate panel), clipped to the safe frame.
             .background {
                 Color.clear
-                    .padding(.trailing, masterInset)
+                    .padding(.trailing, mateInset)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.canvas"); panelLayout.canvas = $0 }
             }
-            .transaction(value: store.masterPanelOpen) { $0.animation = nil }
+            .transaction(value: store.matePanelOpen) { $0.animation = nil }
             .overlay(alignment: .trailing) {
-                if store.masterPanelOpen {
-                    MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
+                if store.matePanelOpen {
+                    MatePanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                         .frame(maxHeight: .infinity)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [boardID = board.id] w in
-                            Perf.hit("geo.masterWidth")
-                            masterRoom = MasterRoom(board: boardID, width: w)
+                            Perf.hit("geo.mateWidth")
+                            mateRoom = MateRoom(board: boardID, width: w)
                         }
                         .transition(.move(edge: .trailing))
                 }
             }
-            .task(id: store.masterPanelOpen) {
+            .task(id: store.matePanelOpen) {
                 // Closed: keep the room until the panel has slid out of it.
-                guard !store.masterPanelOpen, masterRoom != nil else { return }
-                try? await Task.sleep(for: Self.masterSlide)
-                if !Task.isCancelled, !store.masterPanelOpen { masterRoom = nil }
+                guard !store.matePanelOpen, mateRoom != nil else { return }
+                try? await Task.sleep(for: Self.mateSlide)
+                if !Task.isCancelled, !store.matePanelOpen { mateRoom = nil }
             }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
@@ -102,7 +102,7 @@ struct BoardView: View {
             if prPanelOpen { prPanelOpen = false }
             addRequest = nil
             // The new board's panel (open or not) is its own; a panel sliding out on the old one doesn't hold room.
-            if masterRoom?.board != board.id { masterRoom = nil }
+            if mateRoom?.board != board.id { mateRoom = nil }
         }
         .onChange(of: store.allBoardIDs) { _, ids in
             alive.prune(keeping: Set(ids))
@@ -142,10 +142,10 @@ struct BoardView: View {
                 BoardCanvasButton(board: board) { canvasSheetOpen = true }
                 Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
                     .help("New T3 Session on this board: pick a project, use skills with / (⌘N)")
-                Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
-                    Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
+                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
+                    Label("Mate", systemImage: board.mate == nil ? "sailboat" : "sailboat.fill")
                 }
-                .help("Talk to this board's master T3 thread (⌥⌘M)")
+                .help("Talk to this board's mate T3 thread (⌥⌘M)")
                 .keyboardShortcut("m", modifiers: [.command, .option])
                 Button { editingBoard = board } label: { Label("Board Settings", systemImage: "slider.horizontal.3") }
                     .help("Board settings (⇧⌘,)")
@@ -197,7 +197,7 @@ struct BoardView: View {
                 if let b = store.board(id) {
                     let active = id == board.id
                     let f = active ? currentFilter : BoardFilter(boardID: id)
-                    // Each canvas runs in its own view graph, so animations elsewhere (the master panel
+                    // Each canvas runs in its own view graph, so animations elsewhere (the mate panel
                     // sliding) don't tick the hidden canvases' attributes every frame.
                     IsolatedCanvasHost(active: active, content:
                         BoardCanvas(board: b, drag: drags.drag(for: id),
@@ -212,8 +212,8 @@ struct BoardView: View {
                             .environment(linear))
                     // Outside the hosting view, so the canvas takes its new size in the same layout pass as
                     // the panel, not whenever the hosted graph next updates.
-                    .padding(.trailing, active ? masterInset : 0)
-                    .animation(nil, value: masterInset)
+                    .padding(.trailing, active ? mateInset : 0)
+                    .animation(nil, value: mateInset)
                     .opacity(active ? 1 : 0)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
@@ -247,8 +247,8 @@ struct BoardView: View {
     }
 }
 
-/// The room a board's master panel takes beside it: the panel's measured width, divider included.
-private struct MasterRoom: Equatable {
+/// The room a board's mate panel takes beside it: the panel's measured width, divider included.
+private struct MateRoom: Equatable {
     var board: UUID
     var width: CGFloat
 }
@@ -360,13 +360,13 @@ struct BoardStatsBar: View {
                 Divider().frame(height: 14)
                 BoardCanvasChips(board: board)
             }
-            if board.master != nil {
+            if board.mate != nil {
                 Divider().frame(height: 14)
-                Button { withAnimation(Theme.springy) { store.masterPanelOpen.toggle() } } label: {
-                    MasterStatusLabel(board: board)
+                Button { withAnimation(Theme.springy) { store.matePanelOpen.toggle() } } label: {
+                    MateStatusLabel(board: board)
                 }
                 .buttonStyle(.plain)
-                .help("Open the master chat")
+                .help("Open the mate chat")
             }
         }
         // Every item keeps its natural width on one line; when the window is too narrow the
@@ -828,7 +828,7 @@ struct CardView: View, Equatable {
             Spacer(minLength: 0)
             if card.isHandsOff {
                 Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
-                    .help("Hands-off: you handle this card; the master leaves it alone")
+                    .help("Hands-off: you handle this card; the mate leaves it alone")
             }
             if card.agent != nil && !card.movesWithAgent && autoMove {
                 Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
@@ -1169,8 +1169,8 @@ struct CardMenu: View {
         }
         Divider()
         Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
-            var c = card; c.masterHandsOff = on ? true : nil; store.updateCard(c)
-        })) { Label("Master hands-off (I handle this)", systemImage: "hand.raised") }
+            var c = card; c.mateHandsOff = on ? true : nil; store.updateCard(c)
+        })) { Label("Mate hands-off (I handle this)", systemImage: "hand.raised") }
         if card.agent != nil {
             Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
                 Label("Auto-move with agent", systemImage: "arrow.right.circle")

@@ -1,18 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Live state of one master thread, shared by the chat panel and the status chip.
+/// Live state of one mate thread, shared by the chat panel and the status chip.
 ///
-/// The transcript comes from T3's turn items (see `MasterTranscript`), read incrementally; the thread's link
+/// The transcript comes from T3's turn items (see `MateTranscript`), read incrementally; the thread's link
 /// and PRs come from `t3 thread show`.
 @MainActor
 @Observable
-final class MasterChat {
-    private static var cache: [String: MasterChat] = [:]
+final class MateChat {
+    private static var cache: [String: MateChat] = [:]
 
-    static func forThread(_ id: String) -> MasterChat {
+    static func forThread(_ id: String) -> MateChat {
         if let c = cache[id] { return c }
-        let c = MasterChat(threadID: id)
+        let c = MateChat(threadID: id)
         cache[id] = c
         return c
     }
@@ -31,7 +31,7 @@ final class MasterChat {
     let threadID: String
     private(set) var snapshot: T3ThreadSnapshot?
     private(set) var items: [TranscriptItem] = []
-    private(set) var runState: MasterRunState = .idle
+    private(set) var runState: MateRunState = .idle
     private(set) var error: String?
     private(set) var loaded = false
     /// Messages being sent or waiting for the agent's next turn, shown as optimistic bubbles in send order.
@@ -76,8 +76,8 @@ final class MasterChat {
         do {
             let batch = try await reader.read()
             var copy = items
-            if MasterTranscript.merge(batch.rows, into: &copy) { items = copy }
-            let state = MasterTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
+            if MateTranscript.merge(batch.rows, into: &copy) { items = copy }
+            let state = MateTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
             if state != runState { runState = state }
             dropRecorded()
         } catch {
@@ -90,7 +90,7 @@ final class MasterChat {
 
     private func applyCLIMessages(_ messages: [T3Message]) {
         let mapped = messages.enumerated().map { i, m in
-            let (text, images) = m.isUser ? MasterTranscript.extractPathImages(m.text) : (m.text, [])
+            let (text, images) = m.isUser ? MateTranscript.extractPathImages(m.text) : (m.text, [])
             return TranscriptItem(id: "cli:\(i)", ordinal: i, status: .completed, streaming: false, updatedAt: "",
                                   kind: .message(isUser: m.isUser, text: text, images: images, fromAgent: false))
         }
@@ -117,7 +117,7 @@ final class MasterChat {
     /// Returns false when T3 refused it, so the caller can put the text back in the composer.
     @discardableResult
     func send(_ text: String, images: [ComposerImage]) async -> Bool {
-        let message = MasterAttachments.messageText(text, images: images)
+        let message = MateAttachments.messageText(text, images: images)
         guard !message.isEmpty else { return false }
         let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
@@ -158,21 +158,21 @@ extension TranscriptItem {
 }
 
 /// Small status shown in the board's stats bar.
-struct MasterStatusLabel: View {
+struct MateStatusLabel: View {
     var board: Board
 
     var body: some View {
-        if let m = board.master {
-            let chat = MasterChat.forThread(m.threadID)
+        if let m = board.mate {
+            let chat = MateChat.forThread(m.threadID)
             HStack(spacing: 5) {
-                Image(systemName: "crown.fill").foregroundStyle(Theme.amber)
+                Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
                 if chat.needsInput {
-                    Text("Master needs you").fontWeight(.semibold).foregroundStyle(Theme.amber)
+                    Text("Mate needs you").fontWeight(.semibold).foregroundStyle(Theme.amber)
                 } else if chat.isActive {
                     Spinner(color: Theme.amber, size: 9)
-                    Text("Master working").foregroundStyle(Theme.text)
+                    Text("Mate working").foregroundStyle(Theme.text)
                 } else {
-                    Text("Master").foregroundStyle(Theme.textDim)
+                    Text("Mate").foregroundStyle(Theme.textDim)
                     if let s = chat.status, s != .unknown, s != .idle, s != .completed {
                         Text(s.rawValue).foregroundStyle(s.isFinishedBadly ? Theme.red : Theme.textFaint)
                     }
@@ -190,28 +190,28 @@ struct MasterStatusLabel: View {
     }
 }
 
-/// The master panel with its leading divider, which drags to resize it. Its own view, so a drag
+/// The mate panel with its leading divider, which drags to resize it. Its own view, so a drag
 /// re-evaluates only this (and the board's room for it), not the board's canvas. The width is the board's own.
-struct MasterPanelColumn: View {
+struct MatePanelColumn: View {
     @Environment(AppStore.self) private var store
     var board: Board
     @Binding var editingBoard: Board?
     var layout: CardPanelLayout
 
-    private static let size = PanelWidth.master
+    private static let size = PanelWidth.mate
     /// The width while the divider is dragged; saved as the board's width when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?
 
     /// Capped by the board area (canvas plus this panel), so a width saved in a bigger window still fits.
     private var width: CGFloat {
-        liveWidth ?? Self.size.clamp(store.masterPanelWidth(for: board.id), available: layout.safe.width)
+        liveWidth ?? Self.size.clamp(store.matePanelWidth(for: board.id), available: layout.safe.width)
     }
 
     var body: some View {
         HStack(spacing: 0) {
             Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
-            MasterPanel(board: board, editingBoard: $editingBoard)
+            MatePanel(board: board, editingBoard: $editingBoard)
                 .id(board.id)
                 .frame(width: width)
         }
@@ -234,14 +234,14 @@ struct MasterPanelColumn: View {
                                                       available: layout.safe.width)
                     }
                     .onEnded { _ in
-                        if let w = liveWidth { store.setMasterPanelWidth(w, for: board.id) }
+                        if let w = liveWidth { store.setMatePanelWidth(w, for: board.id) }
                         liveWidth = nil
                         dragStartWidth = nil
                     })
     }
 }
 
-struct MasterPanel: View {
+struct MatePanel: View {
     @Environment(AppStore.self) private var store
     var board: Board
     @Binding var editingBoard: Board?
@@ -251,24 +251,24 @@ struct MasterPanel: View {
     @State private var startingMinion = false
     /// The board's saved tab; Minion reads as Chat while the board has no minion.
     private var tab: Tab {
-        let saved = store.masterPanel(for: board.id).tab
+        let saved = store.matePanel(for: board.id).tab
         return saved == .minion && board.minion == nil ? .chat : saved
     }
     private var tabBinding: Binding<Tab> {
-        Binding(get: { tab }, set: { t in store.updateMasterPanel(for: board.id) { $0.tab = t } })
+        Binding(get: { tab }, set: { t in store.updateMatePanel(for: board.id) { $0.tab = t } })
     }
     private var tabs: [Tab] { board.minion == nil ? [.chat, .canvas] : [.chat, .minion, .canvas] }
 
-    typealias Tab = MasterPanelTab
+    typealias Tab = MatePanelTab
 
     private func showCanvas() {
-        withAnimation(Theme.snappy) { store.updateMasterPanel(for: board.id) { $0.tab = .canvas } }
+        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if board.master != nil {
+            if board.mate != nil {
                 Picker("", selection: tabBinding) {
                     ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -276,23 +276,23 @@ struct MasterPanel: View {
                 .padding(.horizontal, 12).padding(.bottom, 8)
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            if let m = board.master {
+            if let m = board.mate {
                 // The chat stays built under the canvas, so a half-typed message survives a tab switch.
                 ZStack {
-                    MasterConversation(board: board, chat: MasterChat.forThread(m.threadID),
+                    MateConversation(board: board, chat: MateChat.forThread(m.threadID),
                                        openCanvas: showCanvas)
                         .id(m.threadID)
                         .opacity(tab == .chat ? 1 : 0)
                         .allowsHitTesting(tab == .chat)
                     if let minion = board.minion {
-                        MasterConversation(board: board, chat: MasterChat.forThread(minion.threadID),
+                        MateConversation(board: board, chat: MateChat.forThread(minion.threadID),
                                            openCanvas: showCanvas,
                                            who: "minion")
                             .id(minion.threadID)
                             .opacity(tab == .minion ? 1 : 0)
                             .allowsHitTesting(tab == .minion)
                     }
-                    if tab == .canvas { MasterCanvasSurface(board: board).background(Theme.column) }
+                    if tab == .canvas { MateCanvasSurface(board: board).background(Theme.column) }
                 }
             } else {
                 emptyState
@@ -301,7 +301,7 @@ struct MasterPanel: View {
         .background(Theme.column)
         .sheet(isPresented: $pickingThread) {
             ThreadPicker(board: board) { t in
-                store.setMaster(MasterLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
+                store.setMate(MateLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
             }
         }
     }
@@ -310,40 +310,40 @@ struct MasterPanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "crown.fill").foregroundStyle(Theme.amber)
-            Text("Master").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            if let m = board.master {
-                MasterStatusChip(chat: MasterChat.forThread(m.threadID))
+            Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
+            Text("Mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            if let m = board.mate {
+                MateStatusChip(chat: MateChat.forThread(m.threadID))
             }
             if let minion = board.minion {
                 HStack(spacing: 4) {
                     Text("🤖").font(.system(size: 10))
-                    MasterStatusChip(chat: MasterChat.forThread(minion.threadID))
+                    MateStatusChip(chat: MateChat.forThread(minion.threadID))
                 }
                 .help("The minion runs the board day to day and gets every board event")
             }
             Spacer()
-            if let m = board.master {
-                let chat = MasterChat.forThread(m.threadID)
+            if let m = board.mate {
+                let chat = MateChat.forThread(m.threadID)
                 Button("Open in T3") { T3Client.open(link: chat.snapshot?.link ?? m.link) }
                     .buttonStyle(CardButtonStyle())
                     .disabled((chat.snapshot?.link ?? m.link) == nil)
                 Menu {
                     Button("Use Another Thread…") { pickingThread = true }
-                    Button("Start New Master Session") { Task { await startMaster() } }
+                    Button("Start New Mate Session") { Task { await startMate() } }
                         .disabled(board.t3 == nil)
                     Divider()
                     if board.minion == nil {
-                        Button("Start Minion (runs the board for the master)") { Task { await startMinion() } }
+                        Button("Start Minion (runs the board for the mate)") { Task { await startMinion() } }
                             .disabled(board.t3 == nil || startingMinion)
                     } else {
                         Button("Open Minion in T3") {
-                            let chat = MasterChat.forThread(board.minion!.threadID)
+                            let chat = MateChat.forThread(board.minion!.threadID)
                             T3Client.open(link: chat.snapshot?.link ?? board.minion?.link)
                         }
                         Button("Remove Minion") {
                             store.setMinion(nil, for: board.id)
-                            store.updateMasterPanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
+                            store.updateMatePanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
                         }
                     }
                     Divider()
@@ -352,7 +352,7 @@ struct MasterPanel: View {
                         NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
                     }
                     Divider()
-                    Button("Remove Master", role: .destructive) { store.setMaster(nil, for: board.id) }
+                    Button("Remove Mate", role: .destructive) { store.setMate(nil, for: board.id) }
                 } label: {
                     Image(systemName: "ellipsis.circle").foregroundStyle(Theme.textDim)
                 }
@@ -360,7 +360,7 @@ struct MasterPanel: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            Button { withAnimation(Theme.springy) { store.updateMasterPanel(for: board.id) { $0.isOpen = false } } } label: {
+            Button { withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = false } } } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
@@ -370,31 +370,31 @@ struct MasterPanel: View {
         .padding(.vertical, 9)
     }
 
-    // MARK: No master yet
+    // MARK: No mate yet
 
     @ViewBuilder
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "crown").font(.system(size: 30)).foregroundStyle(Theme.amber.opacity(0.8))
-            Text("No master for this board").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+            Image(systemName: "sailboat").font(.system(size: 30)).foregroundStyle(Theme.amber.opacity(0.8))
+            Text("No mate for this board").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
             if board.t3 == nil {
-                Text("A master is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
+                Text("A mate is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                      + "Link the board to a T3 Code project first.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
                 Button("Board Settings…") { editingBoard = board }
                     .buttonStyle(CardButtonStyle(prominent: true))
             } else {
-                Text("Start two T3 Code threads in \(board.t3!.projectTitle): a master you talk to, and a minion that "
+                Text("Start two T3 Code threads in \(board.t3!.projectTitle): a mate you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
-                     + "brings the master only what needs you.")
+                     + "brings the mate only what needs you.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
                 Button {
-                    Task { await startMaster() }
+                    Task { await startMate() }
                 } label: {
                     HStack(spacing: 6) {
                         if starting { Spinner(color: .white, size: 10) } else { Image(systemName: "sparkles") }
-                        Text(starting ? "Starting…" : "Start master session")
+                        Text(starting ? "Starting…" : "Start mate session")
                     }
                 }
                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
@@ -418,20 +418,20 @@ struct MasterPanel: View {
         startError = nil
         defer { startingMinion = false }
         do {
-            _ = try await MasterSession.startMinion(boardID: board.id, store: store)
+            _ = try await MateSession.startMinion(boardID: board.id, store: store)
         } catch {
             store.notice = "Couldn't start the minion: " + error.localizedDescription
         }
     }
 
-    private func startMaster() async {
+    private func startMate() async {
         starting = true
         startError = nil
         defer { starting = false }
         do {
-            let started = try await MasterSession.startWithMinion(boardID: board.id, store: store)
+            let started = try await MateSession.startWithMinion(boardID: board.id, store: store)
             if let e = started.minionError {
-                store.notice = "Started the master without a minion. Couldn't start the minion: " + e.localizedDescription
+                store.notice = "Started the mate without a minion. Couldn't start the minion: " + e.localizedDescription
             }
         } catch {
             startError = error.localizedDescription
@@ -439,8 +439,8 @@ struct MasterPanel: View {
     }
 }
 
-struct MasterStatusChip: View {
-    var chat: MasterChat
+struct MateStatusChip: View {
+    var chat: MateChat
 
     var body: some View {
         HStack(spacing: 4) {
@@ -461,13 +461,13 @@ struct MasterStatusChip: View {
 
 // MARK: Conversation
 
-struct MasterConversation: View {
+struct MateConversation: View {
     var board: Board
-    var chat: MasterChat
+    var chat: MateChat
     /// Shows the panel's Canvas tab.
     var openCanvas: () -> Void = {}
-    /// Who the composer talks to ("master" or "minion").
-    var who = "master"
+    /// Who the composer talks to ("mate" or "minion").
+    var who = "mate"
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var draft = ""
@@ -499,7 +499,7 @@ struct MasterConversation: View {
                     .background(Theme.amber.opacity(0.08))
             }
             RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count)
-            if who == "master", InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0) {
+            if who == "mate", InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0) {
                 InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox,
                           maxHeight: panelHeight * 0.45)
                     .equatable()
@@ -537,9 +537,9 @@ struct MasterConversation: View {
         .task(id: "cli-" + chat.threadID) {
             while !Task.isCancelled {
                 await chat.refresh()
-                if let link = chat.snapshot?.link, let m = store.board(board.id)?.master,
+                if let link = chat.snapshot?.link, let m = store.board(board.id)?.mate,
                    m.threadID == chat.threadID, m.link != link {
-                    store.setMaster(MasterLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: board.id)
+                    store.setMate(MateLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: board.id)
                 }
                 try? await Task.sleep(for: .seconds(chat.isActive ? 5 : 15))
             }
@@ -655,16 +655,16 @@ struct MasterConversation: View {
 
     private func copyDebug() {
         let board = board, items = chat.items
-        let masterID = board.master?.threadID, minionID = board.minion?.threadID
+        let mateID = board.mate?.threadID, minionID = board.minion?.threadID
         let digest = agents.digestDebug(boardID: board.id)
         let reachable = agents.t3Reachable, can = agents.canMessageThreads()
         Task {
             let (m, n) = await Task.detached {
-                (masterID.flatMap { InboxActions.latestRun(threadID: $0) }, minionID.flatMap { InboxActions.latestRun(threadID: $0) })
+                (mateID.flatMap { InboxActions.latestRun(threadID: $0) }, minionID.flatMap { InboxActions.latestRun(threadID: $0) })
             }.value
-            let text = MasterDebug.report(board: board, chatItems: items, context: .init(
+            let text = MateDebug.report(board: board, chatItems: items, context: .init(
                 now: .now, t3Reachable: reachable, canMessage: can, lastDigestCheck: digest.check,
-                lastDigestAttempt: digest.attempt, masterRun: m, minionRun: n))
+                lastDigestAttempt: digest.attempt, mateRun: m, minionRun: n))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copiedDebug = true
@@ -760,7 +760,7 @@ struct MasterConversation: View {
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
         guard mentionOpen else {
             guard key == .escape else { return false }
-            withAnimation(Theme.springy) { store.masterPanelOpen = false }
+            withAnimation(Theme.springy) { store.matePanelOpen = false }
             return true
         }
         switch key {
@@ -830,7 +830,7 @@ struct MasterConversation: View {
 
     private func remove(_ img: ComposerImage) {
         images.removeAll { $0.id == img.id }
-        MasterAttachments.discard(img)
+        MateAttachments.discard(img)
     }
 
     private func pickImages() {
@@ -840,7 +840,7 @@ struct MasterConversation: View {
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
         guard panel.runModal() == .OK else { return }
-        images += panel.urls.compactMap(MasterAttachments.copy(file:))
+        images += panel.urls.compactMap(MateAttachments.copy(file:))
         focusRequest += 1
     }
 
@@ -850,9 +850,9 @@ struct MasterConversation: View {
             if p.canLoadObject(ofClass: URL.self) {
                 handled = true
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL, MasterAttachments.isImageFile(url) else { return }
+                    guard let url, url.isFileURL, MateAttachments.isImageFile(url) else { return }
                     Task { @MainActor in
-                        if let img = MasterAttachments.copy(file: url) { images.append(img) }
+                        if let img = MateAttachments.copy(file: url) { images.append(img) }
                     }
                 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -860,7 +860,7 @@ struct MasterConversation: View {
                 p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                     guard let data, let ns = NSImage(data: data) else { return }
                     Task { @MainActor in
-                        if let img = MasterAttachments.save(image: ns) { images.append(img) }
+                        if let img = MateAttachments.save(image: ns) { images.append(img) }
                     }
                 }
             }
@@ -869,9 +869,9 @@ struct MasterConversation: View {
     }
 }
 
-/// The overall state of the master's latest run, shown above the composer.
+/// The overall state of the mate's latest run, shown above the composer.
 struct RunStateBar: View {
-    var state: MasterRunState
+    var state: MateRunState
     var sending: Bool
     var queued = 0
 
@@ -920,7 +920,7 @@ struct ThreadPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Use an existing T3 thread as master").font(.headline)
+            Text("Use an existing T3 thread as mate").font(.headline)
             if let t3 = board.t3 {
                 Text("Threads in \(t3.projectTitle), newest first.").font(.caption).foregroundStyle(.secondary)
             }
@@ -997,7 +997,7 @@ struct InlineCanvasCard: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            MasterCanvasSurface(board: board, preferredID: canvasID, showsPicker: false)
+            MateCanvasSurface(board: board, preferredID: canvasID, showsPicker: false)
                 .frame(height: tall ? 640 : 340)
         }
         .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))

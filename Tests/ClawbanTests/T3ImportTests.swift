@@ -132,10 +132,10 @@ final class T3ImportTests: XCTestCase {
 
     // MARK: Rows
 
-    func testRowsHideMastersAndSubThreadsAndMarkThreadsOnCards() throws {
+    func testRowsHideMatesAndSubThreadsAndMarkThreadsOnCards() throws {
         let store = AppStore(fileURL: fileURL)
         let board = projectBoard(store)
-        store.setMaster(MasterLink(threadID: "master-1"), for: board.id)
+        store.setMate(MateLink(threadID: "mate-1"), for: board.id)
         var onCard = try XCTUnwrap(store.addCard(title: "Existing", boardID: board.id,
                                                  columnID: board.column(for: .todo)!.id))
         onCard.agent = CardAgent(threadID: "mcp:taken-1")
@@ -148,14 +148,14 @@ final class T3ImportTests: XCTestCase {
 
         let threads = [
             thread("taken-1", updated: 10),            // on a card under its mcp: id
-            thread("mcp:master-1", updated: 50),       // the board's master
+            thread("mcp:mate-1", updated: 50),       // the board's mate
             thread("free-1", updated: 30),
             thread("child-1", updated: 40, parent: "free-1"),
             thread("freed-1", updated: 20),            // its card is being deleted, so it's free again
             thread("other", updated: 5, project: "elsewhere"),
         ]
         let rows = T3Import.rows(threads: threads, projects: [project], data: store.data)
-        XCTAssertEqual(rows.map(\.id), ["free-1", "freed-1", "taken-1", "other"], "Newest first, masters and sub-threads hidden")
+        XCTAssertEqual(rows.map(\.id), ["free-1", "freed-1", "taken-1", "other"], "Newest first, mates and sub-threads hidden")
         XCTAssertEqual(rows.first { $0.id == "taken-1" }?.onCard, T3Import.OnCard(cardID: onCard.id, board: "Trailhead"))
         XCTAssertNil(rows.first { $0.id == "free-1" }?.onCard)
         XCTAssertNil(rows.first { $0.id == "freed-1" }?.onCard)
@@ -203,7 +203,7 @@ final class T3ImportTests: XCTestCase {
         XCTAssertEqual(saved.title, "Fix login", "The 🦞 mark isn't part of the card title")
         XCTAssertEqual(saved.columnID, board.column(for: .review)?.id)
         XCTAssertEqual(saved.t3?.projectID, "proj-1")
-        XCTAssertEqual(saved.masterHandsOff, true)
+        XCTAssertEqual(saved.mateHandsOff, true)
         XCTAssertEqual(saved.titleFollowsThread, true)
         XCTAssertTrue(saved.notes.contains("https://app.t3.codes/threads/mcp:abc-1"), saved.notes)
         XCTAssertTrue(saved.notes.hasPrefix("Imported from T3"))
@@ -221,12 +221,12 @@ final class T3ImportTests: XCTestCase {
         XCTAssertEqual(store.card(running.id)?.title, "Untitled T3 session")
     }
 
-    func testImportRefusesMastersAndClaimedThreads() throws {
+    func testImportRefusesMatesAndClaimedThreads() throws {
         let store = AppStore(fileURL: fileURL)
         let board = projectBoard(store)
-        store.setMaster(MasterLink(threadID: "mcp:master-1"), for: board.id)
-        XCTAssertThrowsError(try store.importT3Thread(thread("master-1"), t3: link, boardID: board.id)) {
-            XCTAssertTrue($0.localizedDescription.contains("master"), $0.localizedDescription)
+        store.setMate(MateLink(threadID: "mcp:mate-1"), for: board.id)
+        XCTAssertThrowsError(try store.importT3Thread(thread("mate-1"), t3: link, boardID: board.id)) {
+            XCTAssertTrue($0.localizedDescription.contains("mate"), $0.localizedDescription)
         }
         _ = try store.importT3Thread(thread("abc-1"), t3: link, boardID: board.id)
         XCTAssertThrowsError(try store.importT3Thread(thread("mcp:abc-1"), t3: link, boardID: board.id)) {
@@ -272,7 +272,7 @@ final class T3ImportTests: XCTestCase {
         XCTAssertEqual(card.columnID, board.column(for: .inProgress)?.id)
         XCTAssertEqual(card.t3?.projectID, "proj-1")
         XCTAssertEqual(card.t3?.baseBranch, "main")
-        XCTAssertEqual(card.masterHandsOff, true)
+        XCTAssertEqual(card.mateHandsOff, true)
         XCTAssertNil(card.agent?.titlePrefixed)
         XCTAssertEqual((res.data as? [String: Any])?["thread_id"] as? String, "mcp:abc-1")
         XCTAssertTrue(res.text.contains("clawban://card/\(card.id.uuidString)"), res.text)
@@ -283,14 +283,14 @@ final class T3ImportTests: XCTestCase {
         XCTAssertTrue(column.text.contains("No T3 thread"), column.text)
     }
 
-    func testMCPRefusesThreadOnCardAndMaster() async throws {
+    func testMCPRefusesThreadOnCardAndMate() async throws {
         let store = AppStore(fileURL: fileURL)
         let board = projectBoard(store, name: "Plan")
-        store.setMaster(MasterLink(threadID: "master-1"), for: board.id)
-        let r = router(store, threads: [thread("abc-1"), thread("master-1")])
+        store.setMate(MateLink(threadID: "mate-1"), for: board.id)
+        let r = router(store, threads: [thread("abc-1"), thread("mate-1")])
         final class Counter { var n = 0 }
         let counter = Counter()
-        let threads = [thread("abc-1"), thread("master-1")]
+        let threads = [thread("abc-1"), thread("mate-1")]
         r.t3Threads = { _ in counter.n += 1; return T3ThreadListing(threads: threads) }
 
         let first = await r.call(name: "clawban_import_t3_thread", arguments: ["thread": "abc-1", "board": "plan"],
@@ -303,10 +303,10 @@ final class T3ImportTests: XCTestCase {
         XCTAssertTrue(again.isError)
         XCTAssertTrue(again.text.contains("already on board \"Plan\""), again.text)
 
-        let master = await r.call(name: "clawban_import_t3_thread", arguments: ["thread": "master-1", "board": "plan"],
+        let mate = await r.call(name: "clawban_import_t3_thread", arguments: ["thread": "mate-1", "board": "plan"],
                                   context: ToolContext())
-        XCTAssertTrue(master.isError)
-        XCTAssertTrue(master.text.contains("master"), master.text)
+        XCTAssertTrue(mate.isError)
+        XCTAssertTrue(mate.text.contains("mate"), mate.text)
         XCTAssertEqual(counter.n, 1, "Refusals don't list T3")
         XCTAssertEqual(store.cards(in: board.id).count, 1)
 

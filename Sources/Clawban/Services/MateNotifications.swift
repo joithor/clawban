@@ -1,7 +1,7 @@
 import Foundation
 
-/// A card agent change the board's master thread should hear about.
-enum MasterEvent: Hashable {
+/// A card agent change the board's mate thread should hear about.
+enum MateEvent: Hashable {
     case needsInput(lastMessage: String?)
     /// The user answered the agent's question in T3; the text is their reply when it could be read.
     case answered(String?)
@@ -13,11 +13,11 @@ enum MasterEvent: Hashable {
     case failed(message: String, fix: String)
     /// A PR's checks went green and it's open and ready for someone to review. Sent from the PR cache, not by `observe`.
     case prReady(PullRequestRef, title: String?)
-    /// A PR's checks started failing. Told to the master only. Sent from the PR cache, not by `observe`.
+    /// A PR's checks started failing. Told to the mate only. Sent from the PR cache, not by `observe`.
     case prChecksFailing(PullRequestRef, title: String?)
     /// GitHub reports a review or queue change on a PR its agent isn't watching. Sent from the PR cache.
     case prChanged(PullRequestRef, title: String?, PRChange)
-    /// The user messaged the card's agent themselves, not through the master or minion (`via`: "T3", "Clawban").
+    /// The user messaged the card's agent themselves, not through the mate or minion (`via`: "T3", "Clawban").
     case userMessaged(String, via: String)
 }
 
@@ -51,7 +51,7 @@ struct PRChangeSet: Equatable {
     var changes: [PRChange] = []
 }
 
-/// What a change in a PR's GitHub details means for the card's agent and its master.
+/// What a change in a PR's GitHub details means for the card's agent and its mate.
 enum PRTransition: Equatable {
     case ready, checksFailing
 
@@ -71,7 +71,7 @@ enum PRTransition: Equatable {
     }
 }
 
-/// Decides which agent changes notify the master. Pure state: no I/O, so it is unit-tested directly.
+/// Decides which agent changes notify the mate. Pure state: no I/O, so it is unit-tested directly.
 ///
 /// - The first time a card is seen (the first poll after launch, or a new thread on the card) only records
 ///   a baseline, so state that already existed is never reported.
@@ -79,7 +79,7 @@ enum PRTransition: Equatable {
 ///   watching its PR); that work ending later isn't reported again. "PR opened" waits for that work to end.
 /// - Each card + transition is reported once, keyed by the thread, the kind of change, and the PR number or
 ///   the agent's last message (so a second question or a follow-up run is new, a repeat of the same one isn't).
-struct MasterNotifications {
+struct MateNotifications {
     private(set) var lastSeen: [UUID: CardAgent] = [:]
     private(set) var sent: Set<String> = []
     /// PRs opened while the agent was still holding for background work, reported once it ends (by PR number).
@@ -102,14 +102,14 @@ struct MasterNotifications {
     }
 
     /// Feed the latest agent state for a card; returns the events to report (often none).
-    mutating func observe(cardID: UUID, agent new: CardAgent) -> [MasterEvent] {
+    mutating func observe(cardID: UUID, agent new: CardAgent) -> [MateEvent] {
         defer { lastSeen[cardID] = new }
         guard let old = lastSeen[cardID], old.threadID == new.threadID else {
             heldOpened[cardID] = nil
             return []
         }
 
-        var candidates: [(MasterEvent, String)] = []
+        var candidates: [(MateEvent, String)] = []
         let key = { (kind: String, detail: String) in "\(cardID)|\(new.threadID)|\(kind)|\(detail)" }
         let msg = new.lastMessage ?? ""
 
@@ -144,7 +144,7 @@ struct MasterNotifications {
             candidates.append((.completed(lastMessage: new.lastMessage), key("completed", String(msg.hashValue))))
         }
 
-        var events: [MasterEvent] = []
+        var events: [MateEvent] = []
         for (event, k) in candidates where !sent.contains(k) {
             sent.insert(k)
             events.append(event)
@@ -165,7 +165,7 @@ struct MasterNotifications {
         title.flatMap { $0.isEmpty ? nil : " \"\(oneLine($0, limit: 100))\"" } ?? ""
     }
 
-    static func describe(_ event: MasterEvent) -> String {
+    static func describe(_ event: MateEvent) -> String {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
         case .needsInput(let m):
@@ -214,15 +214,15 @@ struct MasterNotifications {
     }
 
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
-    static func line(for card: Card, _ event: MasterEvent) -> String {
+    static func line(for card: Card, _ event: MateEvent) -> String {
         let id = card.linearIssue.map { "\($0.identifier) " } ?? ""
         return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
     }
 
-    /// The thread to message about this card's agent: the board's minion when it has one, else its master. Nil when
+    /// The thread to message about this card's agent: the board's minion when it has one, else its mate. Nil when
     /// there is neither, notifications are off, the board is completed, the agent is one of them, or the card is hands-off.
-    static func masterThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
-        guard !card.isHandsOff, let board, board.notifiesMaster, !board.isCompleted,
+    static func mateThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
+        guard !card.isHandsOff, let board, board.notifiesMate, !board.isCompleted,
               let target = board.eventsThreadID, !board.isCoordinator(agent.threadID) else { return nil }
         return target
     }
@@ -238,16 +238,16 @@ struct MasterNotifications {
     }
 
     /// The macOS notifications for one look at a card's agent (`observe`'s events), for every card: hands-off only
-    /// keeps the master out, never the user. At most one says the run ended:
+    /// keeps the mate out, never the user. At most one says the run ended:
     /// - a PR merged: "PR #N merged" (and nothing else about the run ending);
     /// - else the run ended: "Agent opened a PR" if a PR is open, "Your turn" if it handed the work back without
     ///   one (`finishedAwaitingUser`), else "Agent finished". A PR opened mid-run is told here, not on its own.
     /// Plus "Agent needs your input" and "Agent failed". Runs cancelled, interrupted or rolled back (usually by the
     /// user) and deleted threads aren't notified.
-    static func userNotifications(for events: [MasterEvent], agent: CardAgent)
+    static func userNotifications(for events: [MateEvent], agent: CardAgent)
         -> [(title: String, id: String, detail: String?)] {
         // Only an explicit request for the user's input interrupts them. Finished runs, merged PRs, opened PRs and
-        // failures stay on the board (and go to the master).
+        // failures stay on the board (and go to the mate).
         var out: [(title: String, id: String, detail: String?)] = []
         for event in events {
             // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
@@ -266,7 +266,7 @@ struct MasterNotifications {
     static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback, never to answer an agent's question to the user. "
         + "Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
 
-    /// How a master should work, repeated in every `clawban_board_status` so masters started before it was added follow it too.
+    /// How a mate should work, repeated in every `clawban_board_status` so mates started before it was added follow it too.
     static let operatingReminder = "How to work: you are the user's minion. Act on your own for clear, reversible things "
         + "(plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what "
         + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question, "
@@ -280,12 +280,12 @@ struct MasterNotifications {
     /// `operatingReminder` for a minion: it runs the board and reaches the user through their Inbox.
     static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
         + "[Clawban] event, plan and tighten cards, start and steer agents, keep the canvas current. You don't talk to "
-        + "the user: when they need to know, decide or do something, put it in their Inbox with clawban_tell_master, one "
+        + "the user: when they need to know, decide or do something, put it in their Inbox with clawban_tell_mate, one "
         + "item per decision (kind, a one-line summary, card, options and your pick; fyi only when really worth knowing). "
-        + "Their answers arrive as [User] Re: … messages: act on them, and on the master's [Master] messages."
+        + "Their answers arrive as [User] Re: … messages: act on them, and on the mate's [Mate] messages."
 
-    /// `operatingReminder` for a master that has a minion: it talks with the user and leaves the board to the minion.
-    static let masterWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
+    /// `operatingReminder` for a mate that has a minion: it talks with the user and leaves the board to the minion.
+    static let mateWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
         + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. The minion "
         + "puts what the user needs into their Inbox, so keep your chat on what the user is discussing. For a [Clawban] "
         + "Inbox digest, tell the user briefly what's waiting; for an [Inbox] message, help them decide, then "
@@ -296,7 +296,7 @@ struct MasterNotifications {
 
     static func reminder(board: Board, caller: String?) -> String {
         guard board.minion != nil else { return operatingReminder }
-        return caller != nil && caller == board.minion?.threadID ? minionReminder : masterWithMinionReminder
+        return caller != nil && caller == board.minion?.threadID ? minionReminder : mateWithMinionReminder
     }
 
     static func message(lines: [String]) -> String {

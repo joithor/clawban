@@ -43,7 +43,7 @@ final class SketchRendererTests: XCTestCase {
         XCTAssertTrue(SketchRenderer.wrap("one two three four five six", 7, 2)[1].hasSuffix("…"))
     }
 
-    func testSketchToolPublishesACanvasAndTellMasterTakesASketch() async throws {
+    func testSketchToolPublishesACanvasAndTellMateTakesASketch() async throws {
         // The renderer output is what both tools hand on; a flow with unknown edge ends and dupes still renders.
         let h = try SketchRenderer.html(["blocks": [["type": "flow", "nodes": [["id": "x", "label": "X"], ["id": "x", "label": "dup"]],
                                                     "edges": [["from": "x", "to": "nope"]]]]])

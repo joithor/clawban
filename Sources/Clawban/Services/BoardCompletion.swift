@@ -11,7 +11,7 @@ enum BoardCompletion {
     }
 
     struct Plan: Equatable {
-        /// The board's master and minion threads, settled whatever they're doing.
+        /// The board's mate and minion threads, settled whatever they're doing.
         var coordinatorThreads: [String] = []
         /// Cards whose finished agent thread gets settled.
         var cardIDs: [UUID] = []
@@ -45,7 +45,7 @@ enum BoardCompletion {
         if plan.settleCount > 0 {
             var what: [String] = []
             if !plan.coordinatorThreads.isEmpty {
-                what.append(plan.coordinatorThreads.count == 1 ? "the master" : "the master and minion")
+                what.append(plan.coordinatorThreads.count == 1 ? "the mate" : "the mate and minion")
             }
             if !plan.cardIDs.isEmpty { what.append("\(plan.cardIDs.count) finished agent\(plan.cardIDs.count == 1 ? "" : "s")") }
             parts.append("Settles \(plan.settleCount) T3 thread\(plan.settleCount == 1 ? "" : "s") (\(what.joined(separator: " and "))).")
@@ -55,7 +55,7 @@ enum BoardCompletion {
         if plan.skipped > 0 {
             parts.append("Skips \(plan.skipped) agent\(plan.skipped == 1 ? "" : "s") still running, waiting on you, failed, or with an open PR.")
         }
-        parts.append("The board's master and minion get no more updates until you reopen it. Cards stay editable.")
+        parts.append("The board's mate and minion get no more updates until you reopen it. Cards stay editable.")
         return parts.joined(separator: " ")
     }
 }

@@ -107,7 +107,7 @@ enum NotificationStatusText {
                 return "Notifications are allowed but don't show on screen. Pick Banners or Alerts for Clawban in "
                     + "System Settings → Notifications."
             }
-            return "Clawban notifies when an agent needs input and when a PR is green and ready for review. Your masters can also notify you with a question. Reinstalling the app "
+            return "Clawban notifies when an agent needs input and when a PR is green and ready for review. Your mates can also notify you with a question. Reinstalling the app "
                 + "can reset this permission."
         }
     }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The master chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
+/// The mate chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
 /// left alone, and pasted or dropped images become attachments.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
@@ -176,8 +176,8 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         func images(from pb: NSPasteboard) -> Bool {
-            guard MasterAttachments.canRead(pb) else { return false }
-            let imgs = MasterAttachments.save(from: pb)
+            guard MateAttachments.canRead(pb) else { return false }
+            let imgs = MateAttachments.save(from: pb)
             guard !imgs.isEmpty else { return false }
             parent.onImages(imgs)
             return true
@@ -206,11 +206,11 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        MasterAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        MateAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        MasterAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+        MateAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

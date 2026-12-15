@@ -1,7 +1,7 @@
 import Foundation
 
-/// Something a board's minion brought to the user with `clawban_tell_master`: a decision, an action or an FYI.
-/// Open items wait in the master panel's inbox tray until the user answers or dismisses them.
+/// Something a board's minion brought to the user with `clawban_tell_mate`: a decision, an action or an FYI.
+/// Open items wait in the mate panel's inbox tray until the user answers or dismisses them.
 struct InboxItem: Codable, Identifiable, Hashable {
     enum Kind: String, Codable, CaseIterable {
         case decision, action, fyi
@@ -32,7 +32,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         var detail: String?
     }
 
-    /// A short id the master can pass to `clawban_inbox_resolve`.
+    /// A short id the mate can pass to `clawban_inbox_resolve`.
     var id: String = InboxItem.newID()
     var kind: Kind
     /// One line.
@@ -50,12 +50,12 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var resolvedAt: Date?
     /// What happened: the answer, or "Dismissed".
     var resolution: String?
-    /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the master.
+    /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the mate.
     var digestedAt: Date?
-    /// When the user was notified about it (decisions and actions only, and only if the master didn't settle it).
+    /// When the user was notified about it (decisions and actions only, and only if the mate didn't settle it).
     var notifiedAt: Date?
-    /// When the user took it to the master to talk through (or the master raised it with them in chat). While set the
-    /// item is still open, but the master has it: it leaves the user's count and notifications until it's resolved.
+    /// When the user took it to the mate to talk through (or the mate raised it with them in chat). While set the
+    /// item is still open, but the mate has it: it leaves the user's count and notifications until it's resolved.
     var discussedAt: Date?
 
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
@@ -74,7 +74,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var displaySummary: String { InboxActions.stripKindTag(summary) }
 
     var isOpen: Bool { resolvedAt == nil }
-    /// Open, and being talked through with the master.
+    /// Open, and being talked through with the mate.
     var isHeld: Bool { resolvedAt == nil && discussedAt != nil }
     var choices: [Option] { options ?? [] }
 

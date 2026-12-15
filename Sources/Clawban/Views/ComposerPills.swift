@@ -1,7 +1,7 @@
 import AppKit
 
 /// Card mentions in the composer: the draft stays plain markdown (`[PLA-1 Title](clawban://card/<id>)`, what the
-/// master receives), but the text view shows each link as one rounded pill, a single attachment character.
+/// mate receives), but the text view shows each link as one rounded pill, a single attachment character.
 enum ComposerPills {
     /// Matches the link `CardMentions.reference(for:)` writes.
     static let linkPattern = try! NSRegularExpression(

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Import T3 Session: pick a thread the user started in T3 Code and add it to the board as a hands-off card that
-/// tracks it. Lists every project's threads, newest first. Board master threads aren't offered; threads already on
+/// tracks it. Lists every project's threads, newest first. Board mate threads aren't offered; threads already on
 /// a card are shown marked "On <board>", and picking one selects that card. The thread isn't renamed or messaged.
 struct T3ImportSheet: View {
     @Environment(AppStore.self) private var store

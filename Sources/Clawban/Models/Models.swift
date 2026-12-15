@@ -130,13 +130,13 @@ struct T3Link: Codable, Hashable {
     }
 }
 
-/// The one T3 thread that coordinates a board ("master"). Optional on Board so older store files decode.
-struct MasterLink: Codable, Hashable {
+/// The one T3 thread that coordinates a board ("mate"). Optional on Board so older store files decode.
+struct MateLink: Codable, Hashable {
     var threadID: String
     var link: String?
     var startedAt: Date = .now
-    /// The `MasterUpdates.currentVersion` of the instructions this thread has. nil (older store files, and threads
-    /// adopted rather than started by Clawban) means version 0: it gets every change since. See `MasterUpdates`.
+    /// The `MateUpdates.currentVersion` of the instructions this thread has. nil (older store files, and threads
+    /// adopted rather than started by Clawban) means version 0: it gets every change since. See `MateUpdates`.
     var instructionsVersion: Int? = nil
 }
 
@@ -153,10 +153,10 @@ enum BoardIcon: Codable, Hashable {
 }
 
 /// A Vitalize canvas (a page published to Studio) linked to a board: the board's tracking page. Clawban only keeps
-/// the reference; agents and the master read and update the canvas with Vitalize's `canvas__*` tools.
-/// A page the board's master writes in HTML and Clawban shows inside the app (see `CanvasHTML`). The HTML itself lives
+/// the reference; agents and the mate read and update the canvas with Vitalize's `canvas__*` tools.
+/// A page the board's mate writes in HTML and Clawban shows inside the app (see `CanvasHTML`). The HTML itself lives
 /// in a file next to the store (`AppStore.canvasHTML`); this is what the store file keeps.
-struct MasterCanvas: Codable, Identifiable, Hashable {
+struct MateCanvas: Codable, Identifiable, Hashable {
     var id: String
     var title: String
     /// Bumped on every publish; a view reloads when it changes.
@@ -215,15 +215,15 @@ struct Board: Codable, Identifiable, Hashable {
     var columns: [BoardColumn]
     var linear: LinearLink?
     var t3: T3Link?
-    /// Optional: older store files have no `master` key.
-    var master: MasterLink?
+    /// Optional: older store files have no `mate` key.
+    var mate: MateLink?
     /// The board's minion: a second T3 thread that runs the board day to day and gets every `[Clawban]` event, so the
-    /// master only talks with the user. Optional: older store files have no `minion` key, and most boards have none.
-    var minion: MasterLink?
+    /// mate only talks with the user. Optional: older store files have no `minion` key, and most boards have none.
+    var minion: MateLink?
     /// Optional: an emoji or image shown instead of `symbol`.
     var icon: BoardIcon?
-    /// Send agent updates (needs input, PRs, finished, failed) to the master thread. nil means on.
-    var notifyMaster: Bool?
+    /// Send agent updates (needs input, PRs, finished, failed) to the mate thread. nil means on.
+    var notifyMate: Bool?
     /// GitHub labels added to every PR the board's agents open. Optional so older store files decode.
     var prLabels: [String]?
     /// Why labelling last failed for good, e.g. a label the repo doesn't have. Cleared on success or a label change.
@@ -237,36 +237,44 @@ struct Board: Codable, Identifiable, Hashable {
     var autoSettleOnDone: Bool?
     /// Vitalize canvases the board tracks its work in. Optional so older store files decode.
     var canvases: [LinkedCanvas]?
-    /// Pages the master draws in HTML inside Clawban. Optional so older store files decode.
-    var localCanvases: [MasterCanvas]?
-    /// The user's standing instructions for this board's master, on top of the global ones. Optional so older
+    /// Pages the mate draws in HTML inside Clawban. Optional so older store files decode.
+    var localCanvases: [MateCanvas]?
+    /// The user's standing instructions for this board's mate, on top of the global ones. Optional so older
     /// store files decode.
-    var masterInstructions: String?
+    var mateInstructions: String?
     /// Set on boards made from the tickets due on a day. Optional so older store files decode.
     var dueToday: DueTodayLink?
     /// The sidebar section the user put this board in; nil (or a deleted section) leaves it under Boards / Linear.
     /// Optional so older store files decode.
     var sectionID: UUID?
-    /// When the user completed the board (Complete Board); nil while it's open. Its master and minion hear nothing
+    /// When the user completed the board (Complete Board); nil while it's open. Its mate and minion hear nothing
     /// while it's set. Optional so older store files decode.
     var completedAt: Date?
-    /// What the minion brought to the user (`clawban_tell_master`): open items and the last resolved ones. Optional
+    /// What the minion brought to the user (`clawban_tell_mate`): open items and the last resolved ones. Optional
     /// so older store files decode.
     var inbox: [InboxItem]?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
+    /// The mate used to be called the master: store files keep the old keys.
+    enum CodingKeys: String, CodingKey {
+        case id, name, symbol, columns, linear, t3, minion, icon, prLabels, prLabelError, lastTaskProjectID
+        case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
+        case inbox, createdAt, sortOrder
+        case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
+    }
+
     var isLinear: Bool { linear != nil }
     var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
-    var boardCanvases: [MasterCanvas] { localCanvases ?? [] }
-    var notifiesMaster: Bool { notifyMaster ?? true }
-    /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the master.
-    var eventsThreadID: String? { minion?.threadID ?? master?.threadID }
-    /// True for the board's master or minion thread.
-    func isCoordinator(_ threadID: String) -> Bool { master?.threadID == threadID || minion?.threadID == threadID }
-    /// The master's and minion's thread ids, master first.
-    var coordinatorThreadIDs: [String] { [master?.threadID, minion?.threadID].compactMap { $0 } }
+    var boardCanvases: [MateCanvas] { localCanvases ?? [] }
+    var notifiesMate: Bool { notifyMate ?? true }
+    /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
+    var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
+    /// True for the board's mate or minion thread.
+    func isCoordinator(_ threadID: String) -> Bool { mate?.threadID == threadID || minion?.threadID == threadID }
+    /// The mate's and minion's thread ids, mate first.
+    var coordinatorThreadIDs: [String] { [mate?.threadID, minion?.threadID].compactMap { $0 } }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
     var createsTicketsForSessions: Bool { createTicketForSessions ?? true }
@@ -513,9 +521,9 @@ struct Card: Codable, Identifiable, Hashable {
     var dirty: Bool = false
     /// Deleted locally; the Linear issue still has to be archived.
     var pendingArchive: Bool = false
-    /// The user handles this card themselves: the board's master must not touch it. nil means false, so
+    /// The user handles this card themselves: the board's mate must not touch it. nil means false, so
     /// older store.json files still decode. Only the user sets it, in the app.
-    var masterHandsOff: Bool?
+    var mateHandsOff: Bool?
     /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
     /// the user removes by hand stays removed). Optional so older store files decode.
     var labelledPRs: [String]?
@@ -550,7 +558,15 @@ struct Card: Codable, Identifiable, Hashable {
     /// (never on cards synced with Linear, whose parent comes from Linear). Optional so older store files decode.
     var parentCardID: UUID?
 
-    var isHandsOff: Bool { masterHandsOff == true }
+    /// The mate used to be called the master: store files keep the old key.
+    enum CodingKeys: String, CodingKey {
+        case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
+        case importedFrom, agent, t3, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
+        case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID
+        case mateHandsOff = "masterHandsOff"
+    }
+
+    var isHandsOff: Bool { mateHandsOff == true }
     /// The labels this card's PRs get on `board`.
     func agentPRLabels(on board: Board) -> [String] { PRLabelLogic.effective(board: board.agentPRLabels, card: self) }
     /// The card may move as its agent progresses (when the board's auto-move is on too).
@@ -563,7 +579,7 @@ struct Card: Codable, Identifiable, Hashable {
     /// For UI toggles: stores true or nil, never false.
     var isHandsOffBinding: Bool {
         get { isHandsOff }
-        set { masterHandsOff = newValue ? true : nil }
+        set { mateHandsOff = newValue ? true : nil }
     }
 }
 
@@ -591,10 +607,10 @@ struct CardMove: Codable, Hashable {
     var at: Date = .now
 }
 
-/// How prompts describe a board's linked canvases to the master and to agents.
-/// The user's standing instructions for masters: global (Settings) and per board (Board Settings). The master gets them
-/// in its starting prompt and again with every `clawban_board_status`, so edits reach a running master.
-enum MasterInstructions {
+/// How prompts describe a board's linked canvases to the mate and to agents.
+/// The user's standing instructions for mates: global (Settings) and per board (Board Settings). The mate gets them
+/// in its starting prompt and again with every `clawban_board_status`, so edits reach a running mate.
+enum MateInstructions {
     static let globalKey = "masterInstructions"
 
     static func clean(_ text: String?) -> String? {
@@ -605,14 +621,14 @@ enum MasterInstructions {
     static func global(_ defaults: UserDefaults = .standard) -> String? { clean(defaults.string(forKey: globalKey)) }
 
     /// Global instructions, then the board's.
-    static func text(board: Board, global: String? = MasterInstructions.global()) -> String? {
-        let parts = [("For every board", clean(global)), ("For this board", clean(board.masterInstructions))]
+    static func text(board: Board, global: String? = MateInstructions.global()) -> String? {
+        let parts = [("For every board", clean(global)), ("For this board", clean(board.mateInstructions))]
             .compactMap { label, text in text.map { (label, $0) } }
         guard !parts.isEmpty else { return nil }
         return parts.count == 1 ? parts[0].1 : parts.map { "\($0.0):\n\($0.1)" }.joined(separator: "\n\n")
     }
 
-    static func section(_ board: Board, global: String? = MasterInstructions.global()) -> String {
+    static func section(_ board: Board, global: String? = MateInstructions.global()) -> String {
         guard let t = text(board: board, global: global) else { return "" }
         return "\n\n## The user's standing instructions\nFollow these on every card and event, on top of the rules above. "
             + "They can change: `clawban_board_status` always returns the current ones.\n\n" + t

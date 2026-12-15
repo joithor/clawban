@@ -5,16 +5,16 @@ enum DueTodaySettings {
     static let autoKey = "dueToday.auto"
     static let overdueKey = "dueToday.includeOverdue"
     static let instructionsKey = "dueToday.instructions"
-    static let masterKey = "dueToday.startMaster"
+    static let mateKey = "dueToday.startMaster"
 
     /// Build the board on its own each day. Off until the user turns it on.
     static var auto: Bool { UserDefaults.standard.bool(forKey: autoKey) }
     static var includeOverdue: Bool { UserDefaults.standard.bool(forKey: overdueKey) }
-    /// Standing instructions for the day board's master (what to do with the day's tickets).
-    static var instructions: String? { MasterInstructions.clean(UserDefaults.standard.string(forKey: instructionsKey)) }
-    /// Start a master on a new day board when there are instructions to give it.
-    static var startMaster: Bool {
-        UserDefaults.standard.object(forKey: masterKey) == nil ? true : UserDefaults.standard.bool(forKey: masterKey)
+    /// Standing instructions for the day board's mate (what to do with the day's tickets).
+    static var instructions: String? { MateInstructions.clean(UserDefaults.standard.string(forKey: instructionsKey)) }
+    /// Start a mate on a new day board when there are instructions to give it.
+    static var startMate: Bool {
+        UserDefaults.standard.object(forKey: mateKey) == nil ? true : UserDefaults.standard.bool(forKey: mateKey)
     }
 }
 
@@ -31,12 +31,12 @@ enum DueToday {
         return f
     }()
 
-    /// A new day board: personal columns, the master instructions given, and the agent project of the most recent
-    /// earlier day board (else the board named "Misc"), so a master can start without setup.
+    /// A new day board: personal columns, the mate instructions given, and the agent project of the most recent
+    /// earlier day board (else the board named "Misc"), so a mate can start without setup.
     static func newBoard(day: String, includeOverdue: Bool, instructions: String?, inheriting: Board?) -> Board {
         var b = Board(name: boardName(day: day), symbol: "calendar.badge.clock", columns: Board.personalColumns())
         b.dueToday = DueTodayLink(day: day, includeOverdue: includeOverdue)
-        b.masterInstructions = instructions
+        b.mateInstructions = instructions
         b.t3 = inheriting?.t3
         return b
     }
@@ -114,8 +114,8 @@ final class DueTodayAutomation {
     @ObservationIgnored var fetchStates: (_ key: String, _ teamIDs: [String]) async throws -> [String: [LinearState]] = { key, ids in
         try await LinearClient(apiKey: key).teamStates(teamIDs: ids)
     }
-    /// Starts a master on a board; replaced in tests.
-    @ObservationIgnored var startMaster: ((_ boardID: UUID) async throws -> Void)?
+    /// Starts a mate on a board; replaced in tests.
+    @ObservationIgnored var startMate: ((_ boardID: UUID) async throws -> Void)?
     @ObservationIgnored var today: () -> String = { LinearDates.day(.now) ?? "" }
 
     static let interval: Duration = .seconds(600)
@@ -123,7 +123,7 @@ final class DueTodayAutomation {
     init(store: AppStore, linear: LinearSync) {
         self.store = store
         self.linear = linear
-        startMaster = { id in _ = try await MasterSession.start(boardID: id, store: store) }
+        startMate = { id in _ = try await MateSession.start(boardID: id, store: store) }
     }
 
     func start() {
@@ -133,7 +133,7 @@ final class DueTodayAutomation {
             while !Task.isCancelled {
                 // Today's board is topped up with new tickets whether or not it's built automatically.
             if let self, DueTodaySettings.auto || self.store.dueTodayBoard(day: self.today()) != nil {
-                _ = try? await self.run(startMasterIfNew: true)
+                _ = try? await self.run(startMateIfNew: true)
             }
                 try? await Task.sleep(for: Self.interval)
             }
@@ -143,7 +143,7 @@ final class DueTodayAutomation {
     /// Builds today's board, or adds newly due tickets to it. `overdue` nil uses the Settings choice.
     @discardableResult
     func run(day requested: String? = nil, name: String? = nil, t3: T3Link? = nil, overdue: Bool? = nil,
-             instructions: String? = nil, startMasterIfNew: Bool = true) async throws -> DueToday.Outcome {
+             instructions: String? = nil, startMateIfNew: Bool = true) async throws -> DueToday.Outcome {
         guard !isRunning else { throw LinearError(message: "Already building today's board.") }
         isRunning = true
         defer { isRunning = false }
@@ -162,7 +162,7 @@ final class DueTodayAutomation {
                 throw LinearError(message: "No open tickets assigned to you are due today.")
             }
             if board == nil {
-                let given = MasterInstructions.clean(instructions) ?? DueTodaySettings.instructions
+                let given = MateInstructions.clean(instructions) ?? DueTodaySettings.instructions
                 let inherit = DueToday.inheritedBoard(in: store.data.boards, excludingDay: day)
                 var new = DueToday.newBoard(day: day, includeOverdue: includeOverdue, instructions: given, inheriting: inherit)
                 // Copy Linear's states as columns so cards sit where they are in Linear and moves can follow.
@@ -181,10 +181,10 @@ final class DueTodayAutomation {
             lastRun = .now
             lastOutcome = created ? "Built \(board.name) with \(added.count) tickets."
                                   : added.isEmpty ? "Up to date." : "Added \(added.count) new tickets."
-            if created, startMasterIfNew, DueTodaySettings.startMaster, board.masterInstructions != nil,
-               board.t3 != nil, board.master == nil {
-                do { try await startMaster?(board.id) } catch {
-                    lastError = "Built the board, but the master didn't start: \(error.localizedDescription)"
+            if created, startMateIfNew, DueTodaySettings.startMate, board.mateInstructions != nil,
+               board.t3 != nil, board.mate == nil {
+                do { try await startMate?(board.id) } catch {
+                    lastError = "Built the board, but the mate didn't start: \(error.localizedDescription)"
                 }
             }
             return DueToday.Outcome(board: store.board(board.id) ?? board, created: created, added: added.count,

@@ -1,28 +1,28 @@
 import Foundation
 
-/// A board's master: one T3 thread that plans and coordinates the board through the Clawban MCP tools.
+/// A board's mate: one T3 thread that plans and coordinates the board through the Clawban MCP tools.
 @MainActor
-enum MasterSession {
-    /// Who a prompt is for. A board has a master; it may also have a minion that runs it day to day.
-    enum Role { case master, masterWithMinion, minion }
+enum MateSession {
+    /// Who a prompt is for. A board has a mate; it may also have a minion that runs it day to day.
+    enum Role { case mate, mateWithMinion, minion }
 
     static func prompt(for board: Board) -> String {
-        prompt(for: board, role: board.minion == nil ? .master : .masterWithMinion)
+        prompt(for: board, role: board.minion == nil ? .mate : .mateWithMinion)
     }
 
     static func prompt(for board: Board, role: Role) -> String {
         let link = DeepLink.board(board.id).markdown
         let intro: String
         switch role {
-        case .master:
-            intro = "You are the **master** (coordinator) for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString))."
-        case .masterWithMinion:
-            intro = "You are the **master** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
+        case .mate:
+            intro = "You are the **mate** (coordinator) for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString))."
+        case .mateWithMinion:
+            intro = "You are the **mate** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
                 + "the user talks to. A second thread, the board's **minion**, runs the board day to day; see \"You and your minion\"."
         case .minion:
             intro = "You are the **minion** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): you run "
-                + "the board day to day. The user doesn't read your thread; they talk to the board's **master**, and you reach "
-                + "them through their Inbox; see \"You and the master\"."
+                + "the board day to day. The user doesn't read your thread; they talk to the board's **mate**, and you reach "
+                + "them through their Inbox; see \"You and the mate\"."
         }
         var p = intro + """
 
@@ -47,11 +47,11 @@ enum MasterSession {
         `clawban_canvas_delete`: your canvas, an HTML page Clawban shows in this panel's Canvas tab and inline in this chat; \
         see "Speak through the canvas" below.
         - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
-        - `clawban_tell_master` {message, kind?, summary?, card?, options?, pick?} (minion only): put an item in the \
-        user's Inbox. `clawban_tell_minion` {message} (master only): message the board's minion, when it has one.
+        - `clawban_tell_mate` {message, kind?, summary?, card?, options?, pick?} (minion only): put an item in the \
+        user's Inbox. `clawban_tell_minion` {message} (mate only): message the board's minion, when it has one.
         - `clawban_inbox` {board, include_resolved?}: the board's Inbox items. `clawban_inbox_resolve` {item, answer?} \
         (not the minion): resolve one with the user's answer, which Clawban passes to the minion.
-        - `clawban_list_boards`, `clawban_create_board`, `clawban_set_master`, `clawban_open`, \
+        - `clawban_list_boards`, `clawban_create_board`, `clawban_set_mate`, `clawban_open`, \
         `clawban_list_linear_teams`, `clawban_list_linear_projects`, `clawban_list_t3_projects`.
 
         Your job:
@@ -99,17 +99,17 @@ enum MasterSession {
         if role != .minion { p += "\n\n" + drawInChat }
         p += "\n\n" + multiStepCards
         p += "\n\n" + startLine(role)
-        p += MasterInstructions.section(board)
+        p += MateInstructions.section(board)
         return p
     }
 
     /// Items 3 and 4: how this thread works with the user, the events and (when there is one) the other thread.
     private static func roleSection(_ role: Role) -> String {
         switch role {
-        case .master: return operate
+        case .mate: return operate
         case .minion:
             return operate.replacingOccurrences(of: "3. **Work like the user's minion, not a reporter.**", with: "3. **Run the board.**")
-                .components(separatedBy: "**Ask when you're not sure.**")[0] + minionAndMaster + "\n" + """
+                .components(separatedBy: "**Ask when you're not sure.**")[0] + minionAndMate + "\n" + """
             4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
             PR merged, finishes, fails, or when a PR's checks turn green or start failing. Respond to each: read the agent \
             with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
@@ -118,14 +118,14 @@ enum MasterSession {
             Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
             **Subtasks.** \(subtasksGuidance)
             """
-        case .masterWithMinion:
+        case .mateWithMinion:
             return """
             3. **You and your minion.** You talk with the user; the minion runs the board. It gets every `[Clawban]` \
             event (agents needing input, PRs opened, merged, green or failing, agents finishing or failing), plans and \
             starts work, steers agents and keeps the canvas current. You don't get those events, so the user's chat with \
             you stays free of board noise. Pass the user's requests, priorities and answers to the minion with \
             `clawban_tell_minion` rather than driving cards and agents yourself, unless the user asks you to do \
-            something directly. \(masterInbox) Clawban itself notifies the user when an agent needs their input and \
+            something directly. \(mateInbox) Clawban itself notifies the user when an agent needs their input and \
             when a PR is green and ready for review, so don't repeat those. **Ask when you're not sure** what the user \
             wants rather than guessing. For status questions, call `clawban_board_status` and read the canvas instead \
             of asking the minion.
@@ -135,15 +135,15 @@ enum MasterSession {
         }
     }
 
-    /// How the minion reaches the user: items in their Inbox. Part of the minion's item 3; `MasterUpdates` v4.
-    static let minionAndMaster = """
-        **You and the master.** You don't talk to the user. When they need to know, decide or do something (a question \
+    /// How the minion reaches the user: items in their Inbox. Part of the minion's item 3; `MateUpdates` v4.
+    static let minionAndMate = """
+        **You and the mate.** You don't talk to the user. When they need to know, decide or do something (a question \
         you'd otherwise be guessing on, a choice between approaches, a costly or irreversible step, a chunk of work \
-        they asked for that's done, a blocker), call `clawban_tell_master`: it puts an item in the user's Inbox (in \
-        Clawban's master panel, with a notification for decisions and actions). Send one item per decision, with \
+        they asked for that's done, a blocker), call `clawban_tell_mate`: it puts an item in the user's Inbox (in \
+        Clawban's mate panel, with a notification for decisions and actions). Send one item per decision, with \
         `kind` (`decision`, `action` or `fyi`), a one-line `summary`, the `card`, the `options` and your `pick`, so the \
         user can answer in one click. Use `fyi` only for what's really worth knowing. The user's answers arrive as \
-        `[User] Re: …` (or, when the master settled it, `[Master] Re: …`) messages: act on them. The master may also pass on the user's direction as `[Master]` \
+        `[User] Re: …` (or, when the mate settled it, `[Mate] Re: …`) messages: act on them. The mate may also pass on the user's direction as `[Mate]` \
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
         default and carry on. Clawban itself notifies the user when an agent needs their input and when a PR is green \
@@ -152,7 +152,7 @@ enum MasterSession {
         \(inboxWriting)
         """
 
-    /// How the minion writes an Inbox item. Also `MasterUpdates` v5.
+    /// How the minion writes an Inbox item. Also `MateUpdates` v5.
     static let inboxWriting = """
         **Draw Inbox items; they take ten seconds to read.** The user is switching in cold, and the Inbox shows a page \
         inline. Give every item a `sketch` (a napkin drawing: one `compare` block with a column per option and a good-toned \
@@ -165,14 +165,14 @@ enum MasterSession {
         already waiting: **read the Inbox first** with `clawban_inbox` {include_resolved: true} (what's open, and how the \
         user answered earlier items) before you send, and again when you pick up after a pause. When an item no longer \
         needs the user (it got settled or fixed), take it back with `clawban_inbox_resolve` {item, answer: why}. If the \
-        master could settle it from what the user has already said, still send it: the master \
+        mate could settle it from what the user has already said, still send it: the mate \
         triages the Inbox and answers what it can.
         """
 
-    /// What the master does with new Inbox items. `MasterUpdates` v5.
+    /// What the mate does with new Inbox items. `MateUpdates` v5.
     nonisolated static func inboxTriage(inboxLink: String) -> String {
         "Triage them now: the user is notified about an item only if it's still open a few minutes after this message. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can "
-            + "yourself with `clawban_inbox_resolve` {item, answer, by: \"master\"} (omit `answer` to dismiss an FYI): FYIs, "
+            + "yourself with `clawban_inbox_resolve` {item, answer, by: \"mate\"} (omit `answer` to dismiss an FYI): FYIs, "
             + "and decisions the user's standing instructions or what they've already told you cover, or where the "
             + "minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, "
             + "production, deleting or other irreversible steps, a real preference you can't know, and every `action` item "
@@ -184,9 +184,9 @@ enum MasterSession {
             + "page, one card per item, if there are more than one."
     }
 
-    /// How a master with a minion handles the user's Inbox. Part of its item 3; `MasterUpdates` v4.
-    static let masterInbox = "The minion doesn't message you: when the user may need to know, decide or do something, it "
-        + "puts an item in their **Inbox** (a tray in Clawban's master panel; decisions and actions also notify them), and "
+    /// How a mate with a minion handles the user's Inbox. Part of its item 3; `MateUpdates` v4.
+    static let mateInbox = "The minion doesn't message you: when the user may need to know, decide or do something, it "
+        + "puts an item in their **Inbox** (a tray in Clawban's mate panel; decisions and actions also notify them), and "
         + "the user's answers go straight back to it. So keep your chat on what the user is discussing. **You triage the "
         + "Inbox:** when new items come in and it's quiet, Clawban sends you a `[Clawban] Inbox triage` message listing "
         + "them. \(inboxTriage(inboxLink: "the inbox link in that message")) `[Inbox]` messages are the user bringing an "
@@ -195,22 +195,22 @@ enum MasterSession {
 
     private static func startLine(_ role: Role) -> String {
         switch role {
-        case .master:
+        case .mate:
             return "Start by calling `clawban_board_status` for this board, publish the board's canvas with where things stand, and give "
                 + "the user a one-line summary pointing to it. Then, if their standing instructions or earlier messages already say "
                 + "what to work on, get going on it. If they don't, ask what they want to focus on. Don't change anything on a "
                 + "request you find unclear until you have asked."
-        case .masterWithMinion:
+        case .mateWithMinion:
             return "Start by calling `clawban_board_status` for this board and give the user a one-line summary pointing to the "
                 + "canvas. Then ask what they want to focus on, unless their standing instructions already say."
         case .minion:
             return "Start by calling `clawban_board_status` for this board and publish (or refresh) the board's canvas with where "
                 + "things stand. Then, if the standing instructions or the board's plan say what to work on, get going on it; if "
-                + "not, carry on with what's in flight and wait for the master's direction."
+                + "not, carry on with what's in flight and wait for the mate's direction."
         }
     }
 
-    /// How a user-facing master tells the user anything: a napkin sketch first, then a sentence or two.
+    /// How a user-facing mate tells the user anything: a napkin sketch first, then a sentence or two.
     static let drawInChat = """
     **Sketch it; don't write it.** Your replies show in a small chat panel and the user is switching in cold, so words \
     lose to a drawing. Whenever you tell them something from an agent, the minion, an `[Inbox]` item or a `[Clawban]` \
@@ -233,7 +233,7 @@ enum MasterSession {
     {card, settled: false}. Turn `auto_move` back on once the last step is done.
     """
 
-    /// The v6 change for masters: the sketch tool.
+    /// The v6 change for mates: the sketch tool.
     static let sketchFirst = """
     **New: `clawban_sketch`.** Draw napkin sketches (boxes and arrows, side-by-side options, checklists, a sticky \
     note) by describing them: `blocks` of `flow`, `compare`, `steps` and `note`. Reach for it before you write more \
@@ -243,7 +243,7 @@ enum MasterSession {
 
     /// The v6 change for minions: sketch Inbox items.
     static let sketchInbox = """
-    **New: draw Inbox items as sketches.** `clawban_tell_master` takes a `sketch` (the same spec as \
+    **New: draw Inbox items as sketches.** `clawban_tell_mate` takes a `sketch` (the same spec as \
     `clawban_sketch`): for a decision, one `compare` block with a column per option and a good-toned verdict on your \
     pick; for a status, a small `flow` or `steps`. Prefer `sketch` over `html`; keep it to a few words per label.
     """
@@ -280,14 +280,14 @@ enum MasterSession {
         **Subtasks.** \(subtasksGuidance)
         """
 
-    /// What `[Clawban]` events tell beyond the agents' own runs. Part of the events paragraph; `MasterUpdates` v2.
+    /// What `[Clawban]` events tell beyond the agents' own runs. Part of the events paragraph; `MateUpdates` v2.
     static let outsideSignals = "Clawban also tells you when a PR is approved, gets changes requested, enters the merge "
         + "queue, merges or is closed while its agent isn't watching it (nothing else will act on those: steer the agent "
         + "with the review, move the plan on, or bring it to the user when it's theirs to do), and when the user messages "
         + "a card's agent directly instead of through you (take it as their direction for that card: update the card, "
         + "plan and canvas so you don't work against it, and don't repeat it to the agent)."
 
-    /// How parent tickets and their subtasks work. For the threads that plan and start work; `MasterUpdates` v3.
+    /// How parent tickets and their subtasks work. For the threads that plan and start work; `MateUpdates` v3.
     static let subtasksGuidance = "Cards can be subtasks of other cards (Linear sub-issues, or a parent set with "
         + "`clawban_update_card`); `clawban_get_board` and `clawban_board_status` show each card's `parent` and a parent's "
         + "`subtasks`. A parent ticket is the sum of its subtasks: the work happens on the subtasks, one agent each, and "
@@ -308,66 +308,66 @@ enum MasterSession {
         try await T3Client.startThread(projectID: $0, title: $1, prompt: $2, baseBranch: nil, branch: nil)
     }
 
-    /// Starts a new master thread in the board's T3 project root (no worktree) and records it on the board.
-    static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start) async throws -> MasterLink {
+    /// Starts a new mate thread in the board's T3 project root (no worktree) and records it on the board.
+    static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start) async throws -> MateLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await startThread(t3.projectID, MasterTitle.title(board: board), prompt(for: board))
-        let master = MasterLink(threadID: result.id, link: result.link, startedAt: .now,
-                                instructionsVersion: MasterUpdates.currentVersion)
-        store.setMaster(master, for: boardID)
-        return master
+        let result = try await startThread(t3.projectID, MateTitle.title(board: board), prompt(for: board))
+        let mate = MateLink(threadID: result.id, link: result.link, startedAt: .now,
+                                instructionsVersion: MateUpdates.currentVersion)
+        store.setMate(mate, for: boardID)
+        return mate
     }
 
-    /// The default way to start a board's master: a minion that runs the board, then the master the user talks to (its
-    /// prompt then has the master-with-minion role). A board that already has a minion keeps it. If the minion can't
-    /// be started the master still starts alone, and `minionError` says why; if the master fails, the minion stays.
+    /// The default way to start a board's mate: a minion that runs the board, then the mate the user talks to (its
+    /// prompt then has the mate-with-minion role). A board that already has a minion keeps it. If the minion can't
+    /// be started the mate still starts alone, and `minionError` says why; if the mate fails, the minion stays.
     static func startWithMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start)
-        async throws -> (master: MasterLink, minionError: Error?) {
+        async throws -> (mate: MateLink, minionError: Error?) {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         var minionError: Error?
         if board.minion == nil {
             do {
-                // No handover: any master the board has now is about to be replaced by one whose prompt knows the minion.
+                // No handover: any mate the board has now is about to be replaced by one whose prompt knows the minion.
                 _ = try await startMinion(boardID: boardID, store: store, startThread: startThread, send: { _, _ in })
             } catch {
                 minionError = error
             }
         }
-        let master = try await start(boardID: boardID, store: store, startThread: startThread)
-        return (master, minionError)
+        let mate = try await start(boardID: boardID, store: store, startThread: startThread)
+        return (mate, minionError)
     }
 
     static let minionMarker = "[🤖 minion]"
 
-    /// Starts the board's minion (in the board's T3 project root, like the master) and records it. From then on the
-    /// board's `[Clawban]` events go to the minion. A running master is told about the split, since its starting
+    /// Starts the board's minion (in the board's T3 project root, like the mate) and records it. From then on the
+    /// board's `[Clawban]` events go to the minion. A running mate is told about the split, since its starting
     /// prompt predates it.
     static func startMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
                             send: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Client.send(threadID: $0, message: $1) })
-        async throws -> MasterLink {
+        async throws -> MateLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
         let result = try await startThread(t3.projectID, "\(minionMarker): \(board.name)", prompt(for: board, role: .minion))
-        let minion = MasterLink(threadID: result.id, link: result.link, startedAt: .now,
-                                instructionsVersion: MasterUpdates.currentVersion)
+        let minion = MateLink(threadID: result.id, link: result.link, startedAt: .now,
+                                instructionsVersion: MateUpdates.currentVersion)
         store.setMinion(minion, for: boardID)
-        if let master = store.board(boardID)?.master {
-            try? await send(master.threadID, handover)
+        if let mate = store.board(boardID)?.mate {
+            try? await send(mate.threadID, handover)
         }
         return minion
     }
 
-    /// Sent to a running master when its board gets a minion.
+    /// Sent to a running mate when its board gets a minion.
     static let handover = "[Clawban] This board now has a minion: a second thread that runs it day to day. From now on it "
         + "gets every [Clawban] event (agents, PRs, checks) instead of you, so your chat with the user stays free of board "
         + "noise. You talk with the user: pass their requests, priorities and answers to the minion with "
         + "clawban_tell_minion instead of driving cards and agents yourself, unless they ask you to. The minion doesn't "
-        + "message you: what the user needs to know, decide or do goes into their Inbox (a tray in Clawban's master "
+        + "message you: what the user needs to know, decide or do goes into their Inbox (a tray in Clawban's mate "
         + "panel), and their answers go straight back to it. During lulls Clawban sends you an \"Inbox while it was "
         + "quiet\" digest: tell the user briefly what's waiting. [Inbox] messages are the user bringing an item to talk "
         + "through: help them decide, then call clawban_inbox_resolve with their answer (clawban_inbox lists the items). "

@@ -21,8 +21,8 @@ final class AgentNotificationTests: XCTestCase {
     private final class Recorder {
         var posted: [(title: String, body: String, cardID: UUID)] = []
         var titles: [String] { posted.map(\.title) }
-        var masterMessages = 0
-        var masterTexts: [String] = []
+        var mateMessages = 0
+        var mateTexts: [String] = []
     }
 
     private final class Box<T>: @unchecked Sendable {
@@ -43,11 +43,11 @@ final class AgentNotificationTests: XCTestCase {
         let store = AppStore(fileURL: fileURL)
         var b = Board(name: "Work", columns: Board.projectColumns())
         b.t3 = project
-        b.master = MasterLink(threadID: "master-1")
+        b.mate = MateLink(threadID: "mate-1")
         let board = store.addBoard(b)
         let col = try XCTUnwrap(board.column(for: .inProgress))
         var card = try XCTUnwrap(store.addCard(title: "Fix the export", boardID: board.id, columnID: col.id))
-        card.masterHandsOff = handsOff ? true : nil
+        card.mateHandsOff = handsOff ? true : nil
         store.updateCard(card)
         store.setAgent(CardAgent(threadID: "t-1", status: status), for: card.id)
 
@@ -60,9 +60,9 @@ final class AgentNotificationTests: XCTestCase {
         monitor.backgroundWork = { _ in nil }
         monitor.failureDetail = { _ in nil }
         monitor.canRetitle = { false }
-        monitor.masterBatchDelay = .milliseconds(1)
+        monitor.mateBatchDelay = .milliseconds(1)
         monitor.postNotification = { title, body, _, cardID, _ in rec.posted.append((title, body, cardID)) }
-        monitor.sendToThread = { _, text in await MainActor.run { rec.masterMessages += 1; rec.masterTexts.append(text) } }
+        monitor.sendToThread = { _, text in await MainActor.run { rec.mateMessages += 1; rec.mateTexts.append(text) } }
         return (store, monitor, thread, rec, try XCTUnwrap(store.card(card.id)))
     }
 
@@ -124,7 +124,7 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertNil(PRTransition.between(old: nil, new: red, baseline: true))
     }
 
-    func testGreenPRNotifiesTheUserAndTheMaster() async throws {
+    func testGreenPRNotifiesTheUserAndTheMate() async throws {
         let (store, monitor, _, rec, card) = try setUp(handsOff: false)
         store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
         monitor.readySettle = 0
@@ -134,11 +134,11 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(rec.titles, ["PR ready for review"])
         XCTAssertEqual(rec.posted.first?.body, "Fix the export — #42 Fix export")
         XCTAssertEqual(rec.posted.first?.cardID, card.id)
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.masterMessages, 1)
-        XCTAssertTrue(rec.masterTexts[0].contains("PR #42 \"Fix export\" is green and ready for review"), rec.masterTexts[0])
-        XCTAssertTrue(rec.masterTexts[0].contains("don't notify them about it again"))
+        XCTAssertEqual(rec.mateMessages, 1)
+        XCTAssertTrue(rec.mateTexts[0].contains("PR #42 \"Fix export\" is green and ready for review"), rec.mateTexts[0])
+        XCTAssertTrue(rec.mateTexts[0].contains("don't notify them about it again"))
     }
 
     func testGreenPRWhileTheAgentIsStillWorkingWaitsForItToStop() async throws {
@@ -189,21 +189,21 @@ final class AgentNotificationTests: XCTestCase {
         monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
         monitor.prs.seed([details(checks: .passing)])
         monitor.announceSettledReady()
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rec.titles, ["PR ready for review"])
-        XCTAssertEqual(rec.masterMessages, 0)
+        XCTAssertEqual(rec.mateMessages, 0)
     }
 
-    func testFailingChecksTellOnlyTheMaster() async throws {
+    func testFailingChecksTellOnlyTheMate() async throws {
         let (store, monitor, _, rec, card) = try setUp(handsOff: false)
         store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
         monitor.prDetailsChanged(old: details(checks: .passing), new: details(checks: .failing))
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rec.titles, [], "Failures stay off the user's notifications")
-        XCTAssertEqual(rec.masterMessages, 1)
-        XCTAssertTrue(rec.masterTexts[0].contains("has failing checks"), rec.masterTexts[0])
+        XCTAssertEqual(rec.mateMessages, 1)
+        XCTAssertTrue(rec.mateTexts[0].contains("has failing checks"), rec.mateTexts[0])
     }
 
     func testPRNotOnAnyCardIsIgnored() async throws {
@@ -212,7 +212,7 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(rec.titles, [])
     }
 
-    func testHandsOffFinishNotifiesTheUserNotTheMaster() async throws {
+    func testHandsOffFinishNotifiesTheUserNotTheMate() async throws {
         let (_, monitor, thread, rec, card) = try setUp(handsOff: true)
         await monitor.refresh(cardID: card.id)
         thread.snap.pullRequests = [openPR] // opened mid-run: told when the run ends
@@ -225,9 +225,9 @@ final class AgentNotificationTests: XCTestCase {
         // A refresh that sees a new PR must never reach gh or GitHub: fetching and labelling are off in tests.
         XCTAssertFalse(monitor.prs.isLive)
         XCTAssertEqual(monitor.prs.requestCount, 0)
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.masterMessages, 0, "Hands-off: the master hears nothing")
+        XCTAssertEqual(rec.mateMessages, 0, "Hands-off: the mate hears nothing")
     }
 
     func testFinishWhileWatchingNotifiesWhenTheRunEndsNotWhenTheWatchEnds() async throws {
@@ -320,8 +320,8 @@ final class AgentNotificationTests: XCTestCase {
     func testOneNotificationPerFinish() {
         let merged = PullRequestRef(number: 7, url: "u7", state: "merged")
         let done = CardAgent(threadID: "t", status: .completed, pullRequests: [merged])
-        let titles = { (events: [MasterEvent], agent: CardAgent) in
-            MasterNotifications.userNotifications(for: events, agent: agent).map(\.title)
+        let titles = { (events: [MateEvent], agent: CardAgent) in
+            MateNotifications.userNotifications(for: events, agent: agent).map(\.title)
         }
         XCTAssertEqual(titles([.prMerged(merged), .completed(lastMessage: nil)], done), [])
         XCTAssertEqual(titles([.completed(lastMessage: nil)], done), [])
@@ -357,11 +357,11 @@ final class AgentNotificationTests: XCTestCase {
         let agent = try XCTUnwrap(store.card(card.id)?.agent)
         XCTAssertEqual(agent.failure, branchExists)
         XCTAssertEqual(agent.failedAt, Date(timeIntervalSince1970: 1000))
-        XCTAssertEqual(rec.titles, [], "Failures reach the master and the board, not a macOS notification")
-        monitor.flushMasterOutbox()
+        XCTAssertEqual(rec.titles, [], "Failures reach the mate and the board, not a macOS notification")
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.masterMessages, 1)
-        let text = try XCTUnwrap(rec.masterTexts.first)
+        XCTAssertEqual(rec.mateMessages, 1)
+        let text = try XCTUnwrap(rec.mateTexts.first)
         XCTAssertTrue(text.contains("agent failed"), text)
         XCTAssertTrue(text.contains("(branch_already_exists)"), text)
         XCTAssertTrue(text.contains("Suggested fix: A git branch with this name already exists"), text)
@@ -374,10 +374,10 @@ final class AgentNotificationTests: XCTestCase {
         // Repeated polls don't tell it again.
         await monitor.refresh(cardID: card.id)
         await monitor.refresh(cardID: card.id)
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rec.titles, [])
-        XCTAssertEqual(rec.masterMessages, 1)
+        XCTAssertEqual(rec.mateMessages, 1)
 
         // A later failure (retried in T3 between polls) is new.
         detail.value = failure(at: 2000)
@@ -411,12 +411,12 @@ final class AgentNotificationTests: XCTestCase {
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(store.card(card.id)?.agent?.failure, branchExists)
         XCTAssertEqual(rec.titles, [])
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.masterMessages, 0)
+        XCTAssertEqual(rec.mateMessages, 0)
     }
 
-    func testHandsOffFailureIsSilentForTheMaster() async throws {
+    func testHandsOffFailureIsSilentForTheMate() async throws {
         let (_, monitor, thread, rec, card) = try setUp(handsOff: true)
         let f = failure(at: 1000)
         monitor.failureDetail = { _ in f }
@@ -424,9 +424,9 @@ final class AgentNotificationTests: XCTestCase {
         thread.snap.status = .failed
         XCTAssertEqual(rec.titles, [])
         XCTAssertEqual(rec.titles, [])
-        monitor.flushMasterOutbox()
+        monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.masterMessages, 0)
+        XCTAssertEqual(rec.mateMessages, 0)
     }
 
     func testOldStoreAgentDecodesWithoutAFailure() throws {

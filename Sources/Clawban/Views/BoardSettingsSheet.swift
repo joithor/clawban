@@ -35,8 +35,8 @@ struct BoardSettingsSheet: View {
     @State private var imageURL = ""
     @State private var imageError: String?
     @State private var loadingImage = false
-    @State private var notifyMaster = true
-    @State private var masterInstructions = ""
+    @State private var notifyMate = true
+    @State private var mateInstructions = ""
     @State private var kind: Kind = .personal
     @State private var dueDate = Date()
     @State private var dueOverdue = false
@@ -94,7 +94,7 @@ struct BoardSettingsSheet: View {
                 if kind == .dueDay && isNew { dueDaySection }
                 t3Section
                 if showsPRLabels { prLabelsSection }
-                if !isNew { masterSection }
+                if !isNew { mateSection }
                 columnsSection
             }
             .formStyle(.grouped)
@@ -215,26 +215,26 @@ struct BoardSettingsSheet: View {
     }
 
     @ViewBuilder
-    private var masterSection: some View {
-        let master = existing.flatMap { store.board($0.id)?.master }
-        Section("Master thread") {
-            LabeledContent("Thread", value: master?.threadID ?? "None")
-            Toggle("Send agent updates to the master", isOn: $notifyMaster)
-                .disabled(master == nil)
-            Text(master == nil
-                 ? "A T3 thread becomes the master when it creates the board or calls clawban_set_master."
-                 : "Tells the master when a card's agent needs input, opens or merges a PR, finishes, or fails.")
+    private var mateSection: some View {
+        let mate = existing.flatMap { store.board($0.id)?.mate }
+        Section("Mate thread") {
+            LabeledContent("Thread", value: mate?.threadID ?? "None")
+            Toggle("Send agent updates to the mate", isOn: $notifyMate)
+                .disabled(mate == nil)
+            Text(mate == nil
+                 ? "A T3 thread becomes the mate when it creates the board or calls clawban_set_mate."
+                 : "Tells the mate when a card's agent needs input, opens or merges a PR, finishes, or fails.")
                 .font(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Instructions for this board's master")
-                TextEditor(text: $masterInstructions)
+                Text("Instructions for this board's mate")
+                TextEditor(text: $mateInstructions)
                     .font(.system(size: 12))
                     .frame(minHeight: 80)
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                Text("Added to the global instructions in Settings. The master re-reads them with every status check, "
-                     + "so edits reach a running master.")
+                Text("Added to the global instructions in Settings. The mate re-reads them with every status check, "
+                     + "so edits reach a running mate.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -271,14 +271,14 @@ struct BoardSettingsSheet: View {
             DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
             Toggle("Include overdue tickets", isOn: $dueOverdue)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Master instructions (optional)").font(.caption).foregroundStyle(.secondary)
+                Text("Mate instructions (optional)").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $dueInstructions)
                     .font(.system(size: 12))
                     .frame(minHeight: 70)
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                Text("With instructions and a T3 project below, a master starts on the board. Leave the project off to inherit "
+                Text("With instructions and a T3 project below, a mate starts on the board. Leave the project off to inherit "
                      + "the last Due Today (or Misc) board's.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -343,7 +343,7 @@ struct BoardSettingsSheet: View {
             }
             Toggle("Settle T3 threads when cards move to Done", isOn: $settleOnDone)
                 .help("Files a card's T3 thread away as done once the card is in a Done column and its agent has stopped. "
-                      + "Moving the card out of Done doesn't unsettle it. Never touches the board's master thread.")
+                      + "Moving the card out of Done doesn't unsettle it. Never touches the board's mate thread.")
             Text("Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -510,8 +510,8 @@ struct BoardSettingsSheet: View {
             case .image(let name)?: iconMode = .image; imageFileName = name
             case nil: iconMode = .symbol
             }
-            notifyMaster = b.notifiesMaster
-            masterInstructions = b.masterInstructions ?? ""
+            notifyMate = b.notifiesMate
+            mateInstructions = b.mateInstructions ?? ""
             settleOnDone = b.settlesThreadsOnDone
             kind = b.isLinear ? .linear : .personal
             columns = b.columns
@@ -558,8 +558,8 @@ struct BoardSettingsSheet: View {
             b.name = name.trimmingCharacters(in: .whitespaces)
             b.symbol = symbol
             b.icon = chosenIcon
-            b.notifyMaster = notifyMaster ? nil : false
-            b.masterInstructions = MasterInstructions.clean(masterInstructions)
+            b.notifyMate = notifyMate ? nil : false
+            b.mateInstructions = MateInstructions.clean(mateInstructions)
             b.autoSettleOnDone = settleOnDone ? nil : false
             b.t3 = t3
             let labels = parsedPRLabels

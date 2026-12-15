@@ -2,7 +2,7 @@ import Foundation
 
 /// "Switch Thread…": point a card at another of its T3 threads, e.g. one left running after the card was linked
 /// to a later start. The offered threads are the card's past threads and threads with the same title as its
-/// current one (Clawban starts every thread for a card with the same `[🦞 board] …` title), never one a master or
+/// current one (Clawban starts every thread for a card with the same `[🦞 board] …` title), never one a mate or
 /// another card holds.
 enum ThreadSwitch {
     /// The most past threads a card keeps.
@@ -28,7 +28,7 @@ enum ThreadSwitch {
                 let key = T3Import.key(t.id)
                 guard key != currentKey, t.parentThreadID == nil else { return false }
                 switch claims[key] {
-                case .master: return false
+                case .mate: return false
                 case .card(let cardID, _, _) where cardID != card.id: return false
                 default: break
                 }

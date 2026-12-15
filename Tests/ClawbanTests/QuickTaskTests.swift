@@ -103,7 +103,7 @@ final class QuickTaskTests: XCTestCase {
         XCTAssertEqual(store.t3(for: saved)?.projectID, "p-other")
 
         let off = try XCTUnwrap(store.addQuickTask(prompt: "Other", boardID: board.id, t3: link(repo), handsOff: false))
-        XCTAssertNil(store.card(off.id)?.masterHandsOff)
+        XCTAssertNil(store.card(off.id)?.mateHandsOff)
         XCTAssertNil(store.addQuickTask(prompt: "  \n", boardID: board.id, t3: link(repo), handsOff: true), "Empty prompt")
     }
 

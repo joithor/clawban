@@ -9,7 +9,7 @@ final class DueTodayTests: XCTestCase {
         super.setUp()
         fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("claw-due-\(UUID()).json")
         UserDefaults.standard.removeObject(forKey: DueTodaySettings.instructionsKey)
-        UserDefaults.standard.removeObject(forKey: DueTodaySettings.masterKey)
+        UserDefaults.standard.removeObject(forKey: DueTodaySettings.mateKey)
     }
 
     override func tearDown() {
@@ -37,7 +37,7 @@ final class DueTodayTests: XCTestCase {
         a.fetchStates = { _, _ in [:] }
         a.today = { day }
         var started: [UUID] = []
-        a.startMaster = { started.append($0) }
+        a.startMate = { started.append($0) }
         return (a, { started })
     }
 
@@ -143,21 +143,21 @@ final class DueTodayTests: XCTestCase {
         XCTAssertTrue(store.data.boards.filter { $0.dueToday != nil }.isEmpty)
     }
 
-    func testMasterStartsOnlyForNewBoardWithInstructionsAndProject() async throws {
+    func testMateStartsOnlyForNewBoardWithInstructionsAndProject() async throws {
         let store = AppStore(fileURL: fileURL)
         var misc = Board(name: "Misc", columns: Board.personalColumns())
         misc.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/tmp/p")
         store.addBoardQuietly(misc)
         let (a, started) = automation(store, issues: [issue("1")])
         let first = try await a.run(instructions: "Triage by urgency.")
-        XCTAssertEqual(first.board.masterInstructions, "Triage by urgency.")
+        XCTAssertEqual(first.board.mateInstructions, "Triage by urgency.")
         XCTAssertEqual(first.board.t3?.projectID, "p")
         XCTAssertEqual(started(), [first.board.id])
         _ = try await a.run()
         XCTAssertEqual(started().count, 1)
     }
 
-    func testNoInstructionsMeansNoMaster() async throws {
+    func testNoInstructionsMeansNoMate() async throws {
         let store = AppStore(fileURL: fileURL)
         var misc = Board(name: "Misc", columns: Board.personalColumns())
         misc.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/tmp/p")
@@ -213,7 +213,7 @@ final class BoardSectionTests: XCTestCase {
         var askedDay = ""
         a.fetch = { _, day, _ in askedDay = day; return [issue] }
         a.fetchStates = { _, _ in [:] }
-        let out = try await a.run(day: "2026-12-12", name: "Friday push", instructions: nil, startMasterIfNew: false)
+        let out = try await a.run(day: "2026-12-12", name: "Friday push", instructions: nil, startMateIfNew: false)
         XCTAssertEqual(askedDay, "2026-12-12")
         XCTAssertEqual(out.board.name, "Friday push")
         XCTAssertEqual(out.board.dueToday?.day, "2026-12-12")

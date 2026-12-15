@@ -3,7 +3,7 @@ import XCTest
 @testable import Clawban
 
 @MainActor
-final class MasterCanvasTests: XCTestCase {
+final class MateCanvasTests: XCTestCase {
     private var fileURL: URL!
 
     override func setUp() {
@@ -71,9 +71,9 @@ final class MasterCanvasTests: XCTestCase {
 
     // MARK: Tools
 
-    func testPublishToolFromTheMasterThread() async throws {
+    func testPublishToolFromTheMateThread() async throws {
         let (r, store, board) = setup()
-        store.setMaster(MasterLink(threadID: "m-1"), for: board.id)
+        store.setMate(MateLink(threadID: "m-1"), for: board.id)
         r.grafana = { GrafanaClient() }
         let out = await r.call(name: "clawban_canvas_publish", arguments: ["html": "<h1>Hi</h1>", "title": "Status"],
                                context: ToolContext(t3ThreadID: "m-1"))
@@ -122,8 +122,8 @@ final class MasterCanvasTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(["tools": ToolRouter.tools]))
     }
 
-    func testMasterPromptTellsItToSpeakThroughTheCanvas() {
-        let p = MasterSession.prompt(for: Board(name: "B", columns: []))
+    func testMatePromptTellsItToSpeakThroughTheCanvas() {
+        let p = MateSession.prompt(for: Board(name: "B", columns: []))
         XCTAssertTrue(p.contains("Speak through the canvas"))
         XCTAssertTrue(p.contains("clawban_canvas_publish"))
     }
@@ -251,14 +251,14 @@ final class ChatHTMLRenderTests: XCTestCase {
             "content": "{\"htmlRender\":{\"attachmentId\":\"abc-123-html\",\"title\":\"Days\",\"height\":900}}",
             "structuredContent": ["htmlRender": ["attachmentId": "abc-123-html", "title": "Days", "height": 900]],
         ]
-        let page = MasterTranscript.htmlPage(out)
+        let page = MateTranscript.htmlPage(out)
         XCTAssertEqual(page?.attachmentID, "abc-123-html")
         XCTAssertEqual(page?.title, "Days")
         XCTAssertEqual(page?.height, 900)
         XCTAssertEqual(page?.url?.lastPathComponent, "abc-123-html.html")
         // Only the string form of the result, as older rows stored it.
-        XCTAssertEqual(MasterTranscript.htmlPage(out["content"])?.attachmentID, "abc-123-html")
-        XCTAssertNil(MasterTranscript.htmlPage("nothing here"))
+        XCTAssertEqual(MateTranscript.htmlPage(out["content"])?.attachmentID, "abc-123-html")
+        XCTAssertNil(MateTranscript.htmlPage("nothing here"))
     }
 
     func testAttachmentIDCannotEscapeTheFolder() {

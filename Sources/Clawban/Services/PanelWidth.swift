@@ -13,7 +13,7 @@ enum AppDefaults {
 }
 
 /// Width limits of a resizable side panel, and the UserDefaults key its width is saved under.
-/// One saved width per panel kind, shared by every board; the master panel's is per board (`AppStore.masterPanels`),
+/// One saved width per panel kind, shared by every board; the mate panel's is per board (`AppStore.matePanels`),
 /// and its key here holds only the width from before that, the default for boards without their own.
 struct PanelWidth: Equatable {
     var key: String
@@ -24,7 +24,7 @@ struct PanelWidth: Equatable {
     var maxFraction: CGFloat = 1
 
     static let card = PanelWidth(key: "cardPanelWidth", min: 340, max: 900, ideal: 400, maxFraction: 0.75)
-    static let master = PanelWidth(key: "masterPanelWidth", min: 300, max: 900, ideal: 380, maxFraction: 0.6)
+    static let mate = PanelWidth(key: "masterPanelWidth", min: 300, max: 900, ideal: 380, maxFraction: 0.6)
     /// The split view enforces these itself; only the saved width needs clamping.
     static let sidebar = PanelWidth(key: "sidebarWidth", min: 200, max: 420, ideal: 230)
 

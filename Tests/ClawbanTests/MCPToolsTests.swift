@@ -40,24 +40,24 @@ final class MCPToolsTests: XCTestCase {
         for t in tools { XCTAssertEqual((t["inputSchema"] as? [String: Any])?["type"] as? String, "object") }
     }
 
-    func testNotifyUserFromMasterThreadLinksToItsMasterChat() async throws {
+    func testNotifyUserFromMateThreadLinksToItsMateChat() async throws {
         let (r, store) = router()
         var sent: [(title: String, body: String, link: DeepLink?, urgent: Bool)] = []
         r.notifier = { title, body, _, link, urgent in sent.append((title, body, link, urgent)) }
-        let created = await call(r, "clawban_create_board", ["name": "Plans", "kind": "personal"], thread: "master-thread")
+        let created = await call(r, "clawban_create_board", ["name": "Plans", "kind": "personal"], thread: "mate-thread")
         let info = try XCTUnwrap(created.data as? [String: Any])
         let boardID = try XCTUnwrap(UUID(uuidString: info["id"] as? String ?? ""))
-        XCTAssertEqual(store.board(boardID)?.master?.threadID, "master-thread")
+        XCTAssertEqual(store.board(boardID)?.mate?.threadID, "mate-thread")
 
-        let asked = await call(r, "clawban_notify_user", ["message": "Ship the migration first?"], thread: "master-thread")
+        let asked = await call(r, "clawban_notify_user", ["message": "Ship the migration first?"], thread: "mate-thread")
         XCTAssertFalse(asked.isError, asked.text)
         XCTAssertEqual(sent.count, 1)
-        XCTAssertEqual(sent[0].title, "Master has a question")
-        XCTAssertEqual(sent[0].link, .master(boardID))
+        XCTAssertEqual(sent[0].title, "Mate has a question")
+        XCTAssertEqual(sent[0].link, .mate(boardID))
         XCTAssertTrue(sent[0].urgent)
         XCTAssertTrue(sent[0].body.contains("Plans"))
 
-        let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "master-thread")
+        let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "mate-thread")
         XCTAssertFalse(fyi.isError)
         XCTAssertFalse(sent[1].urgent)
     }
@@ -81,7 +81,7 @@ final class MCPToolsTests: XCTestCase {
         let board = try XCTUnwrap(store.board(boardID))
         XCTAssertEqual(board.name, "MCP Plan")
         XCTAssertFalse(board.isLinear)
-        XCTAssertEqual(board.master?.threadID, "thread-123", "The calling thread becomes master by default")
+        XCTAssertEqual(board.mate?.threadID, "thread-123", "The calling thread becomes mate by default")
         XCTAssertTrue(created.text.contains("clawban://board/\(boardID.uuidString)"))
 
         let added = await call(r, "clawban_add_cards", ["board": "mcp plan", "cards": [
@@ -103,7 +103,7 @@ final class MCPToolsTests: XCTestCase {
         let columns = try XCTUnwrap((got.data as? [String: Any])?["columns"] as? [[String: Any]])
         let allTitles = columns.flatMap { ($0["cards"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String } }
         XCTAssertEqual(Set(allTitles), ["Design schema", "Write API"])
-        XCTAssertEqual(((got.data as? [String: Any])?["master"] as? [String: Any])?["thread_id"] as? String, "thread-123")
+        XCTAssertEqual(((got.data as? [String: Any])?["mate"] as? [String: Any])?["thread_id"] as? String, "thread-123")
 
         let status = await call(r, "clawban_board_status", ["board": DeepLink.board(boardID).string])
         XCTAssertFalse(status.isError, status.text)
@@ -112,7 +112,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual((sd["counts"] as? [String: Int])?["In Progress"], 1)
         XCTAssertEqual(sd["blocked"] as? [String], [api.id.uuidString])
         XCTAssertEqual(sd["overdue"] as? [String], [api.id.uuidString])
-        XCTAssertTrue(status.text.contains("Master thread: thread-123"))
+        XCTAssertTrue(status.text.contains("Mate thread: thread-123"))
 
         // Validation: a bad card rejects the whole batch.
         let bad = await call(r, "clawban_add_cards", ["board": boardID.uuidString, "cards": [["title": "ok"], ["title": "x", "priority": "huge"]]])
@@ -161,16 +161,16 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(store.cards(in: personal.id).isEmpty)
     }
 
-    func testSetMasterUsesCallingThread() async throws {
+    func testSetMateUsesCallingThread() async throws {
         let (r, store) = router()
         let board = store.addBoard(Board(name: "M", columns: Board.personalColumns()))
-        let noThread = await call(r, "clawban_set_master", ["board": "M"])
+        let noThread = await call(r, "clawban_set_mate", ["board": "M"])
         XCTAssertTrue(noThread.isError)
-        let set = await call(r, "clawban_set_master", ["board": "M"], thread: "t-9")
+        let set = await call(r, "clawban_set_mate", ["board": "M"], thread: "t-9")
         XCTAssertFalse(set.isError, set.text)
-        XCTAssertEqual(store.board(board.id)?.master?.threadID, "t-9")
-        _ = await call(r, "clawban_set_master", ["board": "M", "clear": true])
-        XCTAssertNil(store.board(board.id)?.master)
+        XCTAssertEqual(store.board(board.id)?.mate?.threadID, "t-9")
+        _ = await call(r, "clawban_set_mate", ["board": "M", "clear": true])
+        XCTAssertNil(store.board(board.id)?.mate)
     }
 
     func testUnknownToolIsAnError() async {
@@ -182,16 +182,16 @@ final class MCPToolsTests: XCTestCase {
 
     func testOldBoardJSONWithoutMasterDecodes() throws {
         var board = Board(name: "Old", columns: Board.personalColumns())
-        board.master = MasterLink(threadID: "x")
+        board.mate = MateLink(threadID: "x")
         var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(board)) as? [String: Any])
         XCTAssertNotNil(obj["master"])
         obj.removeValue(forKey: "master")
         let old = try JSONSerialization.data(withJSONObject: obj)
         let decoded = try AppStore.decoder.decode(Board.self, from: old)
         XCTAssertEqual(decoded.name, "Old")
-        XCTAssertNil(decoded.master)
+        XCTAssertNil(decoded.mate)
 
-        // A whole store file from before the master feature loads without falling back to a fresh store.
+        // A whole store file from before the mate feature loads without falling back to a fresh store.
         let data = AppData(boards: [decoded], cards: [])
         var storeObj = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(data)) as? [String: Any])
         storeObj["boards"] = [obj]
@@ -202,11 +202,11 @@ final class MCPToolsTests: XCTestCase {
 
     func testDeepLinkRoundTrip() {
         let id = UUID()
-        for link in [DeepLink.board(id), .master(id), .card(id)] {
+        for link in [DeepLink.board(id), .mate(id), .card(id)] {
             XCTAssertEqual(DeepLink(url: link.url), link, link.string)
         }
         XCTAssertEqual(DeepLink.board(id).string, "clawban://board/\(id.uuidString)")
-        XCTAssertEqual(DeepLink.master(id).string, "clawban://board/\(id.uuidString)/master")
+        XCTAssertEqual(DeepLink.mate(id).string, "clawban://board/\(id.uuidString)/mate")
         XCTAssertEqual(DeepLink(url: URL(string: "CLAWBAN://card/\(id.uuidString.lowercased())")!), .card(id))
         XCTAssertNil(DeepLink(url: URL(string: "clawban://board/not-a-uuid")!))
         XCTAssertNil(DeepLink(url: URL(string: "https://board/\(id.uuidString)")!))
@@ -338,7 +338,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(d["branch"] as? String, "clawban/build")
         XCTAssertTrue(read.text.contains("clawban://card/\(card.id.uuidString)"))
 
-        // The agent is waiting on the user's question: the master can't answer it, and nothing is sent.
+        // The agent is waiting on the user's question: the mate can't answer it, and nothing is sent.
         let refused = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Use option B"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("waiting for the user's answer"), refused.text)
@@ -404,10 +404,10 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.agent?.settled, nil, "Not marked settled when T3 refuses")
     }
 
-    // MARK: Master notifications
+    // MARK: Mate notifications
 
-    func testMasterNotificationsBaselineAndDedupe() {
-        var n = MasterNotifications()
+    func testMateNotificationsBaselineAndDedupe() {
+        var n = MateNotifications()
         let card = UUID()
         var a = CardAgent(threadID: "t", status: .waiting, lastMessage: "Which DB?")
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "State at launch is only the baseline")
@@ -454,21 +454,21 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(n.observe(cardID: card, agent: fresh), [])
     }
 
-    func testMasterNotificationMessageFormat() {
+    func testMateNotificationMessageFormat() {
         let id = UUID()
         let card = Card(id: id, boardID: UUID(), columnID: UUID(), title: "Explore incorporating Mythos into the planner pipeline today",
                         linear: CardLinear(issueID: "i", identifier: "PLA-1548", url: "https://linear.app/x"))
-        let line = MasterNotifications.line(for: card, .needsInput(lastMessage: String(repeating: "q", count: 400)))
+        let line = MateNotifications.line(for: card, .needsInput(lastMessage: String(repeating: "q", count: 400)))
         XCTAssertTrue(line.hasPrefix("[Clawban] PLA-1548 \"Explore incorporating Mythos"), line)
         XCTAssertTrue(line.contains("agent needs your input — \"" + String(repeating: "q", count: 300) + "…\""), line)
         XCTAssertTrue(line.hasSuffix("Card: clawban://card/\(id.uuidString)."), line)
-        let one = MasterNotifications.message(lines: [line])
-        XCTAssertTrue(one.hasSuffix(MasterNotifications.replyHint))
-        XCTAssertTrue(MasterNotifications.replyHint.contains("never to answer an agent's question"))
+        let one = MateNotifications.message(lines: [line])
+        XCTAssertTrue(one.hasSuffix(MateNotifications.replyHint))
+        XCTAssertTrue(MateNotifications.replyHint.contains("never to answer an agent's question"))
         XCTAssertTrue(line.contains("This is the user's to answer in T3: do not answer it"), line)
-        let answered = MasterNotifications.line(for: card, .answered("Use Postgres"))
+        let answered = MateNotifications.line(for: card, .answered("Use Postgres"))
         XCTAssertTrue(answered.contains("the user answered the agent's question — \"Use Postgres\""), answered)
-        XCTAssertEqual(MasterNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)
+        XCTAssertEqual(MateNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)
     }
 
     // MARK: Hands-off cards
@@ -478,7 +478,7 @@ final class MCPToolsTests: XCTestCase {
         var card = try XCTUnwrap(store.addCard(title: "Mine", boardID: b.id, columnID: b.columns[0].id))
         store.setAgent(CardAgent(threadID: "t-h", status: .waiting, lastMessage: "secret msg"), for: card.id)
         card = try XCTUnwrap(store.card(card.id))
-        card.masterHandsOff = true
+        card.mateHandsOff = true
         store.updateCard(card)
         return (b, try XCTUnwrap(store.card(card.id)))
     }
@@ -528,27 +528,27 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(info["agent"])
     }
 
-    func testMasterIsNotToldAboutHandsOffCards() throws {
+    func testMateIsNotToldAboutHandsOffCards() throws {
         var board = Board(name: "B", columns: Board.personalColumns())
-        board.master = MasterLink(threadID: "master-1")
+        board.mate = MateLink(threadID: "mate-1")
         let agent = CardAgent(threadID: "t-1", status: .running)
         var card = Card(boardID: board.id, columnID: board.columns[0].id, title: "C")
-        XCTAssertEqual(MasterNotifications.masterThread(for: card, board: board, agent: agent), "master-1")
-        card.masterHandsOff = true
-        XCTAssertNil(MasterNotifications.masterThread(for: card, board: board, agent: agent))
-        let merged = MasterNotifications.userNotifications(for: [.prMerged(PullRequestRef(number: 25120, url: "u"))],
+        XCTAssertEqual(MateNotifications.mateThread(for: card, board: board, agent: agent), "mate-1")
+        card.mateHandsOff = true
+        XCTAssertNil(MateNotifications.mateThread(for: card, board: board, agent: agent))
+        let merged = MateNotifications.userNotifications(for: [.prMerged(PullRequestRef(number: 25120, url: "u"))],
                                                            agent: agent)
         XCTAssertEqual(merged.map(\.title), [], "A merge doesn't notify the user")
     }
 
     func testOldCardJSONWithoutHandsOffDecodes() throws {
         var card = Card(boardID: UUID(), columnID: UUID(), title: "Old")
-        card.masterHandsOff = true
+        card.mateHandsOff = true
         var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(card)) as? [String: Any])
         XCTAssertEqual(obj["masterHandsOff"] as? Bool, true)
         obj.removeValue(forKey: "masterHandsOff")
         let old = try AppStore.decoder.decode(Card.self, from: JSONSerialization.data(withJSONObject: obj))
-        XCTAssertNil(old.masterHandsOff)
+        XCTAssertNil(old.mateHandsOff)
         XCTAssertFalse(old.isHandsOff)
     }
 

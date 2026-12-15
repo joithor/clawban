@@ -1,7 +1,7 @@
 import Foundation
 
-/// `@` completion in the master chat: find the `@word` being typed, rank the cards it could mean, and write the
-/// reference the master reads (a markdown link to the card, so it resolves exactly and the user can click it).
+/// `@` completion in the mate chat: find the `@word` being typed, rank the cards it could mean, and write the
+/// reference the mate reads (a markdown link to the card, so it resolves exactly and the user can click it).
 enum CardMentions {
     struct Token: Equatable {
         var range: NSRange
@@ -75,7 +75,7 @@ enum CardMentions {
 
     /// What goes in the message, e.g. `[PLA-12 Fix export](clawban://card/<id>)`.
     static func reference(for card: Card) -> String {
-        let label = (card.linearIssue.map { $0.identifier + " " } ?? "") + MasterNotifications.oneLine(card.title, limit: 60)
+        let label = (card.linearIssue.map { $0.identifier + " " } ?? "") + MateNotifications.oneLine(card.title, limit: 60)
         let safe = label.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
         return "[\(safe)](\(DeepLink.card(card.id).string))"
     }

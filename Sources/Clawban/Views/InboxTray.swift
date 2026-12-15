@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The board inbox in the master panel: a slim bar above the composer that opens into the open items the minion
-/// brought, each with its options, a reply field, Dismiss and "Discuss with master".
+/// The board inbox in the mate panel: a slim bar above the composer that opens into the open items the minion
+/// brought, each with its options, a reply field, Dismiss and "Discuss with mate".
 /// It takes plain values (not the board), so a chat poll that redraws the conversation doesn't redraw the tray.
 struct InboxTray: View, Equatable {
     var boardID: UUID
@@ -24,7 +24,7 @@ struct InboxTray: View, Equatable {
     /// Open items, newest first.
     static func sorted(_ items: [InboxItem]) -> [InboxItem] {
         items.filter(\.isOpen).sorted {
-            if $0.isHeld != $1.isHeld { return !$0.isHeld }   // the master's items last
+            if $0.isHeld != $1.isHeld { return !$0.isHeld }   // the mate's items last
             return $0.createdAt > $1.createdAt
         }
     }
@@ -43,11 +43,11 @@ struct InboxTray: View, Equatable {
         if need > 0 { parts.append("\(need) need you") }
         if fyi > 0 { parts.append("\(fyi) fyi") }
         let held = items.filter(\.isHeld).count
-        if held > 0 { parts.append("\(held) with master") }
+        if held > 0 { parts.append("\(held) with mate") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The tray shows on the master's chat when the board has a minion or any items.
+    /// The tray shows on the mate's chat when the board has a minion or any items.
     static func isVisible(hasMinion: Bool, itemCount: Int) -> Bool { hasMinion || itemCount > 0 }
 
     /// The most recent resolved items, newest first.
@@ -170,7 +170,7 @@ private struct InboxRow: View {
             replyField
             HStack(spacing: 8) {
                 Button("Dismiss") { run { try await InboxActions.dismiss(item, boardID: boardID, store: store, send: Self.send) } }
-                Button("Discuss with master") {
+                Button("Discuss with mate") {
                     run {
                         try await InboxActions.discuss(item, boardID: boardID, store: store, send: Self.send)
                         onDiscussed()
@@ -200,13 +200,13 @@ private struct InboxRow: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
     }
 
-    /// The minion's stored link, else its thread id on the master's link (same T3 environment).
+    /// The minion's stored link, else its thread id on the mate's link (same T3 environment).
     static func minionLink(_ board: Board?) -> String? {
         guard let minion = board?.minion else { return nil }
         if let link = minion.link { return link }
-        guard let master = board?.master?.link, let slash = master.lastIndex(of: "/") else { return nil }
+        guard let mate = board?.mate?.link, let slash = mate.lastIndex(of: "/") else { return nil }
         let id = minion.threadID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? minion.threadID
-        return String(master[...slash]) + id
+        return String(mate[...slash]) + id
     }
 
     private var cardAgentLink: String? {

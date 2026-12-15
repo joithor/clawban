@@ -12,8 +12,8 @@ struct BoardCanvasButton: View {
         let local = board.boardCanvases
         Menu {
             if !local.isEmpty {
-                Button { withAnimation(Theme.springy) { store.openMasterPanel(for: board.id, tab: .canvas) } } label: {
-                    Label("Show the Master's Canvas", systemImage: "rectangle.on.rectangle.angled")
+                Button { withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) } } label: {
+                    Label("Show the Mate's Canvas", systemImage: "rectangle.on.rectangle.angled")
                 }
                 if !list.isEmpty { Divider() }
             }
@@ -39,7 +39,7 @@ struct BoardCanvasButton: View {
             Label("Canvas", systemImage: list.isEmpty && local.isEmpty ? "rectangle.on.rectangle" : "rectangle.on.rectangle.fill")
         } primaryAction: {
             if !local.isEmpty {
-                withAnimation(Theme.springy) { store.openMasterPanel(for: board.id, tab: .canvas) }
+                withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) }
             } else if let first = list.first { NSWorkspace.shared.open(first.url) } else { link() }
         }
         .help(list.isEmpty ? "Link a Vitalize canvas to track this board"
@@ -81,7 +81,7 @@ struct LinkCanvasSheet: View {
             Label("Link Canvas", systemImage: "rectangle.on.rectangle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.text)
-            Text("A Vitalize canvas that tracks this board. It shows in the toolbar and the stats bar, and the master "
+            Text("A Vitalize canvas that tracks this board. It shows in the toolbar and the stats bar, and the mate "
                  + "and the board's agents are told about it so they can read and update it.")
                 .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)

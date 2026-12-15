@@ -232,7 +232,7 @@ final class LocalOnlyCardTests: XCTestCase {
         let off = try store.importT3Thread(thread("a-1"), t3: link, boardID: board.id, createLinearIssue: false)
         XCTAssertEqual(store.card(off.id)?.localOnly, true)
         XCTAssertEqual(store.card(off.id)?.dirty, false)
-        XCTAssertEqual(store.card(off.id)?.masterHandsOff, true)
+        XCTAssertEqual(store.card(off.id)?.mateHandsOff, true)
 
         store.setCreateTicketForSessions(false, for: board.id)
         let byDefault = try store.importT3Thread(thread("a-2"), t3: link, boardID: board.id)

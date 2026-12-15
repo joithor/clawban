@@ -72,10 +72,10 @@ enum T3Failures {
         if lower.contains("provider could not start") { return "Provider couldn't start the turn" }
         // T3's own title, the text before the first colon.
         let head = failure.split(separator: ":", maxSplits: 1).first.map(String.init) ?? failure
-        return MasterNotifications.oneLine(head, limit: 60)
+        return MateNotifications.oneLine(head, limit: 60)
     }
 
-    /// What to do about it, for the master and the card panel.
+    /// What to do about it, for the mate and the card panel.
     static func suggestedFix(_ failure: String?, branch: String? = nil) -> String {
         if let failure, failure.lowercased().contains("branch_already_exists") {
             let name = branch.map { " (\($0))" } ?? ""

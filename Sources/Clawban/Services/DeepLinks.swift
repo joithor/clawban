@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
 
-/// `clawban://board/<id>`, `clawban://board/<id>/master`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
+/// `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
 enum DeepLink: Equatable {
     case board(UUID)
-    case master(UUID)
-    /// The board's master panel with its inbox tray open.
+    case mate(UUID)
+    /// The board's mate panel with its inbox tray open.
     case inbox(UUID)
     case card(UUID)
 
@@ -20,7 +20,7 @@ enum DeepLink: Equatable {
         switch parts[0].lowercased() {
         case "board":
             switch parts.count >= 3 ? parts[2].lowercased() : "" {
-            case "master": self = .master(id)
+            case "mate", "master": self = .mate(id)  // master: links from before the rename
             case "inbox": self = .inbox(id)
             default: self = .board(id)
             }
@@ -32,7 +32,7 @@ enum DeepLink: Equatable {
     var url: URL {
         switch self {
         case .board(let id): URL(string: "clawban://board/\(id.uuidString)")!
-        case .master(let id): URL(string: "clawban://board/\(id.uuidString)/master")!
+        case .mate(let id): URL(string: "clawban://board/\(id.uuidString)/mate")!
         case .inbox(let id): URL(string: "clawban://board/\(id.uuidString)/inbox")!
         case .card(let id): URL(string: "clawban://card/\(id.uuidString)")!
         }
@@ -44,7 +44,7 @@ enum DeepLink: Equatable {
     var label: String {
         switch self {
         case .board: "Open board"
-        case .master: "Open master"
+        case .mate: "Open mate"
         case .inbox: "Open inbox"
         case .card: "Open card"
         }
@@ -89,16 +89,16 @@ enum Navigator {
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id
             store.selectedCardID = nil
-        case .master(let id):
+        case .mate(let id):
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id
             store.selectedCardID = nil
-            store.masterPanelOpen = true
+            store.matePanelOpen = true
         case .inbox(let id):
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id
             store.selectedCardID = nil
-            store.openMasterPanel(for: id, tab: .chat)
+            store.openMatePanel(for: id, tab: .chat)
             store.inboxExpandRequest = id
         case .card(let id):
             guard let card = store.card(id) else { return false }

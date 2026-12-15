@@ -102,7 +102,7 @@ final class BoardCanvasLinkTests: XCTestCase {
         let agentPrompt = AgentMonitor.prompt(for: card, board: board, extra: "")
         XCTAssertTrue(agentPrompt.contains("https://studio.vitalize.build/c/c9"))
         XCTAssertTrue(agentPrompt.contains("canvas__get"))
-        XCTAssertTrue(MasterSession.prompt(for: board).contains("https://studio.vitalize.build/c/c9"))
+        XCTAssertTrue(MateSession.prompt(for: board).contains("https://studio.vitalize.build/c/c9"))
         XCTAssertFalse(AgentMonitor.prompt(for: card, board: plain, extra: "").contains("studio.vitalize.build"))
     }
 }

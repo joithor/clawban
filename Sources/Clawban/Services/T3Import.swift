@@ -5,14 +5,14 @@ import Foundation
 enum T3Import {
     /// Where a thread already lives in Clawban.
     enum Claim: Equatable {
-        /// A board's master thread. These aren't offered for import.
-        case master(boardID: UUID, board: String)
+        /// A board's mate thread. These aren't offered for import.
+        case mate(boardID: UUID, board: String)
         /// The agent thread of a card.
         case card(cardID: UUID, boardID: UUID, board: String)
 
         var boardName: String {
             switch self {
-            case .master(_, let board), .card(_, _, let board): board
+            case .mate(_, let board), .card(_, _, let board): board
             }
         }
     }
@@ -49,7 +49,7 @@ enum T3Import {
         return trimmed
     }
 
-    /// Every thread Clawban already holds: board masters, and the agents of cards that aren't being deleted.
+    /// Every thread Clawban already holds: board mates, and the agents of cards that aren't being deleted.
     static func claims(_ data: AppData) -> [String: Claim] {
         var out: [String: Claim] = [:]
         let names = Dictionary(data.boards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -58,13 +58,13 @@ enum T3Import {
             out[key(agent.threadID)] = .card(cardID: card.id, boardID: card.boardID, board: name)
         }
         for board in data.boards {
-            if let m = board.master { out[key(m.threadID)] = .master(boardID: board.id, board: board.name) }
-            if let m = board.minion { out[key(m.threadID)] = .master(boardID: board.id, board: board.name) }
+            if let m = board.mate { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
+            if let m = board.minion { out[key(m.threadID)] = .mate(boardID: board.id, board: board.name) }
         }
         return out
     }
 
-    /// The threads to offer, newest first: master threads and sub-threads (those with a parent) are left out; threads already on a card are kept (marked)
+    /// The threads to offer, newest first: mate threads and sub-threads (those with a parent) are left out; threads already on a card are kept (marked)
     /// so the user can find their session and jump to its card.
     static func rows(threads: [T3ThreadSummary], projects: [T3Project], data: AppData) -> [Row] {
         let claims = claims(data)
@@ -75,7 +75,7 @@ enum T3Import {
                 if t.parentThreadID != nil { return nil }
                 var row = Row(thread: t, projectTitle: t.projectID.flatMap { titles[$0] })
                 switch claims[key(t.id)] {
-                case .master: return nil
+                case .mate: return nil
                 case .card(let cardID, _, let board): row.onCard = OnCard(cardID: cardID, board: board)
                 case nil: break
                 }

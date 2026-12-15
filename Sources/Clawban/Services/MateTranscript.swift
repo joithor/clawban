@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-// The master chat's transcript, read from T3's turn items.
+// The mate chat's transcript, read from T3's turn items.
 //
 // T3's CLI (`t3 thread show --json`) only returns message text, and T3 has no stream or watch command that
 // Clawban can use without its own auth token. T3 does record every turn item (messages, reasoning, commands,
@@ -24,7 +24,7 @@ struct TranscriptTool: Hashable {
     var summary: String
     /// Full input (command, JSON arguments, pattern), shown when expanded.
     var input: String?
-    /// Output, diff or result, shown when expanded. Capped at `MasterTranscript.outputCap`.
+    /// Output, diff or result, shown when expanded. Capped at `MateTranscript.outputCap`.
     var output: String?
     /// Set when the agent drew a page in the chat (T3's `html_render`).
     var page: TranscriptHTMLPage?
@@ -38,7 +38,7 @@ struct TranscriptHTMLPage: Hashable {
 
     var url: URL? {
         guard !attachmentID.isEmpty, attachmentID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
-        return MasterTranscript.t3AttachmentsDir.appendingPathComponent(attachmentID + ".html")
+        return MateTranscript.t3AttachmentsDir.appendingPathComponent(attachmentID + ".html")
     }
 }
 
@@ -79,13 +79,13 @@ struct T3TurnItemRow: Decodable, Equatable {
 }
 
 /// The state of the thread's latest run, as the panel shows it.
-enum MasterRunState: Equatable {
+enum MateRunState: Equatable {
     case idle, running, waitingForInput, done, failed(String?), interrupted
 
     var isActive: Bool { self == .running }
 }
 
-enum MasterTranscript {
+enum MateTranscript {
     static let outputCap = 6000
 
     static var attachmentsDir: URL {
@@ -187,7 +187,7 @@ enum MasterTranscript {
                 let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
                 return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
             }
-            return make(.request(text: qs.isEmpty ? "The master asked a question." : qs.joined(separator: "\n\n")))
+            return make(.request(text: qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")))
         case "approval_request":
             let prompt = firstLine(p["prompt"] as? String ?? "", max: 200)
             return make(.request(text: "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt))))
@@ -233,7 +233,7 @@ enum MasterTranscript {
     }
 
     /// The run state shown in the panel, from the latest run's status and any open questions.
-    static func runState(latestRunStatus: String?, items: [TranscriptItem]) -> MasterRunState {
+    static func runState(latestRunStatus: String?, items: [TranscriptItem]) -> MateRunState {
         let lastError: String? = items.last.flatMap {
             if case .notice(let text, true) = $0.kind { return text }
             return nil

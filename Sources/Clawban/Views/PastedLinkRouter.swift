@@ -72,7 +72,7 @@ struct PastedLinkRouter: NSViewRepresentable {
             monitor = nil
         }
 
-        /// Clicking the board doesn't move focus off the master chat's text view (SwiftUI views don't take it), so ⌘V
+        /// Clicking the board doesn't move focus off the mate chat's text view (SwiftUI views don't take it), so ⌘V
         /// would keep pasting into the chat. A click outside every text input lets go of it.
         private func releaseTextFocus(for event: NSEvent) {
             guard let window, event.window === window, window.firstResponder is NSText,

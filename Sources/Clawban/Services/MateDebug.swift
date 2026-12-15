@@ -1,15 +1,15 @@
 import Foundation
 
-/// The "copy debug info" report from the master chat: what Clawban knows about a board's inbox and its master/minion
+/// The "copy debug info" report from the mate chat: what Clawban knows about a board's inbox and its mate/minion
 /// threads, as plain text to paste into a bug report. Never includes tokens or keys; chat text is cut short.
-enum MasterDebug {
+enum MateDebug {
     struct Context {
         var now: Date
         var t3Reachable: Bool?
         var canMessage: Bool
         var lastDigestCheck: Date?
         var lastDigestAttempt: Date?
-        var masterRun: InboxActions.LatestRun?
+        var mateRun: InboxActions.LatestRun?
         var minionRun: InboxActions.LatestRun?
     }
 
@@ -31,20 +31,20 @@ enum MasterDebug {
 
     static func report(board: Board, chatItems: [TranscriptItem], context c: Context) -> String {
         var out: [String] = ["Clawban debug · board \"\(board.name)\" · \(c.now.formatted(.iso8601))"]
-        out.append("instructions: current v\(MasterUpdates.currentVersion); master v\(board.master?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
-        out.append("master thread: \(board.master?.threadID ?? "none") · \(run(c.masterRun, c.now))")
+        out.append("instructions: current v\(MateUpdates.currentVersion); mate v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
+        out.append("mate thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now))")
         out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now))")
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
-        let lull = c.masterRun.map { InboxActions.isLull($0, now: c.now) }
+        let lull = c.mateRun.map { InboxActions.isLull($0, now: c.now) }
         out.append("digests: last check \(ago(c.lastDigestCheck, c.now)), last send attempt \(ago(c.lastDigestAttempt, c.now)); "
-                   + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the master quiet \(Int(InboxActions.lull))s; master quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")
+                   + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the mate quiet \(Int(InboxActions.lull))s; mate quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")
         let inbox = board.inbox ?? []
         out.append("")
         out.append("inbox (\(inbox.filter(\.isOpen).count) open, \(inbox.filter { !$0.isOpen }.count) resolved):")
         for item in inbox.sorted(by: { $0.createdAt < $1.createdAt }).suffix(15) {
-            var state = !item.isOpen ? "RESOLVED" : item.isHeld ? "open/with-master" : "open"
+            var state = !item.isOpen ? "RESOLVED" : item.isHeld ? "open/with-mate" : "open"
             if item.isOpen {
-                if item.digestedAt == nil { state += " · NOT digested to master" }
+                if item.digestedAt == nil { state += " · NOT digested to mate" }
                 if InboxActions.shouldNotify(item, now: c.now) { state += " · due to notify user" }
             }
             out.append("- \(item.id) [\(item.kind.rawValue)] \(clip(item.displaySummary, 90)) · \(state)")

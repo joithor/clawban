@@ -2,14 +2,14 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// An image the user added to the master composer. It is saved to Clawban's attachments folder as soon as it's
+/// An image the user added to the mate composer. It is saved to Clawban's attachments folder as soon as it's
 /// added, because T3's CLI can't send images: the message carries the file's path for the agent to open.
 struct ComposerImage: Identifiable, Equatable {
     var id = UUID()
     var url: URL
 }
 
-enum MasterAttachments {
+enum MateAttachments {
     /// Images found on a pasteboard (copied image data, or image files from Finder), saved to the attachments folder.
     @MainActor
     static func save(from pasteboard: NSPasteboard) -> [ComposerImage] {
@@ -55,7 +55,7 @@ enum MasterAttachments {
     }
 
     static func write(data: Data, ext: String) -> ComposerImage? {
-        let dir = MasterTranscript.attachmentsDir
+        let dir = MateTranscript.attachmentsDir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
             .replacingOccurrences(of: ":", with: "")
@@ -66,7 +66,7 @@ enum MasterAttachments {
 
     /// Removes an image the user took out of the composer before sending.
     static func discard(_ image: ComposerImage) {
-        guard image.url.path.hasPrefix(MasterTranscript.attachmentsDir.path) else { return }
+        guard image.url.path.hasPrefix(MateTranscript.attachmentsDir.path) else { return }
         try? FileManager.default.removeItem(at: image.url)
     }
 
@@ -76,7 +76,7 @@ enum MasterAttachments {
         guard !images.isEmpty else { return trimmed }
         let body = trimmed.isEmpty ? (images.count == 1 ? "Please look at the attached image." : "Please look at the attached images.")
             : trimmed
-        return body + "\n\n" + images.map { MasterTranscript.pathMarker(for: $0.url) }.joined(separator: "\n")
+        return body + "\n\n" + images.map { MateTranscript.pathMarker(for: $0.url) }.joined(separator: "\n")
     }
 }
 

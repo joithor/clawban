@@ -2,7 +2,7 @@ import SQLite3
 import XCTest
 @testable import Clawban
 
-/// The board Inbox: what the minion's `clawban_tell_master` creates, the user's answers, the master's tools, and the
+/// The board Inbox: what the minion's `clawban_tell_mate` creates, the user's answers, the mate's tools, and the
 /// lull digest. Every send and run read is a fake.
 @MainActor
 final class InboxTests: XCTestCase {
@@ -32,8 +32,8 @@ final class InboxTests: XCTestCase {
     private func makeStore(minion: Bool = true) -> (AppStore, Board, Card) {
         let store = AppStore(fileURL: dir.appendingPathComponent("store.json"))
         let b = store.addBoard(Board(name: "Plans", columns: Board.personalColumns()))
-        store.setMaster(MasterLink(threadID: "master-1"), for: b.id)
-        if minion { store.setMinion(MasterLink(threadID: "minion-1"), for: b.id) }
+        store.setMate(MateLink(threadID: "mate-1"), for: b.id)
+        if minion { store.setMinion(MateLink(threadID: "minion-1"), for: b.id) }
         let card = store.addCard(title: "Fix the export", boardID: b.id, columnID: b.columns[0].id)!
         return (store, store.board(b.id)!, card)
     }
@@ -51,7 +51,7 @@ final class InboxTests: XCTestCase {
     }
 
     private let minion = ToolContext(t3ThreadID: "minion-1")
-    private let master = ToolContext(t3ThreadID: "master-1")
+    private let mate = ToolContext(t3ThreadID: "mate-1")
 
     private func item(_ kind: InboxItem.Kind = .decision, _ summary: String = "Which DB?", created: Date = .now) -> InboxItem {
         InboxItem(kind: kind, summary: summary, detail: summary + " Details.", options: [.init(label: "Postgres"), .init(label: "SQLite")],
@@ -61,26 +61,26 @@ final class InboxTests: XCTestCase {
     func testHoldMovesItemOutOfTheUsersCountWithoutResolving() async throws {
         let (store, b, _) = makeStore()
         let (r, box) = router(store)
-        _ = await r.call(name: "clawban_tell_master", arguments: ["message": "Post the notice", "summary": "Post it", "kind": "action"], context: minion)
+        _ = await r.call(name: "clawban_tell_mate", arguments: ["message": "Post the notice", "summary": "Post it", "kind": "action"], context: minion)
         let it = try XCTUnwrap(store.board(b.id)?.openInbox.first)
         XCTAssertEqual(store.board(b.id)?.openInboxCount, 1)
         XCTAssertTrue(InboxActions.shouldNotify(it, now: it.createdAt.addingTimeInterval(3600)))
-        let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": it.id, "hold": true], context: master)
+        let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": it.id, "hold": true], context: mate)
         XCTAssertFalse(res.isError, res.text)
         let held = try XCTUnwrap(store.board(b.id)?.openInbox.first)
         XCTAssertTrue(held.isOpen && held.isHeld)
         XCTAssertEqual(store.board(b.id)?.openInboxCount, 0)
         XCTAssertFalse(InboxActions.shouldNotify(held, now: held.createdAt.addingTimeInterval(3600)))
-        XCTAssertEqual(InboxTray.countsText([held]), "1 with master")
+        XCTAssertEqual(InboxTray.countsText([held]), "1 with mate")
         XCTAssertTrue(box.sent.isEmpty, "The minion isn't told anything")
     }
 
-    // MARK: clawban_tell_master
+    // MARK: clawban_tell_mate
 
-    func testTellMasterStructured() async throws {
+    func testTellMateStructured() async throws {
         let (store, b, card) = makeStore()
         let (r, box) = router(store)
-        let res = await r.call(name: "clawban_tell_master", arguments: [
+        let res = await r.call(name: "clawban_tell_mate", arguments: [
             "message": "We need a database. **Postgres** scales; SQLite is simpler.",
             "summary": "Which database for the export?", "kind": "decision", "card": card.id.uuidString,
             "options": [["label": "Postgres", "detail": "Scales"], "SQLite"], "pick": "sqlite",
@@ -94,14 +94,14 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(it.choices.first?.detail, "Scales")
         XCTAssertEqual(it.pick, 1, "Picked by label, case-insensitively")
         XCTAssertTrue(it.id.hasPrefix("ib-"))
-        XCTAssertTrue(box.sent.isEmpty, "Nothing is sent to the master")
-        XCTAssertTrue(box.notified.isEmpty, "The master gets to triage first; the user is notified later if it's still open")
+        XCTAssertTrue(box.sent.isEmpty, "Nothing is sent to the mate")
+        XCTAssertTrue(box.notified.isEmpty, "The mate gets to triage first; the user is notified later if it's still open")
     }
 
-    func testTellMasterPlainDerivesSummaryAndDefaultsToDecision() async throws {
+    func testTellMatePlainDerivesSummaryAndDefaultsToDecision() async throws {
         let (store, b, _) = makeStore()
         let (r, _) = router(store)
-        let res = await r.call(name: "clawban_tell_master", arguments: [
+        let res = await r.call(name: "clawban_tell_mate", arguments: [
             "message": "## **Blocked** on the prod login. I need it to run the migration.\n\nMore here.",
             "options": ["Get it", "Skip"], "pick": 1,
         ], context: minion)
@@ -117,30 +117,30 @@ final class InboxTests: XCTestCase {
         let now = Date.now
         var d = item(.decision, "D"), a = item(.action, "A"), f = item(.fyi, "F")
         d.createdAt = now; a.createdAt = now; f.createdAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(d, now: now), "Not before the master has had it")
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now), "Not before the mate has had it")
         d.digestedAt = now; a.digestedAt = now; f.digestedAt = now
         XCTAssertFalse(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace - 1), "Still in its grace")
         XCTAssertTrue(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace))
         XCTAssertTrue(InboxActions.shouldNotify(a, now: now + InboxActions.triageGrace))
         XCTAssertFalse(InboxActions.shouldNotify(f, now: now + 3600), "FYIs never notify")
         d.resolvedAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Settled by the master")
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Settled by the mate")
         var unseen = item(.decision, "U"); unseen.createdAt = now
         XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter - 1))
-        XCTAssertTrue(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter), "The master never got it")
+        XCTAssertTrue(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter), "The mate never got it")
         unseen.notifiedAt = now
         XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + 3600), "Only once")
     }
 
-    func testMasterAnsweringInAMessageSettlesTheItem() async {
+    func testMateAnsweringInAMessageSettlesTheItem() async {
         let (store, b, _) = makeStore()
         let (r, box) = router(store)
         let a = item(), other = item(.decision, "Other")
         store.addInboxItem(a, to: b.id)
         store.addInboxItem(other, to: b.id)
-        let res = await r.call(name: "clawban_tell_minion", arguments: ["message": "Re: \(a.id) (cutover): yes, go."], context: master)
+        let res = await r.call(name: "clawban_tell_minion", arguments: ["message": "Re: \(a.id) (cutover): yes, go."], context: mate)
         XCTAssertFalse(res.isError, res.text)
-        XCTAssertTrue(store.inboxItem(a.id)?.item.resolution?.hasPrefix("Master: ") ?? false)
+        XCTAssertTrue(store.inboxItem(a.id)?.item.resolution?.hasPrefix("Mate: ") ?? false)
         XCTAssertTrue(store.inboxItem(other.id)?.item.isOpen ?? false)
         XCTAssertEqual(box.sent.count, 1)
     }
@@ -152,8 +152,8 @@ final class InboxTests: XCTestCase {
         let a = item(.decision, "Pick"), settled = item(.decision, "Done"), f = item(.fyi, "Fyi")
         for i in [a, settled, f] { store.addInboxItem(i, to: b.id) }
         await monitor.sendInboxDigests()
-        XCTAssertTrue(posted.isEmpty, "Just handed to the master")
-        store.resolveInboxItem(settled.id, boardID: b.id, resolution: "Master: yes")
+        XCTAssertTrue(posted.isEmpty, "Just handed to the mate")
+        store.resolveInboxItem(settled.id, boardID: b.id, resolution: "Mate: yes")
         clock.now += InboxActions.triageGrace + AgentMonitor.digestCheckInterval
         await monitor.sendInboxDigests()
         XCTAssertEqual(posted, ["Decision needed:inbox-\(a.id)"])
@@ -166,29 +166,29 @@ final class InboxTests: XCTestCase {
         let (store, b, _) = makeStore()
         let (r, box) = router(store)
         for kind in ["decision", "action", "fyi"] {
-            let res = await r.call(name: "clawban_tell_master", arguments: ["message": "A \(kind).", "kind": kind], context: minion)
+            let res = await r.call(name: "clawban_tell_mate", arguments: ["message": "A \(kind).", "kind": kind], context: minion)
             XCTAssertFalse(res.isError, res.text)
         }
         XCTAssertEqual(store.board(b.id)?.openInbox.map(\.kind), [.decision, .action, .fyi])
         XCTAssertTrue(box.notified.isEmpty)
     }
 
-    func testTellMasterRefusedForNonMinionAndBadArguments() async {
+    func testTellMateRefusedForNonMinionAndBadArguments() async {
         let (store, b, _) = makeStore()
         let (r, _) = router(store)
-        let fromMaster = await r.call(name: "clawban_tell_master", arguments: ["message": "x"], context: master)
-        XCTAssertTrue(fromMaster.isError)
-        let fromOutside = await r.call(name: "clawban_tell_master", arguments: ["message": "x", "board": b.name])
+        let fromMate = await r.call(name: "clawban_tell_mate", arguments: ["message": "x"], context: mate)
+        XCTAssertTrue(fromMate.isError)
+        let fromOutside = await r.call(name: "clawban_tell_mate", arguments: ["message": "x", "board": b.name])
         XCTAssertTrue(fromOutside.isError)
-        let badKind = await r.call(name: "clawban_tell_master", arguments: ["message": "x", "kind": "urgent"], context: minion)
+        let badKind = await r.call(name: "clawban_tell_mate", arguments: ["message": "x", "kind": "urgent"], context: minion)
         XCTAssertTrue(badKind.isError)
-        let badPick = await r.call(name: "clawban_tell_master", arguments: ["message": "x", "options": ["A"], "pick": 3], context: minion)
+        let badPick = await r.call(name: "clawban_tell_mate", arguments: ["message": "x", "options": ["A"], "pick": 3], context: minion)
         XCTAssertTrue(badPick.isError)
         XCTAssertEqual(store.board(b.id)?.openInboxCount, 0)
 
         let (soloStore, solo, _) = makeStore(minion: false)
         let (soloRouter, _) = router(soloStore)
-        let noMinion = await soloRouter.call(name: "clawban_tell_master", arguments: ["message": "x", "board": solo.name], context: master)
+        let noMinion = await soloRouter.call(name: "clawban_tell_mate", arguments: ["message": "x", "board": solo.name], context: mate)
         XCTAssertTrue(noMinion.isError)
     }
 
@@ -252,14 +252,14 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(decision.id)?.item.resolution, "Dismissed")
     }
 
-    func testDiscussSendsAnInboxMessageToTheMasterAndLeavesItOpen() async throws {
+    func testDiscussSendsAnInboxMessageToTheMateAndLeavesItOpen() async throws {
         let (store, b, card) = makeStore()
         var it = item()
         it.cardID = card.id
         store.addInboxItem(it, to: b.id)
         let box = Box()
         try await InboxActions.discuss(it, boardID: b.id, store: store) { box.add($0, $1) }
-        XCTAssertEqual(box.sent.first?.thread, "master-1")
+        XCTAssertEqual(box.sent.first?.thread, "mate-1")
         let text = try XCTUnwrap(box.sent.first?.text)
         XCTAssertTrue(text.hasPrefix("[Inbox] Which DB?"))
         XCTAssertTrue(text.contains(DeepLink.card(card.id).string))
@@ -284,7 +284,7 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(store.inboxItem(it.id)?.item.isOpen ?? false)
     }
 
-    // MARK: Master tools
+    // MARK: Mate tools
 
     func testInboxToolListsOpenAndResolved() async throws {
         let (store, b, _) = makeStore()
@@ -293,7 +293,7 @@ final class InboxTests: XCTestCase {
         store.addInboxItem(a, to: b.id)
         store.addInboxItem(done, to: b.id)
         store.resolveInboxItem(done.id, boardID: b.id, resolution: "Did it")
-        let res = await r.call(name: "clawban_inbox", arguments: [:], context: master)
+        let res = await r.call(name: "clawban_inbox", arguments: [:], context: mate)
         XCTAssertFalse(res.isError, res.text)
         let data = try XCTUnwrap(res.data as? [String: Any])
         let open = try XCTUnwrap(data["open"] as? [[String: Any]])
@@ -301,7 +301,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(open.first?["pick"] as? Int, 0)
         XCTAssertNil(data["resolved"])
 
-        let all = await r.call(name: "clawban_inbox", arguments: ["board": b.name, "include_resolved": true], context: master)
+        let all = await r.call(name: "clawban_inbox", arguments: ["board": b.name, "include_resolved": true], context: mate)
         let resolved = try XCTUnwrap((all.data as? [String: Any])?["resolved"] as? [[String: Any]])
         XCTAssertEqual(resolved.map { $0["answer"] as? String }, ["Did it"])
     }
@@ -319,27 +319,27 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(w.id)?.item.resolution, "Withdrawn: settled")
         XCTAssertTrue(box.sent.isEmpty, "Silently")
 
-        let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "SQLite"], context: master)
+        let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "SQLite"], context: mate)
         XCTAssertFalse(res.isError, res.text)
         XCTAssertEqual(box.sent.last?.thread, "minion-1")
         XCTAssertEqual(box.sent.last?.text, "[User] Re: Which DB? — SQLite")
         XCTAssertEqual(store.inboxItem(a.id)?.item.resolution, "SQLite")
 
-        let again = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "x"], context: master)
+        let again = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "x"], context: mate)
         XCTAssertTrue(again.isError, "Already resolved")
 
         box.fail = true
-        let failed = await r.call(name: "clawban_inbox_resolve", arguments: ["item": c.id, "answer": "Done"], context: master)
+        let failed = await r.call(name: "clawban_inbox_resolve", arguments: ["item": c.id, "answer": "Done"], context: mate)
         XCTAssertTrue(failed.isError)
         XCTAssertTrue(store.inboxItem(c.id)?.item.isOpen ?? false)
         box.fail = false
 
-        let dismissed = await r.call(name: "clawban_inbox_resolve", arguments: ["item": c.id], context: master)
+        let dismissed = await r.call(name: "clawban_inbox_resolve", arguments: ["item": c.id], context: mate)
         XCTAssertFalse(dismissed.isError, dismissed.text)
         XCTAssertEqual(box.sent.last?.text, "[User] Re: Rotate the key — dismissed")
         XCTAssertEqual(store.inboxItem(c.id)?.item.resolution, "Dismissed")
 
-        let missing = await r.call(name: "clawban_inbox_resolve", arguments: ["item": "ib-nope"], context: master)
+        let missing = await r.call(name: "clawban_inbox_resolve", arguments: ["item": "ib-nope"], context: mate)
         XCTAssertTrue(missing.isError)
     }
 
@@ -353,7 +353,7 @@ final class InboxTests: XCTestCase {
         store.addInboxItem(done, to: b.id)
         store.resolveInboxItem(done.id, boardID: b.id, resolution: "Dismissed")
 
-        let status = await r.call(name: "clawban_board_status", arguments: ["board": b.name], context: master)
+        let status = await r.call(name: "clawban_board_status", arguments: ["board": b.name], context: mate)
         XCTAssertTrue(status.text.contains("Inbox (waiting on the user)"))
         XCTAssertTrue(status.text.contains("\(open.id) [decision] Pick a DB (Fix the export)"))
         XCTAssertFalse(status.text.contains("Old news"))
@@ -361,7 +361,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(statusInbox.map { $0["id"] as? String }, [open.id])
         XCTAssertNil(statusInbox.first?["detail"], "The status leaves out the detail")
 
-        let get = await r.call(name: "clawban_get_board", arguments: ["board": b.name], context: master)
+        let get = await r.call(name: "clawban_get_board", arguments: ["board": b.name], context: mate)
         let getInbox = try XCTUnwrap((get.data as? [String: Any])?["inbox"] as? [[String: Any]])
         XCTAssertEqual(getInbox.map { $0["id"] as? String }, [open.id])
         XCTAssertEqual(getInbox.first?["detail"] as? String, open.detail)
@@ -375,7 +375,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(link.string, "clawban://board/\(id.uuidString)/inbox")
         XCTAssertEqual(DeepLink(url: link.url), .inbox(id))
         XCTAssertEqual(DeepLink(url: try XCTUnwrap(URL(string: "clawban://board/\(id.uuidString)/INBOX"))), .inbox(id))
-        XCTAssertEqual(DeepLink(url: DeepLink.master(id).url), .master(id))
+        XCTAssertEqual(DeepLink(url: DeepLink.mate(id).url), .mate(id))
         XCTAssertEqual(DeepLink(url: DeepLink.board(id).url), .board(id))
     }
 
@@ -385,7 +385,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(note.kind, .inbox)
         XCTAssertEqual(note.kind.label, "Inbox")
         XCTAssertTrue(note.body.hasPrefix("Which DB?"))
-        XCTAssertFalse(note.body.contains("brought this from their inbox"), "Clawban's hint to the master is cut")
+        XCTAssertFalse(note.body.contains("brought this from their inbox"), "Clawban's hint to the mate is cut")
         XCTAssertNil(ChatNote.classify("[Inbox] typed by hand", fromAgent: false))
         let digest = InboxActions.digestMessage([it], boardID: UUID(), cards: [])
         XCTAssertEqual(ChatNote.classify(digest, fromAgent: true)?.kind, .clawban)
@@ -424,17 +424,17 @@ final class InboxTests: XCTestCase {
         store.addInboxItem(c, to: b.id)
         await monitor.sendInboxDigests()
         XCTAssertEqual(box.sent.count, 1)
-        XCTAssertEqual(box.sent.first?.thread, "master-1")
+        XCTAssertEqual(box.sent.first?.thread, "mate-1")
         let text = try XCTUnwrap(box.sent.first?.text)
         XCTAssertTrue(text.hasPrefix("[Clawban] Inbox triage: 2 new items from the minion."))
         XCTAssertTrue(text.contains("[Decision] Pick a DB"))
-        XCTAssertTrue(text.contains(a.id), "The master needs the id to resolve it")
+        XCTAssertTrue(text.contains(a.id), "The mate needs the id to resolve it")
         XCTAssertTrue(text.contains(DeepLink.inbox(b.id).string))
         XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, clock.now)
         XCTAssertEqual(store.inboxItem(c.id)?.item.digestedAt, clock.now)
     }
 
-    func testNoDigestWhileTheMasterIsActiveOrWaiting() async {
+    func testNoDigestWhileTheMateIsActiveOrWaiting() async {
         let (store, monitor, b, clock, run, box) = digestSetup()
         store.addInboxItem(item(), to: b.id)
         run.run = InboxActions.LatestRun(active: true, endedAt: nil)
@@ -443,7 +443,7 @@ final class InboxTests: XCTestCase {
         run.run = InboxActions.LatestRun(active: false, endedAt: clock.now - 11 * 60)
         clock.now += 61
         await monitor.sendInboxDigests()
-        XCTAssertEqual(box.sent.count, 1, "An attempt isn't recorded while the master is busy")
+        XCTAssertEqual(box.sent.count, 1, "An attempt isn't recorded while the mate is busy")
     }
 
     func testLatestRunCountsAWaitingRunAsActive() throws {
@@ -566,68 +566,68 @@ final class InboxTests: XCTestCase {
 
     func testPromptsDescribeTheInbox() {
         var board = Board(name: "B", columns: Board.personalColumns())
-        board.master = MasterLink(threadID: "m")
-        board.minion = MasterLink(threadID: "n")
-        let master = MasterSession.prompt(for: board)
-        XCTAssertTrue(master.contains("Inbox triage"))
-        XCTAssertTrue(master.contains("`clawban_inbox_resolve`"))
-        XCTAssertFalse(master.contains("[Minion]` messages"), "The minion no longer messages the master")
-        let minion = MasterSession.prompt(for: board, role: .minion)
-        XCTAssertTrue(minion.contains("You and the master"))
+        board.mate = MateLink(threadID: "m")
+        board.minion = MateLink(threadID: "n")
+        let mate = MateSession.prompt(for: board)
+        XCTAssertTrue(mate.contains("Inbox triage"))
+        XCTAssertTrue(mate.contains("`clawban_inbox_resolve`"))
+        XCTAssertFalse(mate.contains("[Minion]` messages"), "The minion no longer messages the mate")
+        let minion = MateSession.prompt(for: board, role: .minion)
+        XCTAssertTrue(minion.contains("You and the mate"))
         XCTAssertTrue(minion.contains("`[User] Re: …`"))
         XCTAssertTrue(minion.contains("`fyi`"))
         XCTAssertTrue(minion.contains("`clawban_notify_user` is refused for you"))
-        XCTAssertFalse(MasterSession.handover.contains("[Minion] messages"))
-        XCTAssertTrue(MasterSession.handover.contains("clawban_inbox_resolve"))
-        XCTAssertTrue(MasterNotifications.minionReminder.contains("[User] Re:"))
-        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("clawban_inbox_resolve"))
-        XCTAssertFalse(MasterNotifications.masterWithMinionReminder.contains("[Minion]"))
+        XCTAssertFalse(MateSession.handover.contains("[Minion] messages"))
+        XCTAssertTrue(MateSession.handover.contains("clawban_inbox_resolve"))
+        XCTAssertTrue(MateNotifications.minionReminder.contains("[User] Re:"))
+        XCTAssertTrue(MateNotifications.mateWithMinionReminder.contains("clawban_inbox_resolve"))
+        XCTAssertFalse(MateNotifications.mateWithMinionReminder.contains("[Minion]"))
     }
 
-    func testMastersDrawWhatTheyTellTheUserAndTheMinionDoesNot() {
+    func testMatesDrawWhatTheyTellTheUserAndTheMinionDoesNot() {
         var board = Board(name: "B", columns: Board.personalColumns())
         let rule = "**Sketch it; don't write it.**"
-        XCTAssertTrue(MasterSession.prompt(for: board).contains(rule))
-        XCTAssertTrue(MasterSession.prompt(for: board).contains("`compare`"))
-        board.minion = MasterLink(threadID: "n")
-        XCTAssertTrue(MasterSession.prompt(for: board).contains(rule))
-        let minion = MasterSession.prompt(for: board, role: .minion)
+        XCTAssertTrue(MateSession.prompt(for: board).contains(rule))
+        XCTAssertTrue(MateSession.prompt(for: board).contains("`compare`"))
+        board.minion = MateLink(threadID: "n")
+        XCTAssertTrue(MateSession.prompt(for: board).contains(rule))
+        let minion = MateSession.prompt(for: board, role: .minion)
         XCTAssertFalse(minion.contains(rule))
         XCTAssertFalse(minion.contains("html_render"))
-        XCTAssertTrue(MasterNotifications.operatingReminder.contains("clawban_sketch"))
-        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("clawban_sketch"))
-        XCTAssertFalse(MasterNotifications.minionReminder.contains("html_render"))
+        XCTAssertTrue(MateNotifications.operatingReminder.contains("clawban_sketch"))
+        XCTAssertTrue(MateNotifications.mateWithMinionReminder.contains("clawban_sketch"))
+        XCTAssertFalse(MateNotifications.minionReminder.contains("html_render"))
     }
 
     func testV4Entries() throws {
-        XCTAssertEqual(MasterUpdates.currentVersion, 7)
+        XCTAssertEqual(MateUpdates.currentVersion, 8)
         var board = Board(name: "B", columns: Board.personalColumns())
-        board.master = MasterLink(threadID: "m")
-        let solo = MasterUpdates.pending(since: 3, board: board, role: .master).filter { $0.version == 4 }
+        board.mate = MateLink(threadID: "m")
+        let solo = MateUpdates.pending(since: 3, board: board, role: .mate).filter { $0.version == 4 }
         XCTAssertEqual(solo.count, 1)
-        XCTAssertEqual(solo.first?.text, MasterSession.drawInChat)
+        XCTAssertEqual(solo.first?.text, MateSession.drawInChat)
 
-        board.minion = MasterLink(threadID: "n")
-        let master = MasterUpdates.pending(since: 3, board: board, role: .masterWithMinion).filter { $0.version == 4 }
-        XCTAssertEqual(master.count, 1)
-        let masterText = try XCTUnwrap(master.first?.text)
-        XCTAssertTrue(masterText.contains("Inbox triage"))
-        XCTAssertTrue(masterText.contains("clawban_inbox_resolve"))
-        XCTAssertTrue(masterText.contains("**Sketch it; don't write it.**"))
+        board.minion = MateLink(threadID: "n")
+        let mate = MateUpdates.pending(since: 3, board: board, role: .mateWithMinion).filter { $0.version == 4 }
+        XCTAssertEqual(mate.count, 1)
+        let mateText = try XCTUnwrap(mate.first?.text)
+        XCTAssertTrue(mateText.contains("Inbox triage"))
+        XCTAssertTrue(mateText.contains("clawban_inbox_resolve"))
+        XCTAssertTrue(mateText.contains("**Sketch it; don't write it.**"))
 
-        let minion = MasterUpdates.pending(since: 3, board: board, role: .minion).filter { $0.version == 4 }
+        let minion = MateUpdates.pending(since: 3, board: board, role: .minion).filter { $0.version == 4 }
         XCTAssertEqual(minion.count, 1)
         let minionText = try XCTUnwrap(minion.first?.text)
-        XCTAssertTrue(minionText.contains("You and the master"))
-        XCTAssertTrue(minionText.contains("clawban_tell_master"))
+        XCTAssertTrue(minionText.contains("You and the mate"))
+        XCTAssertTrue(minionText.contains("clawban_tell_mate"))
         XCTAssertFalse(minionText.contains("html_render"))
         XCTAssertFalse(minionText.contains("You and your minion"))
 
-        // An adopted master gets the drawing rule once, in its v4 place.
-        let message = try XCTUnwrap(MasterUpdates.message(since: nil, board: board, role: .masterWithMinion))
+        // An adopted mate gets the drawing rule once, in its v4 place.
+        let message = try XCTUnwrap(MateUpdates.message(since: nil, board: board, role: .mateWithMinion))
         XCTAssertEqual(message.components(separatedBy: "**Sketch it; don't write it.**").count, 2)
         let soloBoard = Board(name: "S", columns: Board.personalColumns())
-        let soloMessage = try XCTUnwrap(MasterUpdates.message(since: nil, board: soloBoard, role: .master))
+        let soloMessage = try XCTUnwrap(MateUpdates.message(since: nil, board: soloBoard, role: .mate))
         XCTAssertEqual(soloMessage.components(separatedBy: "**Sketch it; don't write it.**").count, 2)
     }
 

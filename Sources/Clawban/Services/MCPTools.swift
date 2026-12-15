@@ -73,7 +73,21 @@ final class ToolRouter {
 
     // MARK: Dispatch
 
+    /// The mate used to be called the master. Threads started before the rename still call the old tool names and
+    /// pass the old argument names, so map them onto the new ones.
+    static func renamedFromMaster(_ name: String, _ arguments: [String: Any]) -> (String, [String: Any]) {
+        let tools = ["clawban_set_master": "clawban_set_mate", "clawban_tell_master": "clawban_tell_mate"]
+        let keys = ["make_me_master": "make_me_mate", "master_thread_id": "mate_thread_id", "start_master": "start_mate"]
+        var args = arguments
+        for (old, new) in keys where args[new] == nil {
+            if let v = args.removeValue(forKey: old) { args[new] = v }
+        }
+        if (args["by"] as? String) == "master" { args["by"] = "mate" }
+        return (tools[name] ?? name, args)
+    }
+
     func call(name: String, arguments: [String: Any], context: ToolContext = ToolContext()) async -> ToolResult {
+        let (name, arguments) = Self.renamedFromMaster(name, arguments)
         do {
             switch name {
             case "clawban_list_boards": return listBoards()
@@ -88,7 +102,7 @@ final class ToolRouter {
             case "clawban_update_card": return try updateCard(arguments)
             case "clawban_start_agent": return try await startAgent(arguments)
             case "clawban_board_status": return try boardStatus(arguments, context: context)
-            case "clawban_set_master": return try setMaster(arguments, context: context)
+            case "clawban_set_mate": return try setMate(arguments, context: context)
             case "clawban_open": return try open(arguments)
             case "clawban_create_due_today_board": return try await createDueTodayBoard(arguments)
             case "clawban_notify_user": return try notifyUser(arguments, context: context)
@@ -109,7 +123,7 @@ final class ToolRouter {
             case "clawban_canvas_delete": return try canvasDelete(arguments, context: context)
             case "clawban_grafana_datasources": return try await grafanaDatasources()
             case "clawban_grafana_query": return try await grafanaQuery(arguments)
-            case "clawban_tell_master": return try tellMaster(arguments, context: context)
+            case "clawban_tell_mate": return try tellMate(arguments, context: context)
             case "clawban_inbox": return try inbox(arguments, context: context)
             case "clawban_inbox_resolve": return try await inboxResolve(arguments, context: context)
             case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, toMinion: true)
@@ -134,11 +148,11 @@ final class ToolRouter {
         return [
             tool("clawban_list_boards",
                  "List every Clawban board: id, name, kind (personal or linear), linked Linear team/project, linked T3 "
-                 + "project, master thread, card counts per column, and a clawban:// deep link.",
+                 + "project, mate thread, card counts per column, and a clawban:// deep link.",
                  [:]),
             tool("clawban_get_board",
                  "Get one board in full: its columns with their cards (id, title, Linear identifier, priority, column, "
-                 + "agent status, PRs), the master thread, and deep links.",
+                 + "agent status, PRs), the mate thread, and deep links.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_list_linear_teams",
                  "List the Linear teams the user's API key can see (id, key, name). Needs the Linear key in Clawban's Settings.",
@@ -153,7 +167,7 @@ final class ToolRouter {
                  "Create a Clawban board. kind \"personal\" stays on this Mac; kind \"linear\" mirrors a Linear team, "
                  + "optionally limited to one project (existing via linear_project_id, or a new one via "
                  + "create_linear_project). Link a T3 project so agents can be started on cards. By default the calling "
-                 + "T3 thread becomes the board's master. Returns the board id and an Open in Clawban link.",
+                 + "T3 thread becomes the board's mate. Returns the board id and an Open in Clawban link.",
                  [
                     "name": str("Board name."),
                     "kind": enumStr(["personal", "linear"], "personal (local) or linear (two-way synced with Linear)."),
@@ -164,8 +178,8 @@ final class ToolRouter {
                                                  "For kind linear: create a new Linear project in the team and limit the board to it."),
                     "t3_project": str("T3 Code project id or repo path (see clawban_list_t3_projects)."),
                     "base_branch": str("Branch agent worktrees are cut from. Default main."),
-                    "make_me_master": ["type": "boolean", "description": "Make the calling T3 thread the board's master. Default true."],
-                    "master_thread_id": str("T3 thread id to use as master, if not the calling thread."),
+                    "make_me_mate": ["type": "boolean", "description": "Make the calling T3 thread the board's mate. Default true."],
+                    "mate_thread_id": str("T3 thread id to use as mate, if not the calling thread."),
                     "icon_emoji": str("Optional board icon: a single emoji character."),
                     "icon_image_url": str("Optional board icon: an https URL of a PNG, JPEG, GIF or WebP image (up to 5 MB)."),
                     "pr_labels": labelsArg,
@@ -199,8 +213,8 @@ final class ToolRouter {
                  ], required: ["issue"]),
             tool("clawban_import_t3_thread",
                  "Import a T3 Code thread the user started themselves as a card that tracks it (status, PRs, title). "
-                 + "The card is hands-off (the user's own session: the master must not act on it) and the thread is "
-                 + "not renamed or messaged. Refused for a board's master thread and for threads already on a card. "
+                 + "The card is hands-off (the user's own session: the mate must not act on it) and the thread is "
+                 + "not renamed or messaged. Refused for a board's mate thread and for threads already on a card. "
                  + "Without `column` the card goes where the thread's state fits: running or needing input → In "
                  + "Progress, open PR → In Review, all PRs merged → Done, else To Do. On a Linear board the card "
                  + "becomes a Linear issue unless `create_linear_issue` is false (then it's local-only and never syncs).",
@@ -246,18 +260,18 @@ final class ToolRouter {
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
-                 + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The master's main tool: follow up "
+                 + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
                  + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (steer a card's "
                  + "agent; never answer its questions to the user), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
-            tool("clawban_set_master",
+            tool("clawban_set_mate",
                  "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
-                 + "The master gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
+                 + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
                  + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
                  + "clawban_send_to_agent (never to answer an agent's question to the user) and read more with "
                  + "clawban_read_agent.",
                  ["board": boardArg, "thread_id": str("T3 thread id. Omit to use the calling thread."),
-                  "clear": ["type": "boolean", "description": "Remove the board's master instead."]],
+                  "clear": ["type": "boolean", "description": "Remove the board's mate instead."]],
                  required: ["board"]),
             tool("clawban_open",
                  "Bring the Clawban app to the front on a board or card. Returns the deep link.",
@@ -265,12 +279,12 @@ final class ToolRouter {
             tool("clawban_create_due_today_board",
                  "Build today's board from the open Linear tickets assigned to the user that are due today: a personal "
                  + "board (not tied to a Linear project) with a card per ticket, most urgent first. If today's board "
-                 + "exists, adds any newly due tickets. Optionally gives its master standing instructions (how to "
-                 + "triage and run the day) and starts the master. Needs the Linear key set in Clawban's Settings.",
+                 + "exists, adds any newly due tickets. Optionally gives its mate standing instructions (how to "
+                 + "triage and run the day) and starts the mate. Needs the Linear key set in Clawban's Settings.",
                  ["include_overdue": ["type": "boolean", "description": "Also include open tickets due before today."],
-                  "instructions": str("Standing instructions for this board's master. Defaults to the user's saved "
+                  "instructions": str("Standing instructions for this board's mate. Defaults to the user's saved "
                                       + "Due Today instructions."),
-                  "start_master": ["type": "boolean", "description": "Start a master on a new board (needs a linked "
+                  "start_mate": ["type": "boolean", "description": "Start a mate on a new board (needs a linked "
                                    + "T3 project, inherited from the last Due Today or Misc board). Default true when "
                                    + "there are instructions."]]),
             tool("clawban_notify_user",
@@ -281,7 +295,7 @@ final class ToolRouter {
                  + "word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
                  + "notifies them when an agent needs input and when a PR is green and ready, so don't repeat those. It is "
                  + "how you ask; a question left only in your thread goes unseen. Clicking it opens the card, or this "
-                 + "board's master chat. Keep the title short and the message to one or two sentences that stand on "
+                 + "board's mate chat. Keep the title short and the message to one or two sentences that stand on "
                  + "their own.",
                  ["kind": enumStr(["question", "reply_to_agent", "update"],
                                   "question: you need an answer from the user. reply_to_agent: you want the user's "
@@ -291,8 +305,8 @@ final class ToolRouter {
                   "card": cardArg,
                   "board": boardArg],
                  required: ["message"]),
-            tool("clawban_tell_master",
-                 "Minion only: put an item in the user's Inbox (a tray in the board's master panel): a decision for them "
+            tool("clawban_tell_mate",
+                 "Minion only: put an item in the user's Inbox (a tray in the board's mate panel): a decision for them "
                  + "(`decision`), something they must do (`action`), or something worth knowing such as a finished chunk "
                  + "of work or a blocker (`fyi`). One item per decision. Write for someone switching in cold: a plain one-line "
                  + "`summary` (under about 80 characters, no [decision] tag, no ticket recital), a `message` of at most "
@@ -300,7 +314,7 @@ final class ToolRouter {
                  + "run them), and for a decision the `options` and your `pick`, so the user can answer in one click. Decisions and actions also notify the "
                  + "user. Their answer comes back to you as a `[User] Re: <summary> — <answer>` message; carry on with "
                  + "other work meanwhile. Skip routine progress: that goes on the canvas.",
-                 ["message": str("A plain-text version in one or two lines (it's what the master and notifications read)."),
+                 ["message": str("A plain-text version in one or two lines (it's what the mate and notifications read)."),
                   "sketch": ["type": "object",
                              "description": "Preferred over `html`: draw the item as a napkin sketch. Same spec as "
                                  + "`clawban_sketch` ({title?, blocks:[flow|compare|steps|note]}): e.g. one `compare` block with a "
@@ -330,25 +344,25 @@ final class ToolRouter {
             tool("clawban_inbox",
                  "A board's Inbox: what its minion brought to the user (id, kind, summary, detail, card, options, pick, "
                  + "age). Open items by default; resolved ones too (with the answer) when include_resolved is true. Both the "
-                 + "master and the minion read it: the minion before sending an item (don't duplicate or re-ask), the master "
+                 + "mate and the minion read it: the minion before sending an item (don't duplicate or re-ask), the mate "
                  + "to triage.",
                  ["board": boardArg,
                   "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
             tool("clawban_inbox_resolve",
                  "Minion: withdraw one of your own items that no longer needs the user (silently; `answer` is the reason). "
-                 + "Master: resolve an Inbox item once the user has decided in chat, or when you settled it yourself: Clawban passes their answer to the minion "
+                 + "Mate: resolve an Inbox item once the user has decided in chat, or when you settled it yourself: Clawban passes their answer to the minion "
                  + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
                  + "(the minion hears \"dismissed\" for decisions and actions).",
                  ["item": str("The item's id (ib-…)."),
-                  "answer": str("The user's answer, in their words or the option they chose; or yours when by is master."),
-                  "hold": ["type": "boolean", "description": "Master: you're raising this item with the user in chat yourself "
+                  "answer": str("The user's answer, in their words or the option they chose; or yours when by is mate."),
+                  "hold": ["type": "boolean", "description": "Mate: you're raising this item with the user in chat yourself "
                            + "(or they're discussing it with you). Moves it out of their inbox count and notifications without "
                            + "resolving it or telling the minion; resolve it for real once they've decided."],
-                  "by": enumStr(["user", "master"], "user (default): the user decided in chat. master: you settled it "
+                  "by": enumStr(["user", "mate"], "user (default): the user decided in chat. mate: you settled it "
                                 + "yourself while triaging the Inbox; the minion is told it was you, not the user.")],
                  required: ["item"]),
             tool("clawban_tell_minion",
-                 "Master only: send the board's minion (the thread running the board day to day) the user's direction or "
+                 "Mate only: send the board's minion (the thread running the board day to day) the user's direction or "
                  + "an answer to its question: what to work on, priorities, a decision. It does the work and reports back "
                  + "with [Minion] messages only when the user needs to know.",
                  ["message": str("What the minion should do or know."), "board": boardArg],
@@ -402,7 +416,7 @@ final class ToolRouter {
                  + "publish again. Without id: the board's most recently updated canvas.",
                  ["board": boardArg, "id": str("Canvas id.")]),
             tool("clawban_canvas_list",
-                 "The canvases the master has drawn for a board (id, title, version, updated).",
+                 "The canvases the mate has drawn for a board (id, title, version, updated).",
                  ["board": boardArg]),
             tool("clawban_canvas_delete",
                  "Delete one of a board's canvases (only when the user asks).",
@@ -422,10 +436,10 @@ final class ToolRouter {
                  "The Vitalize canvases linked to a board: its tracking pages (id, title, link). A linked canvas is the "
                  + "board's living status page: read it with Vitalize's canvas__get {id}, and keep it current with "
                  + "canvas__publish {id, ...} (same id: the link stays and the version goes up). Without board, the "
-                 + "calling agent's own board (or the board it is master of) is used.",
+                 + "calling agent's own board (or the board it is mate of) is used.",
                  ["board": boardArg]),
             tool("clawban_link_canvas",
-                 "Link a Vitalize canvas to a board, so it shows on the board, in the master's and agents' prompts and "
+                 "Link a Vitalize canvas to a board, so it shows on the board, in the mate's and agents' prompts and "
                  + "behind the board's Canvas button. Pass the canvas link (https://studio.vitalize.build/c/<id>) or its "
                  + "id, e.g. from canvas__publish. Linking one that's already linked just updates its title. Without "
                  + "board, the calling agent's own board is used.",
@@ -495,7 +509,7 @@ final class ToolRouter {
         }
         if let url = URL(string: raw), let link = DeepLink(url: url) {
             switch link {
-            case .board(let id), .master(let id), .inbox(let id): if let b = store.board(id) { return b }
+            case .board(let id), .mate(let id), .inbox(let id): if let b = store.board(id) { return b }
             case .card(let id): if let c = store.card(id), let b = store.board(c.boardID) { return b }
             }
         }
@@ -613,7 +627,7 @@ final class ToolRouter {
     }
 
     static let parentNote = "This card is a parent: the work happens on its subtasks and its column follows them. "
-        + "Don't start an agent on it (start them on the subtasks); the master moves it as they progress."
+        + "Don't start an agent on it (start them on the subtasks); the mate moves it as they progress."
 
     func cardInfo(_ c: Card, board: Board, includeNotes: Bool = true, relations: [UUID: CardRelations]? = nil) -> [String: Any] {
         var d: [String: Any] = [
@@ -673,11 +687,11 @@ final class ToolRouter {
         if let t = b.t3 {
             d["t3_project"] = ["id": t.projectID, "title": t.projectTitle, "path": t.workspaceRoot, "base_branch": t.baseBranch]
         }
-        if let m = b.master {
+        if let m = b.mate {
             var md: [String: Any] = ["thread_id": m.threadID]
             if let link = m.link { md["t3_link"] = link }
-            if !b.notifiesMaster { md["notifications"] = false }
-            d["master"] = md
+            if !b.notifiesMate { md["notifications"] = false }
+            d["mate"] = md
         }
         if let m = b.minion {
             var md: [String: Any] = ["thread_id": m.threadID]
@@ -833,10 +847,10 @@ final class ToolRouter {
             board = Board(name: name, symbol: "square.grid.3x1.below.line.grid.1x2", columns: Board.projectColumns(), t3: t3)
         }
 
-        let makeMaster = args["make_me_master"] as? Bool ?? true
-        let masterID = (args["master_thread_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? context.t3ThreadID
-        if makeMaster, let masterID {
-            board.master = MasterLink(threadID: masterID, link: nil, startedAt: .now)
+        let makeMate = args["make_me_mate"] as? Bool ?? true
+        let mateID = (args["mate_thread_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? context.t3ThreadID
+        if makeMate, let mateID {
+            board.mate = MateLink(threadID: mateID, link: nil, startedAt: .now)
         }
         if case .emoji(let e)? = icon { board.icon = .emoji(e) }
         board.prLabels = prLabels?.isEmpty == false ? prLabels : nil
@@ -853,10 +867,10 @@ final class ToolRouter {
                 notes.append("The first Linear sync failed: \(err)")
             }
         }
-        if makeMaster {
-            notes.append(masterID == nil
-                         ? "No master set: the calling thread's id is unknown. Use clawban_set_master with a thread_id."
-                         : "Master thread: \(masterID!).")
+        if makeMate {
+            notes.append(mateID == nil
+                         ? "No mate set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id."
+                         : "Mate thread: \(mateID!).")
         }
         if t3 == nil { notes.append("No T3 project linked, so agents can't be started on its cards yet.") }
         let b = store.board(board.id) ?? board
@@ -923,10 +937,10 @@ final class ToolRouter {
         case let b as Bool: createIssue = b
         default: throw ToolError("`create_linear_issue` must be true or false.")
         }
-        // Refuse before listing T3: masters and threads already on a card.
+        // Refuse before listing T3: mates and threads already on a card.
         switch T3Import.claims(store.data)[T3Import.key(ref)] {
-        case .master(_, let name):
-            throw ToolError("Thread \(ref) is the master of board \"\(name)\"; it can't be imported as a card.")
+        case .mate(_, let name):
+            throw ToolError("Thread \(ref) is the mate of board \"\(name)\"; it can't be imported as a card.")
         case .card(let cardID, _, let name):
             throw ToolError("Thread \(ref) is already on board \"\(name)\" (card \(cardID.uuidString)). "
                             + DeepLink.card(cardID).markdown)
@@ -1011,9 +1025,9 @@ final class ToolRouter {
         return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false, relations: relations) }])
     }
 
-    static let handsOffNote = "The user handles this card themselves; the master must not act on it."
+    static let handsOffNote = "The user handles this card themselves; the mate must not act on it."
 
-    /// Refuses tools that would act on a card the user marked hands-off for the master.
+    /// Refuses tools that would act on a card the user marked hands-off for the mate.
     private func refuseHandsOff(_ card: Card, tool: String) throws {
         guard card.isHandsOff else { return }
         throw ToolError("\"\(card.title)\" is marked hands-off: \(Self.handsOffNote) \(tool) is not allowed on it. "
@@ -1041,7 +1055,7 @@ final class ToolRouter {
             changed.append("auto-move \(on ? "on" : "off")")
         }
         if let target, target.id != card.columnID {
-            store.moveCard(card.id, toColumn: target.id, by: "a clawban_update_card tool call (an agent or the master)")
+            store.moveCard(card.id, toColumn: target.id, by: "a clawban_update_card tool call (an agent or the mate)")
             changed.append("column → \(target.name)")
         }
         let now = store.card(card.id) ?? card
@@ -1156,7 +1170,7 @@ final class ToolRouter {
         section("Running agents", running.map { "\(label($0)) [\(columnName($0, b))]" })
         section("Waiting on the user", waiting.map { "\(label($0)) — \($0.agent?.link ?? "")" })
         section("Agents that stopped badly", failed.map { c in
-            "\(label(c)): \(c.agent?.status.rawValue ?? "")" + (c.agent?.failure.map { " — \(MasterNotifications.oneLine($0, limit: 200))" } ?? "")
+            "\(label(c)): \(c.agent?.status.rawValue ?? "")" + (c.agent?.failure.map { " — \(MateNotifications.oneLine($0, limit: 200))" } ?? "")
         })
         section("Open PRs", openPRs.map { "#\($0.1.number) \($0.1.url) (\(label($0.0)))\(pullRequestSuffix($0.1))" })
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
@@ -1181,11 +1195,11 @@ final class ToolRouter {
             lines.append("Board canvas (the tracking page; keep it current): "
                 + b.linkedCanvases.map { "\($0.title) \($0.url.absoluteString)" }.joined(separator: ", "))
         }
-        let instructions = MasterInstructions.text(board: b)
+        let instructions = MateInstructions.text(board: b)
         if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
-        if let m = b.master { lines.append("Master thread: \(m.threadID)") }
+        if let m = b.mate { lines.append("Mate thread: \(m.threadID)") }
         if let m = b.minion { lines.append("Minion thread: \(m.threadID)") }
-        lines.append(MasterNotifications.reminder(board: b, caller: context.t3ThreadID))
+        lines.append(MateNotifications.reminder(board: b, caller: context.t3ThreadID))
         lines.append(DeepLink.board(b.id).markdown)
 
         let data: [String: Any] = [
@@ -1217,18 +1231,18 @@ final class ToolRouter {
         return ""
     }
 
-    private func setMaster(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+    private func setMate(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
         let b = try resolveBoard(args["board"])
         if args["clear"] as? Bool == true {
-            store.setMaster(nil, for: b.id)
-            return result("Removed the master from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+            store.setMate(nil, for: b.id)
+            return result("Removed the mate from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
         }
         let given = (args["thread_id"] as? String)?.trimmingCharacters(in: .whitespaces)
         guard let id = (given?.isEmpty == false ? given : nil) ?? context.t3ThreadID else {
             throw ToolError("Pass `thread_id`: this call didn't come from a T3 thread Clawban could identify.")
         }
-        store.setMaster(MasterLink(threadID: id, link: b.master?.threadID == id ? b.master?.link : nil, startedAt: .now), for: b.id)
-        return result("Thread \(id) is now the master of \"\(b.name)\". \(DeepLink.master(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        store.setMate(MateLink(threadID: id, link: b.mate?.threadID == id ? b.mate?.link : nil, startedAt: .now), for: b.id)
+        return result("Thread \(id) is now the mate of \"\(b.name)\". \(DeepLink.mate(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
     private func deleteBoard(_ args: [String: Any]) throws -> ToolResult {
@@ -1345,7 +1359,7 @@ final class ToolRouter {
 
     // MARK: Canvases
 
-    /// The board the call is about: the one named, else the calling agent's card's board, else the board it masters.
+    /// The board the call is about: the one named, else the calling agent's card's board, else the board it mates.
     private func callerBoard(_ args: [String: Any], context: ToolContext) throws -> Board {
         if let named = args["board"] as? String, !named.trimmingCharacters(in: .whitespaces).isEmpty {
             return try resolveBoard(named)
@@ -1395,16 +1409,16 @@ final class ToolRouter {
         return canvasResult(b, "Unlinked the canvas from \"\(b.name)\".")
     }
 
-    // MARK: Board canvases (HTML the master draws)
+    // MARK: Board canvases (HTML the mate draws)
 
-    static func boardCanvasInfo(_ c: MasterCanvas) -> [String: Any] {
+    static func boardCanvasInfo(_ c: MateCanvas) -> [String: Any] {
         var d: [String: Any] = ["id": c.id, "title": c.title, "version": c.version,
                                 "updated": ISO8601DateFormatter().string(from: c.updatedAt)]
         if let q = c.queries { d["queries"] = q.keys.sorted() }
         return d
     }
 
-    private func canvasOf(_ b: Board, _ id: Any?) throws -> MasterCanvas {
+    private func canvasOf(_ b: Board, _ id: Any?) throws -> MateCanvas {
         let list = (store.board(b.id) ?? b).boardCanvases
         if let id = (id as? String)?.trimmingCharacters(in: .whitespaces), !id.isEmpty {
             guard let c = list.first(where: { $0.id == id }) else {
@@ -1461,7 +1475,7 @@ final class ToolRouter {
                 }
             }
         }
-        let canvas: MasterCanvas
+        let canvas: MateCanvas
         do {
             canvas = try store.publishCanvas(boardID: b.id, id: (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                                              title: args["title"] as? String, html: html, queries: queries)
@@ -1469,7 +1483,7 @@ final class ToolRouter {
             throw ToolError(error.localizedDescription)
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
-            + "The user sees it in the master panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+            + "The user sees it in the mate panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
         if !warnings.isEmpty { text += "\nWarnings:\n- " + warnings.joined(separator: "\n- ") }
         var data = Self.boardCanvasInfo(canvas)
         data["warnings"] = warnings
@@ -1596,21 +1610,21 @@ final class ToolRouter {
         }
     }
 
-    /// `clawban_tell_master`: the minion puts an item in the user's Inbox (the master isn't messaged). Decisions and
+    /// `clawban_tell_mate`: the minion puts an item in the user's Inbox (the mate isn't messaged). Decisions and
     /// actions also post a notification that opens the inbox.
-    private func tellMaster(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+    private func tellMate(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
         let b = try callerBoard(args, context: context)
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
         }
-        guard b.master != nil else {
-            throw ToolError("\"\(b.name)\" has no master. Tell the user with clawban_notify_user instead.")
+        guard b.mate != nil else {
+            throw ToolError("\"\(b.name)\" has no mate. Tell the user with clawban_notify_user instead.")
         }
         guard let minion = b.minion else {
-            throw ToolError("\"\(b.name)\" has no minion: clawban_tell_master is for a board's minion.")
+            throw ToolError("\"\(b.name)\" has no minion: clawban_tell_mate is for a board's minion.")
         }
         guard context.t3ThreadID == minion.threadID else {
-            throw ToolError("clawban_tell_master is for the board's minion; the master talks with the user directly.")
+            throw ToolError("clawban_tell_mate is for the board's minion; the mate talks with the user directly.")
         }
         let card = args["card"] == nil || args["card"] is NSNull ? nil : try resolveCard(args["card"], board: b)
         let options = try InboxActions.options(args["options"])
@@ -1626,7 +1640,7 @@ final class ToolRouter {
         let html = htmlSource.map { String($0.prefix(InboxActions.htmlLimit)) }
         let item = InboxItem(kind: kind, summary: summary, detail: InboxActions.stripKindTag(message), cardID: card?.id, html: html, options: options, pick: pick)
         store.addInboxItem(item, to: b.id)
-        // No notification yet: the master triages the Inbox and settles what it can. Clawban notifies the user later,
+        // No notification yet: the mate triages the Inbox and settles what it can. Clawban notifies the user later,
         // only for what is still open (`AgentMonitor.notifyUnsettledInbox`).
         return result("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
                       + "[User] Re: … message; carry on with other work meanwhile.",
@@ -1640,7 +1654,7 @@ final class ToolRouter {
                                 "created_at": ISO8601DateFormatter().string(from: item.createdAt)]
         if let id = item.cardID {
             var c: [String: Any] = ["id": id.uuidString, "link": DeepLink.card(id).string]
-            if let card = store.card(id) { c["title"] = MasterNotifications.cardLabel(card) }
+            if let card = store.card(id) { c["title"] = MateNotifications.cardLabel(card) }
             d["card"] = c
         }
         if includeDetail {
@@ -1694,7 +1708,7 @@ final class ToolRouter {
                           + "with clawban_inbox_resolve once they've decided.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
         }
         let answer = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
-        let by: InboxActions.Responder = (args["by"] as? String) == "master" ? .master : .user
+        let by: InboxActions.Responder = (args["by"] as? String) == "mate" ? .mate : .user
         do {
             if answer.isEmpty {
                 try await InboxActions.dismiss(item, boardID: b.id, store: store, send: t3Send, by: by)
@@ -1709,38 +1723,38 @@ final class ToolRouter {
                       inboxInfo(resolved, board: b))
     }
 
-    /// `clawban_tell_minion` (from the master).
+    /// `clawban_tell_minion` (from the mate).
     private func tellCoordinator(_ args: [String: Any], context: ToolContext, toMinion: Bool) async throws -> ToolResult {
         let b = try callerBoard(args, context: context)
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
         }
-        let tool = toMinion ? "clawban_tell_minion" : "clawban_tell_master"
-        guard let target = toMinion ? b.minion : b.master else {
+        let tool = toMinion ? "clawban_tell_minion" : "clawban_tell_mate"
+        guard let target = toMinion ? b.minion : b.mate else {
             throw ToolError(toMinion
                 ? "\"\(b.name)\" has no minion: you run the board yourself."
-                : "\"\(b.name)\" has no master. Tell the user with clawban_notify_user instead.")
+                : "\"\(b.name)\" has no mate. Tell the user with clawban_notify_user instead.")
         }
         if let caller = context.t3ThreadID, caller == target.threadID {
             throw ToolError("\(tool) comes from the other thread; this is the one it goes to.")
         }
-        let prefix = toMinion ? "[Master] " : "[Minion] "
+        let prefix = toMinion ? "[Mate] " : "[Minion] "
         let hint = toMinion
-            ? " (Do it; put only what the user needs in their inbox with clawban_tell_master.)"
+            ? " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
             : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
         do {
             try await t3Send(target.threadID, prefix + message + hint)
         } catch {
             throw ToolError("Couldn't send to thread \(target.threadID): \(error.localizedDescription). Is T3 Code running?")
         }
-        // A master that answers an item in a plain message ("Re: ib-1a2b3c …") has settled it: clear it too, so the
+        // A mate that answers an item in a plain message ("Re: ib-1a2b3c …") has settled it: clear it too, so the
         // user isn't notified about something already handled.
         if toMinion {
             for id in InboxActions.settledItemIDs(in: message) where store.inboxItem(id)?.board.id == b.id {
-                store.resolveInboxItem(id, boardID: b.id, resolution: "Master: " + InboxActions.cap(InboxActions.flatten(message), 160))
+                store.resolveInboxItem(id, boardID: b.id, resolution: "Mate: " + InboxActions.cap(InboxActions.flatten(message), 160))
             }
         }
-        return result("Sent to the \(toMinion ? "minion" : "master") of \"\(b.name)\" (thread \(target.threadID)).",
+        return result("Sent to the \(toMinion ? "minion" : "mate") of \"\(b.name)\" (thread \(target.threadID)).",
                       ["board": b.id.uuidString, "thread_id": target.threadID])
     }
 
@@ -1798,7 +1812,7 @@ final class ToolRouter {
         do {
             outcome = try await dueToday.run(overdue: args["include_overdue"] as? Bool,
                                              instructions: args["instructions"] as? String,
-                                             startMasterIfNew: args["start_master"] as? Bool ?? true)
+                                             startMateIfNew: args["start_mate"] as? Bool ?? true)
         } catch {
             throw ToolError(error.localizedDescription)
         }
@@ -1825,20 +1839,20 @@ final class ToolRouter {
         }
         if let thread = context.t3ThreadID, let b = board, b.minion?.threadID == thread {
             throw ToolError("You're the minion: you don't notify the user yourself. Put it in their Inbox with "
-                            + "clawban_tell_master (decisions and actions notify them).")
+                            + "clawban_tell_mate (decisions and actions notify them).")
         }
-        let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .master($0.id) }
+        let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .mate($0.id) }
         let defaultTitle: String
         switch kind {
-        case "reply_to_agent": defaultTitle = "Master wants your call on an agent"
-        case "update": defaultTitle = "Master update"
-        default: defaultTitle = "Master has a question"
+        case "reply_to_agent": defaultTitle = "Mate wants your call on an agent"
+        case "update": defaultTitle = "Mate update"
+        default: defaultTitle = "Mate has a question"
         }
         let given = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = given?.isEmpty == false ? given! : defaultTitle
-        let scope = [board?.name, card.map { MasterNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
+        let scope = [board?.name, card.map { MateNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
         let body = scope.isEmpty ? message : scope + " — " + message
-        notifier(title, body, "master-\(kind)", link, kind != "update")
+        notifier(title, body, "mate-\(kind)", link, kind != "update")
         return ToolResult(text: "Notified the user. \(link?.markdown ?? "") "
                           + (kind == "update" ? "" : "Now stop and wait for their reply in this thread; don't act on it yet."),
                           data: ["kind": kind])
@@ -1885,10 +1899,10 @@ enum CardBrief {
 }
 
 
-/// What a master needs to know to draw a napkin sketch with `clawban_sketch`.
+/// What a mate needs to know to draw a napkin sketch with `clawban_sketch`.
 enum SketchGuide {
     static let description = "Draw a napkin sketch: boxes and arrows, side-by-side options, a checklist, a sticky note. Describe "
-        + "WHAT to draw and Clawban draws it by hand-style and shows it in the master panel's Canvas tab and inline in the chat. "
+        + "WHAT to draw and Clawban draws it by hand-style and shows it in the mate panel's Canvas tab and inline in the chat. "
         + "REACH FOR THIS FIRST: a picture beats a paragraph. Explaining how something fits together, what happens in what "
         + "order, where things stand, or the options in a decision? Sketch it and keep your words to a sentence or two. "
         + "Blocks (up to 8, in order): `flow` {nodes:[{id,label,note?,tone?}], edges:[{from,to,label?,dashed?}], caption?} for "
@@ -1904,9 +1918,9 @@ enum SketchGuide {
     ]
 }
 
-/// What a master needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
+/// What a mate needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
 enum CanvasGuide {
-    static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the master panel's "
+    static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the mate panel's "
         + "Canvas tab, and inline in this chat). THE CANVAS IS HOW YOU TALK TO THE USER: put status, where things are, what "
         + "is left and what is blocked on it, with diagrams, and keep your chat replies short. Make one canvas per board "
         + "and update it (pass its id) instead of making new ones. Self-contained HTML only: inline <style> and <script>, "

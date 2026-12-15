@@ -1,65 +1,68 @@
 import Foundation
 
-/// Versioned changes to the master and minion instructions. A running thread only ever sees its starting prompt, so
-/// when `MasterSession.prompt` gains something, add an entry here and bump `currentVersion`: `AgentMonitor` then sends
-/// every master and minion below it one `[Clawban]` message with what changed for its role.
+/// Versioned changes to the mate and minion instructions. A running thread only ever sees its starting prompt, so
+/// when `MateSession.prompt` gains something, add an entry here and bump `currentVersion`: `AgentMonitor` then sends
+/// every mate and minion below it one `[Clawban]` message with what changed for its role.
 /// Threads Clawban starts get `currentVersion` (their prompt already has it all); adopted threads have nil (version 0).
 @MainActor
-enum MasterUpdates {
+enum MateUpdates {
     struct Entry {
         var version: Int
         /// Whether a thread in `role` on `board` needs this entry.
-        var applies: (_ board: Board, _ role: MasterSession.Role) -> Bool
+        var applies: (_ board: Board, _ role: MateSession.Role) -> Bool
         var text: String
     }
 
-    static let currentVersion = 7
+    static let currentVersion = 8
 
     static let entries: [Entry] = [
-        Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
+        Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
         Entry(version: 1, applies: { _, _ in true }, text: canvas),
-        Entry(version: 1, applies: { _, role in role == .masterWithMinion }, text: minionSplit),
+        Entry(version: 1, applies: { _, role in role == .mateWithMinion }, text: minionSplit),
         // Only the thread that gets the board's events hears about new ones.
-        Entry(version: 2, applies: { _, role in role != .masterWithMinion }, text: "**More `[Clawban]` events.** " + MasterSession.outsideSignals),
-        Entry(version: 3, applies: { _, role in role != .masterWithMinion }, text: "**Subtasks.** " + MasterSession.subtasksGuidance),
-        // The Inbox replaces [Minion] messages; masters draw what they tell the user.
-        Entry(version: 4, applies: { _, role in role == .master }, text: MasterSession.drawInChat),
-        Entry(version: 4, applies: { _, role in role == .masterWithMinion },
-              text: "**The Inbox.** " + MasterSession.masterInbox + "\n\n" + MasterSession.drawInChat),
-        Entry(version: 4, applies: { _, role in role == .minion }, text: MasterSession.minionAndMaster),
-        // The master triages the Inbox itself; the minion writes shorter items.
-        Entry(version: 5, applies: { _, role in role == .masterWithMinion },
+        Entry(version: 2, applies: { _, role in role != .mateWithMinion }, text: "**More `[Clawban]` events.** " + MateSession.outsideSignals),
+        Entry(version: 3, applies: { _, role in role != .mateWithMinion }, text: "**Subtasks.** " + MateSession.subtasksGuidance),
+        // The Inbox replaces [Minion] messages; mates draw what they tell the user.
+        Entry(version: 4, applies: { _, role in role == .mate }, text: MateSession.drawInChat),
+        Entry(version: 4, applies: { _, role in role == .mateWithMinion },
+              text: "**The Inbox.** " + MateSession.mateInbox + "\n\n" + MateSession.drawInChat),
+        Entry(version: 4, applies: { _, role in role == .minion }, text: MateSession.minionAndMate),
+        // The mate triages the Inbox itself; the minion writes shorter items.
+        Entry(version: 5, applies: { _, role in role == .mateWithMinion },
               text: "**You triage the Inbox.** Instead of a digest to relay, Clawban now sends you a `[Clawban] Inbox "
                   + "triage` message soon after items arrive and the chat is quiet. "
-                  + MasterSession.inboxTriage(inboxLink: "the inbox link in that message")
-                  + " Answers you settle yourself go to the minion as `[Master] Re: …`."),
-        Entry(version: 5, applies: { _, role in role == .minion }, text: MasterSession.inboxWriting),
+                  + MateSession.inboxTriage(inboxLink: "the inbox link in that message")
+                  + " Answers you settle yourself go to the minion as `[Mate] Re: …`."),
+        Entry(version: 5, applies: { _, role in role == .minion }, text: MateSession.inboxWriting),
         // Napkin sketches: `clawban_sketch` and the Inbox's `sketch`.
-        Entry(version: 6, applies: { _, role in role != .minion }, text: MasterSession.sketchFirst),
-        Entry(version: 6, applies: { _, role in role == .minion }, text: MasterSession.sketchInbox),
+        Entry(version: 6, applies: { _, role in role != .minion }, text: MateSession.sketchFirst),
+        Entry(version: 6, applies: { _, role in role == .minion }, text: MateSession.sketchInbox),
         // Cards with more to do than their PR: auto_move off, unsettle.
-        Entry(version: 7, applies: { _, _ in true }, text: MasterSession.multiStepCards),
+        Entry(version: 7, applies: { _, _ in true }, text: MateSession.multiStepCards),
+        // The master is now the mate.
+        Entry(version: 8, applies: { _, role in role != .minion }, text: renamedForMate),
+        Entry(version: 8, applies: { _, role in role == .minion }, text: renamedForMinion),
     ]
 
-    /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.
-    static func role(of threadID: String, on board: Board) -> MasterSession.Role? {
+    /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
+    static func role(of threadID: String, on board: Board) -> MateSession.Role? {
         if board.minion?.threadID == threadID { return .minion }
-        if board.master?.threadID == threadID { return board.minion == nil ? .master : .masterWithMinion }
+        if board.mate?.threadID == threadID { return board.minion == nil ? .mate : .mateWithMinion }
         return nil
     }
 
     /// What a thread told up to `version` still needs, in order.
-    static func pending(since version: Int?, board: Board, role: MasterSession.Role) -> [Entry] {
+    static func pending(since version: Int?, board: Board, role: MateSession.Role) -> [Entry] {
         entries.filter { $0.version > (version ?? 0) && $0.version <= currentVersion && $0.applies(board, role) }
     }
 
     /// The one message for a thread at `version`, or nil when nothing applies to it (it's then just marked current).
-    static func message(since version: Int?, board: Board, role: MasterSession.Role) -> String? {
+    static func message(since version: Int?, board: Board, role: MateSession.Role) -> String? {
         let all = pending(since: version, board: board, role: role)
         // An entry a later one repeats (v1's drawing rule, rewritten in v4) is sent once, in its newer place.
         let items = all.enumerated().filter { i, e in !all[(i + 1)...].contains { $0.text.contains(e.text) } }.map(\.element)
         guard !items.isEmpty else { return nil }
-        let who = role == .minion ? "minion" : "master"
+        let who = role == .minion ? "minion" : "mate"
         let list = items.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n\n")
         return "[Clawban] Your instructions as this board's \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
@@ -70,7 +73,7 @@ enum MasterUpdates {
     static let canvas = """
     **Your canvas.** You have your own canvas inside Clawban: an HTML page you publish with `clawban_canvas_publish` \
     {board, html, title?, id?, data?}; pass the same `id` to update it (`clawban_canvas_get`, `clawban_canvas_list` and \
-    `clawban_canvas_delete` manage it). Clawban shows it in the master panel's Canvas tab and inline in the chat. Keep \
+    `clawban_canvas_delete` manage it). Clawban shows it in the mate panel's Canvas tab and inline in the chat. Keep \
     one canvas per board and keep it current after every meaningful change and every `[Clawban]` event: where the \
     project stands, what is running, what is waiting on the user (a short "what I need from you" callout at the top), \
     what is blocked and by what, with a flow or dependency diagram of the plan and small charts. Read live card data \
@@ -88,5 +91,20 @@ enum MasterUpdates {
     user may need to know, decide or do: tell them only what is really theirs (`clawban_notify_user`, and your \
     canvas's "what I need from you"), answer the minion with `clawban_tell_minion` once they've decided, and drop \
     what isn't theirs. For status questions, call `clawban_board_status` and read the canvas instead of asking the minion.
+    """
+
+    // MARK: Version 8
+
+    static let renamedForMate = """
+    **You are now the mate.** The board's coordinator thread is called the **mate**, not the master. Everything in \
+    your instructions about "the master" means you. The tools are now `clawban_set_mate` and `clawban_tell_mate`, and \
+    their arguments `make_me_mate`, `mate_thread_id` and `start_mate`; `clawban_inbox_resolve` takes `by: "mate"`. \
+    Messages you send the minion start with `[Mate]`, and your panel in Clawban is the mate panel.
+    """
+
+    static let renamedForMinion = """
+    **The master is now the mate.** The thread the user talks to is called the board's **mate**, not the master. \
+    Put items in the user's Inbox with `clawban_tell_mate` (it replaces `clawban_tell_master`). The mate's messages \
+    to you start with `[Mate]`, and answers it settles arrive as `[Mate] Re: …`.
     """
 }

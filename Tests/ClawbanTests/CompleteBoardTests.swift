@@ -35,12 +35,12 @@ final class CompleteBoardTests: XCTestCase {
         PullRequestRef(number: n, url: "https://github.com/o/r/pull/\(n)", state: state)
     }
 
-    /// A board with a master and minion, and one card per agent kind, keyed by thread id.
+    /// A board with a mate and minion, and one card per agent kind, keyed by thread id.
     private func rig() throws -> Rig {
         let store = AppStore(fileURL: fileURL)
         let board = store.addBoard(Board(name: "Eng", columns: Board.projectColumns()))
-        store.setMaster(MasterLink(threadID: "m-1"), for: board.id)
-        store.setMinion(MasterLink(threadID: "n-1"), for: board.id)
+        store.setMate(MateLink(threadID: "m-1"), for: board.id)
+        store.setMinion(MateLink(threadID: "n-1"), for: board.id)
         let col = try XCTUnwrap(board.column(for: .review)).id
         let agents: [CardAgent] = [
             CardAgent(threadID: "t-done", status: .completed),
@@ -74,7 +74,7 @@ final class CompleteBoardTests: XCTestCase {
         XCTAssertEqual(Set(plan.cardIDs), Set(["t-done", "t-idle", "t-merged"].compactMap { r.cards[$0] }))
         XCTAssertEqual(plan.skipped, 4, "Running, open PR, waiting, background work; the settled one isn't counted")
         let text = BoardCompletion.completeMessage(plan)
-        XCTAssertTrue(text.contains("Settles 5 T3 threads (the master and minion and 3 finished agents)"), text)
+        XCTAssertTrue(text.contains("Settles 5 T3 threads (the mate and minion and 3 finished agents)"), text)
         XCTAssertTrue(text.contains("Skips 4 agents"), text)
     }
 
@@ -128,21 +128,21 @@ final class CompleteBoardTests: XCTestCase {
         XCTAssertEqual(decoded.name, "Old")
     }
 
-    func testCompletedBoardGetsNoMasterNotifications() throws {
+    func testCompletedBoardGetsNoMateNotifications() throws {
         var board = Board(name: "Eng", columns: Board.personalColumns())
-        board.master = MasterLink(threadID: "m-1")
-        board.minion = MasterLink(threadID: "n-1")
+        board.mate = MateLink(threadID: "m-1")
+        board.minion = MateLink(threadID: "n-1")
         let card = Card(boardID: board.id, columnID: board.columns[0].id, title: "Work")
         let agent = CardAgent(threadID: "t-1", status: .completed)
-        XCTAssertEqual(MasterNotifications.masterThread(for: card, board: board, agent: agent), "n-1")
+        XCTAssertEqual(MateNotifications.mateThread(for: card, board: board, agent: agent), "n-1")
         board.completedAt = .now
-        XCTAssertNil(MasterNotifications.masterThread(for: card, board: board, agent: agent))
+        XCTAssertNil(MateNotifications.mateThread(for: card, board: board, agent: agent))
     }
 
     func testCompletedBoardGetsNoInstructionUpdatesUntilReopened() async throws {
         let store = AppStore(fileURL: fileURL)
         let b = store.addBoard(Board(name: "Eng", columns: Board.personalColumns()))
-        store.setMaster(MasterLink(threadID: "m-1"), for: b.id)
+        store.setMate(MateLink(threadID: "m-1"), for: b.id)
         store.setCompleted(true, boardID: b.id)
         let monitor = AgentMonitor(store: store)
         var clock = Date(timeIntervalSince1970: 2_000_000)

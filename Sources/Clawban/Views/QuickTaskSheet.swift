@@ -139,7 +139,7 @@ struct QuickTaskSheet: View {
             Toggle("Work in a new worktree off \(link?.baseBranch ?? "main")", isOn: $useWorktree)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
-            Toggle("Master hands-off — the board's master leaves this card alone", isOn: $handsOff)
+            Toggle("Mate hands-off — the board's mate leaves this card alone", isOn: $handsOff)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
             if linear.isConfigured, let ref = linkableRef {
@@ -211,7 +211,7 @@ struct QuickTaskSheet: View {
         }
         .onDisappear {
             // Images never sent are copies in Clawban's attachments folder.
-            if !started { images.forEach(MasterAttachments.discard) }
+            if !started { images.forEach(MateAttachments.discard) }
         }
     }
 
@@ -421,7 +421,7 @@ struct QuickTaskSheet: View {
 
     private func remove(_ img: ComposerImage) {
         images.removeAll { $0.id == img.id }
-        MasterAttachments.discard(img)
+        MateAttachments.discard(img)
     }
 
     /// Collapsed by default: a button that shows which labels the session's PRs get, opening the picker.
@@ -458,7 +458,7 @@ struct QuickTaskSheet: View {
 
     private func start() {
         guard canStart, !listOpen, let link else { return }
-        let text = MasterAttachments.messageText(prompt, images: images)
+        let text = MateAttachments.messageText(prompt, images: images)
         // Linking to an existing ticket replaces creating a new one (and leaves the remembered choice alone).
         let ref = linking ? linkableRef : nil
         let ticket = ref == nil ? createTicket.wrappedValue : false

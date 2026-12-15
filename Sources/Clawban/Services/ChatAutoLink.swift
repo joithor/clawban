@@ -56,7 +56,7 @@ struct ChatLinkIndex: Equatable {
 }
 
 extension EnvironmentValues {
-    /// Set on the master chat transcript so message text can link card and PR mentions.
+    /// Set on the mate chat transcript so message text can link card and PR mentions.
     @Entry var chatLinkIndex: ChatLinkIndex? = nil
 }
 

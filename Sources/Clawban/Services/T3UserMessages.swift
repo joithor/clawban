@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// The latest message the user typed themselves into each T3 thread (in T3's app, web or mobile), read read-only
-/// from T3's state database. Messages Clawban, a master or minion, or another thread sent are `createdBy: agent` in
+/// from T3's state database. Messages Clawban, a mate or minion, or another thread sent are `createdBy: agent` in
 /// T3 and never count.
 enum T3UserMessages {
     struct Message: Equatable, Sendable {

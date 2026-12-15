@@ -224,9 +224,9 @@ struct BoardRow: View {
             HStack {
                 Text(board.name).lineLimit(1).opacity(board.isCompleted ? 0.6 : 1)
                 Spacer()
-                if board.master != nil {
-                    Image(systemName: "crown.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help("This board has a master T3 thread")
+                if board.mate != nil {
+                    Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
+                        .help("This board has a mate T3 thread")
                 }
                 if board.linear?.lastSyncError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
@@ -388,7 +388,7 @@ struct SidebarView: View {
         } message: { b in
             if b.isCompleted {
                 Text(b.coordinatorThreadIDs.isEmpty ? "The board shows its own icon again."
-                     : "Unsettles the master and minion so they hear the board's updates again. Card threads stay as they are.")
+                     : "Unsettles the mate and minion so they hear the board's updates again. Card threads stay as they are.")
             } else {
                 Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id))))
             }

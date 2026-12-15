@@ -46,8 +46,8 @@ final class InactiveCanvasTests: XCTestCase {
         let suite = "InactiveCanvasTests-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: suite)!
         defer { d.removePersistentDomain(forName: suite) }
-        PanelWidth.master.save(555, in: d)
-        XCTAssertEqual(PanelWidth.master.saved(in: d), 555)
+        PanelWidth.mate.save(555, in: d)
+        XCTAssertEqual(PanelWidth.mate.saved(in: d), 555)
         XCTAssertNotEqual(AppDefaults.demoSuite, "")
     }
 }

@@ -3,7 +3,7 @@ import XCTest
 @testable import Clawban
 
 @MainActor
-final class MasterChatComposerTests: XCTestCase {
+final class MateChatComposerTests: XCTestCase {
     private let board = UUID()
     private func card(_ title: String, ident: String? = nil, prs: [PullRequestRef] = [], branch: String? = nil,
                       on b: UUID? = nil) -> Card {
@@ -51,7 +51,7 @@ final class MasterChatComposerTests: XCTestCase {
         XCTAssertEqual(hit.first?.detail, "PR #7 Speed up the importer")
     }
 
-    func testInsertWritesACardLinkTheMasterCanResolve() {
+    func testInsertWritesACardLinkTheMateCanResolve() {
         let c = card("Fix [the] export", ident: "PLA-12")
         XCTAssertEqual(CardMentions.reference(for: c), "[PLA-12 Fix (the) export](clawban://card/\(c.id.uuidString))")
         let result = CardMentions.insert(c, into: "see @pla and more", replacing: NSRange(location: 4, length: 4))
@@ -60,19 +60,19 @@ final class MasterChatComposerTests: XCTestCase {
         XCTAssertEqual(result.cursor, ("see " + CardMentions.reference(for: c) + " " as NSString).length)
     }
 
-    func testMasterPanelIsOpenPerBoard() {
+    func testMatePanelIsOpenPerBoard() {
         let store = AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID()).json"))
         let one = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
         let two = store.addBoard(Board(name: "Two", columns: Board.personalColumns()))
         store.selectedBoardID = one.id
-        store.masterPanelOpen = true
-        XCTAssertTrue(store.masterPanelOpen)
+        store.matePanelOpen = true
+        XCTAssertTrue(store.matePanelOpen)
         store.selectedBoardID = two.id
-        XCTAssertFalse(store.masterPanelOpen, "Another board's master stays closed")
+        XCTAssertFalse(store.matePanelOpen, "Another board's mate stays closed")
         store.selectedBoardID = one.id
-        XCTAssertTrue(store.masterPanelOpen, "And is still open when you come back")
-        store.masterPanelOpen = false
-        XCTAssertFalse(store.masterPanelOpen)
+        XCTAssertTrue(store.matePanelOpen, "And is still open when you come back")
+        store.matePanelOpen = false
+        XCTAssertFalse(store.matePanelOpen)
     }
 
     func testPastedImageDataBecomesAnAttachment() throws {
@@ -84,10 +84,10 @@ final class MasterChatComposerTests: XCTestCase {
             let pb = NSPasteboard(name: NSPasteboard.Name("clawban-test-\(UUID())"))
             pb.clearContents()
             pb.setData(type == .png ? png : try XCTUnwrap(rep.tiffRepresentation), forType: type)
-            XCTAssertTrue(MasterAttachments.canRead(pb), "\(type)")
-            let saved = MasterAttachments.save(from: pb)
+            XCTAssertTrue(MateAttachments.canRead(pb), "\(type)")
+            let saved = MateAttachments.save(from: pb)
             XCTAssertEqual(saved.count, 1, "\(type)")
-            saved.forEach(MasterAttachments.discard)
+            saved.forEach(MateAttachments.discard)
         }
     }
 }
