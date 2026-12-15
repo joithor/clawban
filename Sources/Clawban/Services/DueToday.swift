@@ -19,11 +19,14 @@ enum DueTodaySettings {
 }
 
 enum DueToday {
-    /// "Due Today · Thu Dec 10".
+    /// "Due Thu Dec 10".
     static func boardName(day: String) -> String {
         guard let date = LinearDates.fromDay(day) else { return "Due Today" }
-        return "Due Today · " + dayFormatter.string(from: date)
+        return "Due " + dayFormatter.string(from: date)
     }
+
+    /// Every day board starts with this icon.
+    static let icon = "📅"
 
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -35,6 +38,7 @@ enum DueToday {
     /// earlier day board (else the board named "Misc"), so a mate can start without setup.
     static func newBoard(day: String, includeOverdue: Bool, instructions: String?, inheriting: Board?) -> Board {
         var b = Board(name: boardName(day: day), symbol: "calendar.badge.clock", columns: Board.personalColumns())
+        b.icon = .emoji(icon)
         b.dueToday = DueTodayLink(day: day, includeOverdue: includeOverdue)
         b.mateInstructions = instructions
         b.t3 = inheriting?.t3

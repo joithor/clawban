@@ -28,6 +28,8 @@ struct BoardSettingsSheet: View {
     }
     @State private var iconMode: IconMode = .symbol
     @State private var emoji = ""
+    /// The name last filled in for a Due Day board; the name keeps following the date while it still matches.
+    @State private var suggestedDueName: String?
     @FocusState private var emojiFocused: Bool
     /// The board's saved image, if it has one.
     @State private var imageFileName: String?
@@ -589,10 +591,14 @@ struct BoardSettingsSheet: View {
 
     // MARK: Logic
 
-    /// A Due Day board's name follows its date until the user types their own.
+    /// A Due Day board's name follows its date until the user types their own, and it gets the 📅 icon unless the
+    /// user picked another.
     private func suggestDueName() {
-        guard kind == .dueDay, isNew, name.isEmpty || name.hasPrefix("Due Today") else { return }
+        guard kind == .dueDay, isNew else { return }
+        if iconMode == .symbol || (iconMode == .emoji && emoji.isEmpty) { iconMode = .emoji; emoji = DueToday.icon }
+        guard name.isEmpty || name == suggestedDueName else { return }
         name = DueToday.boardName(day: LinearDates.day(dueDate) ?? "")
+        suggestedDueName = name
     }
 
     private var canSave: Bool {

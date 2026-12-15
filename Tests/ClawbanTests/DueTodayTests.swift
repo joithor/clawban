@@ -308,4 +308,13 @@ final class LinearDateParseTests: XCTestCase {
         XCTAssertNil(LinearDates.fastUTC("garbage"))
         XCTAssertNotNil(LinearDates.parse("2026-12-10T15:04:05+02:00"))
     }
+
+    func testNewDayBoardIsNamedDueDateWithCalendarEmoji() {
+        let b = DueToday.newBoard(day: "2026-12-10", includeOverdue: false, instructions: nil, inheriting: nil)
+        XCTAssertTrue(b.name.hasPrefix("Due "))
+        XCTAssertFalse(b.name.contains("Today"))
+        XCTAssertTrue(b.name.contains("10"))
+        XCTAssertEqual(b.icon, .emoji("📅"))
+        XCTAssertEqual(DueToday.boardName(day: "not a day"), "Due Today")
+    }
 }
