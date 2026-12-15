@@ -90,7 +90,7 @@ final class AgentNotificationTests: XCTestCase {
         thread.snap.lastAssistantMessage = "Which schema?"
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(rec.titles, ["Agent needs your input"])
-        XCTAssertEqual(rec.posted.first?.body, "Fix the export")
+        XCTAssertEqual(rec.posted.first?.body, "Fix the export — Which schema?", "Says what the agent asked")
         XCTAssertEqual(rec.posted.first?.cardID, card.id, "Clicking opens the card")
 
         await monitor.refresh(cardID: card.id)
@@ -315,6 +315,23 @@ final class AgentNotificationTests: XCTestCase {
         thread.snap.status = .failed
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(rec.titles, [], "Failures stay on the board")
+    }
+
+    func testApprovalRequestIsNamedOnTheCardAndInTheNotification() async throws {
+        let (store, monitor, thread, rec, card) = try setUp(handsOff: false)
+        await monitor.refresh(cardID: card.id) // baseline
+        monitor.waitingRequests = { _ in .init(count: 1, title: "Approve: rm -rf build", kind: .approval) }
+        thread.snap.status = .waiting
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(store.card(card.id)?.agent?.waitingKind, .approval)
+        XCTAssertEqual(store.card(card.id)?.agent?.waitingRequest, "Approve: rm -rf build")
+        XCTAssertEqual(rec.titles, ["Agent needs your approval"])
+        XCTAssertEqual(rec.posted.first?.body, "Fix the export — Approve: rm -rf build")
+
+        monitor.waitingRequests = { _ in nil }
+        thread.snap.status = .running
+        await monitor.refresh(cardID: card.id)
+        XCTAssertNil(store.card(card.id)?.agent?.waitingKind, "Cleared once answered")
     }
 
     func testOneNotificationPerFinish() {

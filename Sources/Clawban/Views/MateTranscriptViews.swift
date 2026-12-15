@@ -22,8 +22,8 @@ struct TranscriptRow: View, Equatable {
             ReasoningRow(text: text, live: item.streaming || item.status.isLive)
         case .tool(let tool):
             ToolRow(tool: tool, status: item.status)
-        case .request(let text, let questions):
-            RequestRow(text: text, waiting: item.status == .waiting, questionCount: questions?.questions.count ?? 0)
+        case .request(let text, let pending):
+            RequestRow(text: text, waiting: item.status == .waiting, pending: pending)
         case .notice(let text, let isError):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle")
@@ -302,18 +302,19 @@ struct ToolRow: View {
 struct RequestRow: View {
     var text: String
     var waiting: Bool
-    /// Questions the form at the bottom of the chat takes answers for; 0 when it can only be answered in T3.
-    var questionCount = 0
+    /// The request's form, docked at the bottom of the chat while it waits; nil (or `.inT3`) when only T3 can answer.
+    var pending: T3PendingRequest?
+
+    private var kind: T3RequestKind { pending?.kind ?? .question }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(waiting ? "Waiting for your answer" : "Asked", systemImage: "questionmark.bubble.fill")
+            Label(waiting ? Self.waitingLabel(kind) : Self.doneLabel(kind), systemImage: kind.symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
-            if waiting, questionCount > 0 {
-                // The form below shows the questions and options; don't repeat them here.
-                Label(questionCount == 1 ? "Answer the question below" : "Answer the \(questionCount) questions below",
-                      systemImage: "arrow.down")
+            if waiting, let pending, pending.canAnswerHere {
+                // The form below shows the details; don't repeat them here.
+                Label(Self.answerBelow(pending), systemImage: "arrow.down")
                     .font(.system(size: 12)).foregroundStyle(Theme.text)
             } else {
                 Text(text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
@@ -326,6 +327,34 @@ struct RequestRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.amber.opacity(waiting ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(waiting ? 0.4 : 0.15), lineWidth: 0.75))
+    }
+
+    static func waitingLabel(_ kind: T3RequestKind) -> String {
+        switch kind {
+        case .approval: return "Waiting for your approval"
+        case .question: return "Waiting for your answer"
+        case .secret: return "Waiting for a secret"
+        case .link: return "Waiting for a linked environment"
+        }
+    }
+
+    static func doneLabel(_ kind: T3RequestKind) -> String {
+        switch kind {
+        case .approval: return "Asked for approval"
+        case .question: return "Asked"
+        case .secret: return "Asked for a secret"
+        case .link: return "Asked to link"
+        }
+    }
+
+    static func answerBelow(_ r: T3PendingRequest) -> String {
+        switch r.form {
+        case .question(let q):
+            return q.questions.count == 1 ? "Answer the question below" : "Answer the \(q.questions.count) questions below"
+        case .approval: return "Approve or decline below"
+        case .secret: return "Enter it below"
+        case .inT3: return ""
+        }
     }
 }
 

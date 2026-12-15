@@ -140,6 +140,11 @@ struct CardDetailView: View {
             .help("Open this card's thread in T3 Code (Return)")
             AgentPill(agent: a, awaitingUser: yourTurn)
         }
+        if a.needsInput, a.waitingRequest != nil {
+            // The approval, question or secret the agent waits on, answerable right here.
+            ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
+                               onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+        }
         if yourTurn {
             Text("Finished without a PR — your turn.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.amber)

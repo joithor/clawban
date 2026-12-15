@@ -253,10 +253,21 @@ struct MateNotifications {
             // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
             // work): there must be an actual open request addressed to the user.
             if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
-                out.append(("Agent needs your input", "input", nil))
+                out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
             }
         }
         return out
+    }
+
+    /// The notification's title for what the agent waits on. The body names the card and the request's title (a
+    /// secret's label, never its value: Clawban never has it).
+    static func inputTitle(_ kind: T3RequestKind?) -> String {
+        switch kind {
+        case .approval: return "Agent needs your approval"
+        case .question: return "Agent has a question"
+        case .secret: return "Agent needs a secret"
+        case .link, nil: return "Agent needs your input"
+        }
     }
 
     private static func lowercasedFirst(_ text: String) -> String {

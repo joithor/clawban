@@ -1,6 +1,7 @@
 import Foundation
 
-/// Talks to the running T3 Code server for what its CLI can't do (settling and renaming threads).
+/// Talks to the running T3 Code server for what its CLI can't do (settling and renaming threads, answering the
+/// approvals, questions and secret requests a thread waits on).
 ///
 /// Auth is a scoped bearer token (orchestration read + operate) that `t3 auth session issue` wrote to
 /// `~/Library/Application Support/Clawban/t3-token`. The token is never logged or shown.
@@ -90,14 +91,43 @@ enum T3Server {
          "answers": answers]
     }
 
+    /// Approves or declines a command or tool call the thread is blocked on, as T3's approval card does. `decision` is
+    /// one of the request's options (accept, acceptForSession, acceptAlways, decline, cancel); `feedback` goes to the
+    /// agent with a decline.
+    static func decisionCommand(threadID: String, requestID: String, decision: String, feedback: String? = nil,
+                                commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        var c: [String: Any] = ["type": "runtime-request.respond", "commandId": commandID, "threadId": threadID,
+                                "requestId": requestID, "decision": decision]
+        if let f = feedback?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty { c["feedback"] = f }
+        return c
+    }
+
+    /// T3's `secrets.answerRequest` payload: save `secret` for the agent, or decline when it's nil. Built only to be
+    /// sent; never logged or kept.
+    static func secretAnswerPayload(threadID: String, turnItemID: String, secret: String?) -> [String: Any] {
+        let answer: [String: Any] = secret.map { ["type": "save", "secret": $0] } ?? ["type": "decline"]
+        return ["threadId": threadID, "turnItemId": turnItemID, "answer": answer]
+    }
+
+    /// A T3 error message with any copy of `secret` taken out, in case a failure ever echoes what was sent.
+    static func redact(_ message: String, secret: String?) -> String {
+        guard let secret, !secret.isEmpty, message.contains(secret) else { return message }
+        return message.replacingOccurrences(of: secret, with: "•••")
+    }
+
     /// Takes a queued message back before its turn starts (T3's "Cancel" on a queued message).
     static func cancelQueuedCommand(threadID: String, runID: String, commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
         ["type": "queued-run.cancel", "commandId": commandID, "threadId": threadID, "runId": runID]
     }
 
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
-        let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
-                                    "payload": command, "headers": [Any]()]
+        try rpcFrame(tag: "orchestration.dispatchCommand", payload: command, requestID: requestID)
+    }
+
+    /// One request on T3's WebSocket RPC: `tag` is the method, e.g. `secrets.answerRequest`.
+    static func rpcFrame(tag: String, payload: [String: Any], requestID: String) throws -> String {
+        let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": tag,
+                                    "payload": payload, "headers": [Any]()]
         let data = try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
@@ -155,6 +185,21 @@ enum T3Server {
         try await dispatch(answerCommand(threadID: threadID, requestID: requestID, answers: answers))
     }
 
+    static func decide(threadID: String, requestID: String, decision: String, feedback: String? = nil) async throws {
+        try await dispatch(decisionCommand(threadID: threadID, requestID: requestID, decision: decision, feedback: feedback))
+    }
+
+    /// Hands `secret` to T3 for the agent (or declines with nil). T3 writes it to an owner-only file the agent's
+    /// shell can read; it never goes into the thread's history.
+    static func answerSecret(threadID: String, turnItemID: String, secret: String?) async throws {
+        do {
+            try await call(tag: "secrets.answerRequest",
+                           payload: secretAnswerPayload(threadID: threadID, turnItemID: turnItemID, secret: secret))
+        } catch let e as T3Error {
+            throw T3Error(message: redact(e.message, secret: secret))
+        }
+    }
+
     static func cancelQueued(runID: String, threadID: String) async throws {
         try await dispatch(cancelQueuedCommand(threadID: threadID, runID: runID))
     }
@@ -168,6 +213,10 @@ enum T3Server {
     }
 
     private static func dispatch(_ command: [String: Any]) async throws {
+        try await call(tag: "orchestration.dispatchCommand", payload: command)
+    }
+
+    private static func call(tag: String, payload: [String: Any]) async throws {
         guard let token = token() else {
             throw T3Error(message: "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
         }
@@ -188,7 +237,7 @@ enum T3Server {
             session.invalidateAndCancel()
         }
         let requestID = "1"
-        try await socket.send(.string(dispatchFrame(command: command, requestID: requestID)))
+        try await socket.send(.string(rpcFrame(tag: tag, payload: payload, requestID: requestID)))
 
         let reply = try await withThrowingTaskGroup(of: Reply.self) { group in
             group.addTask {

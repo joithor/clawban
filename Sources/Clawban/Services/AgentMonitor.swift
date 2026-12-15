@@ -705,6 +705,8 @@ final class AgentMonitor {
     }
 
     func refresh(cardID: UUID) async {
+        // `-demo` cards have made-up threads: asking T3 about them would find them missing and drop the agents.
+        guard !ClawbanApp.isDemo else { return }
         guard let card = store.card(cardID), let old = card.agent else { return }
         lastRefreshAt[cardID] = now()
         let snap: T3ThreadSnapshot
@@ -728,6 +730,7 @@ final class AgentMonitor {
         let waitingRequests = waitingRequests
         let waiting = await Task.detached { waitingRequests(old.threadID) }.value
         agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
+        agent.waitingKind = agent.waitingRequest == nil ? nil : waiting?.kind
         // T3 only holds a thread for background work once its run has ended.
         if snap.status.isActive {
             agent.backgroundWork = nil

@@ -761,6 +761,8 @@ struct AddCardButton: View {
 
 struct CardView: View, Equatable {
     @Environment(AgentMonitor.self) private var agents
+    /// Only written (Answer opens the card's popover), so it adds no dependency to the body.
+    @Environment(AppStore.self) private var store
     var card: Card
     var board: Board
     var floating = false
@@ -910,7 +912,8 @@ struct CardView: View, Equatable {
                         .help((a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch))
                 } else if a.needsInput {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label("Waiting for you", systemImage: "hand.raised.fill").fontWeight(.semibold)
+                        Label(a.waitingKind?.headline ?? "Waiting for you",
+                              systemImage: a.waitingKind?.symbol ?? "hand.raised.fill").fontWeight(.semibold)
                         if let what = a.waitingRequest {
                             Text(what).lineLimit(2).foregroundStyle(Theme.amber.opacity(0.85))
                         }
@@ -946,6 +949,15 @@ struct CardView: View, Equatable {
 
     private var autoMove: Bool { AppStore.effectiveT3(card, board)?.autoMoveCards == true }
 
+    static func answerHelp(_ kind: T3RequestKind?) -> String {
+        switch kind {
+        case .approval: return "Approve or decline what the agent wants to run"
+        case .secret: return "Give the agent the secret it asked for"
+        case .link: return "See what the agent asked"
+        case .question, nil: return "Answer the agent's question"
+        }
+    }
+
     private func prLine(_ summary: (text: String, anyOpen: Bool), _ a: CardAgent) -> some View {
         HStack(spacing: 6) {
             Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
@@ -957,6 +969,14 @@ struct CardView: View, Equatable {
     private var actions: some View {
         if let a = card.agent {
             HStack(spacing: 6) {
+                if a.waitingRequest != nil {
+                    // Opens the card's popover, which holds the request's form.
+                    Button { store.selectedCardID = card.id } label: {
+                        Label("Answer", systemImage: a.waitingKind?.symbol ?? "hand.raised.fill")
+                    }
+                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                    .help(Self.answerHelp(a.waitingKind))
+                }
                 ReviewButton(pullRequests: a.pullRequests)
                 Button { T3Client.open(link: a.link) } label: {
                     T3Logo(size: 15)
@@ -1011,6 +1031,7 @@ struct AgentLook: Equatable {
     var status: AgentStatus
     var needsInput: Bool
     var waitingRequest: String?
+    var waitingKind: T3RequestKind?
     var failed: Bool
     var settled: Bool
     var holding: Bool
@@ -1020,6 +1041,7 @@ struct AgentLook: Equatable {
         status = a.status
         needsInput = a.needsInput
         waitingRequest = a.waitingRequest
+        waitingKind = a.waitingKind
         failed = a.failure != nil
         settled = a.isSettled
         holding = a.backgroundWork != nil

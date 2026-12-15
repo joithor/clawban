@@ -1,12 +1,37 @@
 import SwiftUI
 
-/// The board inbox in the mate panel: a slim bar above the composer that opens into the open items the minion
-/// brought, each with its options, a reply field, Dismiss and "Discuss with mate".
+/// A card whose agent is blocked on the user: an approval, a question or a secret. Shown at the top of the inbox.
+struct WaitingAgent: Equatable, Identifiable {
+    var id: UUID { cardID }
+    var cardID: UUID
+    var cardTitle: String
+    var threadID: String
+    var link: String?
+    var kind: T3RequestKind?
+    var title: String
+    var since: Date?
+
+    /// The board's cards whose agents wait on a request for the user, longest waiting first.
+    static func on(_ cards: [Card]) -> [WaitingAgent] {
+        cards.compactMap { c -> WaitingAgent? in
+            guard let a = c.agent, a.needsInput, let title = a.waitingRequest, !a.isSettled else { return nil }
+            return WaitingAgent(cardID: c.id, cardTitle: MateNotifications.cardLabel(c), threadID: a.threadID,
+                                link: a.link, kind: a.waitingKind, title: title, since: a.updatedAt)
+        }
+        .sorted { ($0.since ?? .distantPast) < ($1.since ?? .distantPast) }
+    }
+}
+
+/// The board inbox in the mate panel: a slim bar above the composer that opens into the agents waiting on the user
+/// (each answerable right there) and the open items the minion brought, each with its options, a reply field,
+/// Dismiss and "Discuss with mate".
 /// It takes plain values (not the board), so a chat poll that redraws the conversation doesn't redraw the tray.
 struct InboxTray: View, Equatable {
     var boardID: UUID
     var open: [InboxItem]
     var resolved: [InboxItem]
+    /// Agents on the board blocked on the user's approval, answer or secret.
+    var waiting: [WaitingAgent] = []
     /// The most the expanded list may take.
     var maxHeight: CGFloat
 
@@ -17,6 +42,7 @@ struct InboxTray: View, Equatable {
 
     nonisolated static func == (a: InboxTray, b: InboxTray) -> Bool {
         a.boardID == b.boardID && a.open == b.open && a.resolved == b.resolved && a.maxHeight == b.maxHeight
+            && a.waiting == b.waiting
     }
 
     // MARK: Pure logic
@@ -47,8 +73,17 @@ struct InboxTray: View, Equatable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The tray shows on the mate's chat when the board has a minion or any items.
-    static func isVisible(hasMinion: Bool, itemCount: Int) -> Bool { hasMinion || itemCount > 0 }
+    /// The bar's text with waiting agents first: "1 agent waiting · 2 need you".
+    static func barText(_ items: [InboxItem], waiting: Int) -> String? {
+        let agents = waiting == 0 ? nil : waiting == 1 ? "1 agent waiting" : "\(waiting) agents waiting"
+        let rest = countsText(items)
+        return [agents, rest].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
+    }
+
+    /// The tray shows on the mate's chat when the board has a minion, any items, or an agent waiting on the user.
+    static func isVisible(hasMinion: Bool, itemCount: Int, waitingCount: Int = 0) -> Bool {
+        hasMinion || itemCount > 0 || waitingCount > 0
+    }
 
     /// The most recent resolved items, newest first.
     static func recentResolved(_ items: [InboxItem], limit: Int = 10) -> [InboxItem] {
@@ -61,7 +96,7 @@ struct InboxTray: View, Equatable {
     private var sortedOpen: [InboxItem] { Self.sorted(open) }
 
     var body: some View {
-        let text = Self.countsText(open)
+        let text = Self.barText(open, waiting: waiting.count)
         let recent = Self.recentResolved(resolved)
         VStack(spacing: 0) {
             if text != nil || (!recent.isEmpty && expanded) {
@@ -84,6 +119,9 @@ struct InboxTray: View, Equatable {
             if expanded {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
+                        ForEach(waiting) { w in
+                            WaitingAgentRow(agent: w, maxHeight: max(maxHeight * 0.8, 160)).id("waiting-\(w.cardID)")
+                        }
                         ForEach(sortedOpen) { item in
                             InboxRow(item: item, boardID: boardID, onDiscussed: { expanded = false })
                                 .opacity(item.isHeld ? 0.6 : 1)
@@ -108,7 +146,8 @@ struct InboxTray: View, Equatable {
     private func bar(_ text: String) -> some View {
         Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
             HStack(spacing: 6) {
-                Image(systemName: "bell.fill").font(.system(size: 10)).foregroundStyle(Theme.amber)
+                Image(systemName: waiting.isEmpty ? "bell.fill" : "hand.raised.fill")
+                    .font(.system(size: 10)).foregroundStyle(Theme.amber)
                 Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
@@ -321,6 +360,65 @@ private struct InboxRow: View {
         Task { @MainActor in
             do { try await action() } catch { self.error = error.localizedDescription }
             busy = false
+        }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// An agent waiting on the user, in the inbox: what it waits on, and Answer to open its form in place.
+private struct WaitingAgentRow: View {
+    var agent: WaitingAgent
+    var maxHeight: CGFloat
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @State private var answering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: agent.kind?.symbol ?? "hand.raised.fill")
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.amber)
+                VStack(alignment: .leading, spacing: 1) {
+                    Button { store.selectedCardID = agent.cardID } label: {
+                        Text(agent.cardTitle).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show the card")
+                    Text((agent.kind?.headline ?? "Waiting for you") + " · " + agent.title)
+                        .font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Button(answering ? "Hide" : "Answer") { withAnimation(Theme.snappy) { answering.toggle() } }
+                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: !answering))
+            }
+            if answering {
+                ThreadRequestsView(threadID: agent.threadID, link: agent.link, maxHeight: maxHeight,
+                                   onAnswered: { Task { await agents.refresh(cardID: agent.cardID) } })
+            }
+        }
+        .padding(8)
+        .background(Theme.amber.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
+    }
+}
+
+/// The inbox tray for a board, with the board's waiting agents. Reads the cards here, so card updates redraw this thin
+/// host (and the tray only when what it shows changed), not the whole chat.
+struct BoardInboxTray: View {
+    var board: Board
+    var maxHeight: CGFloat
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let waiting = WaitingAgent.on(store.cards(in: board.id))
+        if InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0, waitingCount: waiting.count) {
+            InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox, waiting: waiting,
+                      maxHeight: maxHeight)
+                .equatable()
         }
     }
 }

@@ -432,6 +432,8 @@ struct CardAgent: Codable, Hashable {
     var pendingRequestCount: Int = 0
     /// Title of a request the thread is blocked on that T3's own count misses (e.g. a sign-in / secret request).
     var waitingRequest: String?
+    /// What kind of request `waitingRequest` is (approval, question, secret, link). Optional so older files decode.
+    var waitingKind: T3RequestKind?
     var branch: String?
     var worktreePath: String?
     var pullRequests: [PullRequestRef] = []

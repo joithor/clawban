@@ -11,7 +11,8 @@ struct QuestionForm: View {
     /// Sends the answers to T3; returns once the question is no longer pending.
     var send: ([String: Any]) async throws -> Void
     var openInT3: (() -> Void)?
-    var writeMessage: () -> Void
+    /// Sets the form aside for the composer; nil where there's no composer (a card, the inbox).
+    var writeMessage: (() -> Void)?
 
     @State private var answers: QuestionAnswers
     @State private var contentHeight: CGFloat = 0
@@ -20,7 +21,7 @@ struct QuestionForm: View {
 
     init(request: UserQuestions, who: String, maxHeight: CGFloat, connected: Bool,
          send: @escaping ([String: Any]) async throws -> Void, openInT3: (() -> Void)?,
-         writeMessage: @escaping () -> Void) {
+         writeMessage: (() -> Void)? = nil) {
         self.request = request
         self.who = who
         self.maxHeight = maxHeight
@@ -65,9 +66,11 @@ struct QuestionForm: View {
                 if let openInT3 {
                     Button("Answer in T3", action: openInT3).buttonStyle(CardButtonStyle())
                 }
-                Button("Write a message instead", action: writeMessage)
-                    .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
-                    .help("Show the message box. Messages wait until this question is answered.")
+                if let writeMessage {
+                    Button("Write a message instead", action: writeMessage)
+                        .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        .help("Show the message box. Messages wait until this question is answered.")
+                }
                 Spacer(minLength: 4)
                 Button(action: submit) {
                     HStack(spacing: 5) {

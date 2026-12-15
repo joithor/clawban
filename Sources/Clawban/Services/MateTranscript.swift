@@ -55,8 +55,9 @@ struct TranscriptItem: Identifiable, Equatable {
         case message(isUser: Bool, text: String, images: [TranscriptImage], fromAgent: Bool)
         case reasoning(text: String)
         case tool(TranscriptTool)
-        /// A question or approval waiting for the user. With `questions` it can be answered in the chat, else in T3.
-        case request(text: String, questions: UserQuestions?)
+        /// A question, approval or secret request for the user. With a `pending` form it can be answered in the chat
+        /// while it waits, else only in T3.
+        case request(text: String, pending: T3PendingRequest?)
         case notice(text: String, isError: Bool)
     }
 
@@ -195,17 +196,9 @@ enum MateTranscript {
         case "subagent":
             return make(.tool(TranscriptTool(kind: .subagent, summary: "Subagent: " + (title ?? "task"),
                                              input: cap(p["prompt"] as? String), output: cap(p["result"] as? String))))
-        case "user_input_request":
-            let qs = (p["questions"] as? [[String: Any]] ?? []).compactMap { q -> String? in
-                guard let text = q["question"] as? String else { return nil }
-                let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-                return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
-            }
-            return make(.request(text: qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n"),
-                                 questions: UserQuestions(payload: p)))
-        case "approval_request":
-            let prompt = firstLine(p["prompt"] as? String ?? "", max: 200)
-            return make(.request(text: "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt)), questions: nil))
+        case "user_input_request", "approval_request", "secret_request", "link_request":
+            let pending = T3PendingRequest(turnItemType: row.type, turnItemID: row.turn_item_id, threadID: "", payload: p)
+            return make(.request(text: requestText(type: row.type, payload: p), pending: pending))
         case "error":
             let msg = (p["failure"] as? [String: Any])?["message"] as? String ?? title ?? "Error"
             return make(.notice(text: msg, isError: true))
@@ -247,12 +240,50 @@ enum MateTranscript {
         return changed
     }
 
+    /// The newest request still waiting that can be answered in the chat.
+    static func pendingRequest(_ items: [TranscriptItem]) -> T3PendingRequest? {
+        for item in items.reversed() where item.status == .waiting {
+            if case .request(_, let pending?) = item.kind, pending.canAnswerHere { return pending }
+        }
+        return nil
+    }
+
     /// The newest questions still waiting for an answer.
     static func pendingQuestions(_ items: [TranscriptItem]) -> UserQuestions? {
         for item in items.reversed() where item.status == .waiting {
-            if case .request(_, let questions?) = item.kind { return questions }
+            if case .request(_, let pending?) = item.kind, case .question(let q) = pending.form { return q }
         }
         return nil
+    }
+
+    /// The transcript's text for a request: the questions and options, the command to approve, or what secret.
+    /// Never a secret's value (T3 doesn't keep it in the turn item).
+    static func requestText(type: String, payload p: [String: Any]) -> String {
+        switch type {
+        case "user_input_request":
+            let qs = (p["questions"] as? [[String: Any]] ?? []).compactMap { q -> String? in
+                guard let text = q["question"] as? String else { return nil }
+                let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+                return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
+            }
+            return qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")
+        case "approval_request":
+            let prompt = firstLine(p["prompt"] as? String ?? "", max: 200)
+            return "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt))
+        case "secret_request":
+            let label = nonEmpty(p["label"] as? String) ?? nonEmpty(p["title"] as? String) ?? "a secret"
+            let outcome: String
+            switch p["secretStatus"] as? String {
+            case "saved": outcome = " (saved)"
+            case "declined": outcome = " (declined)"
+            case "cancelled": outcome = " (cancelled)"
+            default: outcome = ""
+            }
+            return "Asked for " + label + outcome
+        default:
+            let what = nonEmpty(p["label"] as? String) ?? nonEmpty(p["url"] as? String)
+            return "Asked to link an environment" + (what.map { ": " + $0 } ?? "")
+        }
     }
 
     /// The run state shown in the panel, from the latest run's status and any open questions.

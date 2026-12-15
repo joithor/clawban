@@ -41,7 +41,13 @@ enum DemoData {
                 card("Weather forecast for the trip dates", .inProgress, id: 7, priority: .medium, labels: ["feature"],
                      agent: agent(.running, ago: 74)),
                 card("Ask before deleting a trip", .inProgress, id: 14, labels: ["feature", "small"],
-                     agent: agent(.waiting, ago: 300, pending: 1, prs: [pr(37, "open"), pr(38, "open")])),
+                     agent: { () -> CardAgent in
+                         // `DemoRequests` stages an approval, a question and a secret on it.
+                         var a = agent(.waiting, ago: 300, pending: 1, prs: [pr(37, "open"), pr(38, "open")])
+                         a.waitingRequest = "MAPBOX_TOKEN (read-only)"
+                         a.waitingKind = .secret
+                         return a
+                     }()),
                 card("Trail page with an elevation chart", .review, id: 4, priority: .medium, labels: ["feature"],
                      agent: agent(.completed, ago: 900, prs: [pr(31, "open")])),
                 card("Trail search with filters and saved queries", .review, id: 15, priority: .high, labels: ["feature", "large"],

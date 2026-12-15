@@ -134,14 +134,13 @@ final class MateChat {
         }
     }
 
-    /// The questions the agent is blocked on, if they can be answered here.
-    var pendingQuestions: UserQuestions? { MateTranscript.pendingQuestions(items) }
+    /// The question, approval or secret request the agent is blocked on, if it can be answered here.
+    var pendingRequest: T3PendingRequest? { MateTranscript.pendingRequest(items) }
 
-    /// Answers the pending question, connecting Clawban to T3 first if it isn't. Returns once T3 records the answer.
-    func answer(_ request: UserQuestions, with answers: [String: Any]) async throws {
-        if !T3Server.hasToken { try await T3Server.connect() }
-        try await T3Server.answer(threadID: threadID, requestID: request.requestID, answers: answers)
-        for _ in 0..<20 where pendingQuestions?.requestID == request.requestID {
+    /// Answers the pending request, connecting Clawban to T3 first if it isn't. Returns once T3 records the answer.
+    func respond(_ request: T3PendingRequest, _ response: T3RequestResponse) async throws {
+        try await T3RequestResponder.current.send(response, to: request, threadID: threadID)
+        for _ in 0..<20 where pendingRequest?.id == request.id {
             await pollTranscript()
             try? await Task.sleep(for: .milliseconds(250))
         }
@@ -520,7 +519,7 @@ struct MateConversation: View {
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
     @State private var panelHeight: CGFloat = 600
-    /// The question set aside with "Write a message instead"; a new question shows its form again.
+    /// The request set aside with "Write a message instead"; a new request shows its form again.
     @State private var setAsideRequestID: String?
 
     private var threadLink: String? {
@@ -530,8 +529,8 @@ struct MateConversation: View {
     private var openInT3: (() -> Void)? { threadLink.map { link in { T3Client.open(link: link) } } }
 
     var body: some View {
-        let pending = chat.pendingQuestions
-        let form = pending?.requestID == setAsideRequestID ? nil : pending
+        let pending = chat.pendingRequest
+        let form = pending?.id == setAsideRequestID ? nil : pending
         VStack(spacing: 0) {
             transcript
                 .modifier(ChatLinkScope(boardID: board.id))
@@ -548,17 +547,15 @@ struct MateConversation: View {
                             answerLabel: pending != nil ? "Answer" : "Answer in T3",
                             onAnswer: pending != nil ? { setAsideRequestID = nil } : openInT3)
             }
-            if who == "mate", InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0) {
-                InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox,
-                          maxHeight: panelHeight * 0.45)
-                    .equatable()
+            if who == "mate" {
+                BoardInboxTray(board: board, maxHeight: panelHeight * 0.45)
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let form {
-                QuestionForm(request: form, who: who, maxHeight: panelHeight * 0.5, connected: T3Server.hasToken,
-                             send: { try await chat.answer(form, with: $0) }, openInT3: openInT3,
-                             writeMessage: { setAsideRequestID = form.requestID; focusRequest += 1 })
-                    .id(form.requestID)
+                RequestForm(request: form, who: who, maxHeight: panelHeight * 0.5,
+                            send: { try await chat.respond(form, $0) }, openInT3: openInT3,
+                            writeMessage: { setAsideRequestID = form.id; focusRequest += 1 })
+                    .id(form.id)
             } else {
                 // In the layout, above the input, so it pushes the transcript up instead of covering the field.
                 if mentionOpen { mentionList.padding(.top, 6) }
