@@ -349,6 +349,7 @@ struct SidebarView: View {
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
     @Binding var prefillBoard: BoardPrefill?
+    @AppStorage(SuggestedMates.collapsedKey) private var suggestionsCollapsed = false
     @State private var confirmDelete: Board?
     /// The board whose Complete Board… or Reopen Board… waits for confirmation.
     @State private var confirmCompletion: Board?
@@ -379,6 +380,7 @@ struct SidebarView: View {
             Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)
         }
         .task(id: linear.isConfigured) {
+            if ClawbanApp.isDemo { suggested.loadDemo() }
             guard !ClawbanApp.isDemo, !ClawbanApp.isTesting else { return }
             while !Task.isCancelled {
                 await suggested.refresh(client: linear.client)
@@ -437,7 +439,7 @@ struct SidebarView: View {
         }
     }
 
-    /// The sidebar's rows: boards, Linear boards, suggestions, the user's sections, then agents. Apart from `body`,
+    /// The sidebar's rows: boards, Linear boards, the user's sections, agents, then suggestions. Apart from `body`,
     /// which is too slow to type-check with them inline.
     @ViewBuilder
     private var listContent: some View {
@@ -457,8 +459,6 @@ struct SidebarView: View {
                          confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
             }
         }
-
-        suggestedSection
 
         ForEach(store.sections) { section in
             let ids = store.boardIDs(inSection: section.id)
@@ -495,6 +495,8 @@ struct SidebarView: View {
 
             ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
         }
+
+        suggestedSection
     }
 
     /// Linear projects the user is on that have no board yet.
@@ -502,14 +504,29 @@ struct SidebarView: View {
     private var suggestedSection: some View {
         let suggestions = suggested.visible(linkedProjectIDs: store.linkedLinearProjectIDs)
         if !suggestions.isEmpty {
-            Text("Suggested Mates")
-                .font(.system(size: 11, weight: .semibold))
+            Button {
+                withAnimation(Theme.springy) { suggestionsCollapsed.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Suggested Mates · \(suggestions.count)")
+                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(suggestionsCollapsed ? 0 : 90))
+                    Spacer(minLength: 0)
+                }
                 .foregroundStyle(Theme.sidebarMuted)
-                .padding(.horizontal, 8)
-                .padding(.top, 13)
-                .padding(.bottom, 3)
-                .help("Linear projects you're on that have no board yet")
-            ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 3)
+            .help("Linear projects you're on that have no board yet. Click to \(suggestionsCollapsed ? "show" : "hide") them.")
+            .accessibilityValue(suggestionsCollapsed ? "Collapsed" : "Expanded")
+            if !suggestionsCollapsed {
+                ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
+            }
         }
     }
 
@@ -669,6 +686,7 @@ enum SidebarDrag {
 }
 
 /// A Linear project the user is on that has no board: click to make its board and start a mate.
+/// Gray throughout, so it reads as an offer and not as one of the user's boards.
 struct SuggestedMateRow: View {
     @Environment(AppStore.self) private var store
     @Environment(SuggestedMates.self) private var suggested
@@ -680,8 +698,8 @@ struct SuggestedMateRow: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 7) {
-                    Image(systemName: "sailboat").font(.system(size: 12)).foregroundStyle(Theme.amber).frame(width: 16)
-                    Text(project.name).font(.system(size: 13)).foregroundStyle(Theme.sidebarText).lineLimit(1)
+                    Image(systemName: "sailboat").font(.system(size: 12)).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
+                    Text(project.name).font(.system(size: 13)).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(project.teams.nodes.map(\.key).joined(separator: ", "))
                         .font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
@@ -698,7 +716,7 @@ struct SuggestedMateRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(hovering ? Theme.sidebarRowHover : Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Make Board and Start Mate…", action: open)

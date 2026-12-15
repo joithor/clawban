@@ -6,6 +6,8 @@ import Foundation
 @Observable
 final class SuggestedMates {
     static let dismissedKey = "suggestedMates.dismissed"
+    /// Whether the sidebar section is folded up.
+    static let collapsedKey = "suggestedMates.collapsed"
     static let interval: Duration = .seconds(900)
 
     /// Every active project the user is on, as last fetched. `visible(boards:)` filters it.
@@ -46,6 +48,14 @@ final class SuggestedMates {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    /// Made-up projects for `-demo`.
+    func loadDemo() {
+        let team = LinearTeam(id: "demo-team", key: "TRL", name: "Trailhead")
+        projects = ["Offline maps", "Billing revamp", "Onboarding checklist"].map {
+            LinearMyProject(id: "demo-\($0)", name: $0, url: nil, teams: .init(nodes: [team]))
         }
     }
 
