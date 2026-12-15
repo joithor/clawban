@@ -42,6 +42,7 @@ enum DueToday {
         b.dueToday = DueTodayLink(day: day, includeOverdue: includeOverdue)
         b.mateInstructions = instructions
         b.t3 = inheriting?.t3
+        b.rex = inheriting?.rex
         b.models = inheriting?.models
         return b
     }
@@ -77,9 +78,9 @@ enum DueToday {
     }
 
     static func inheritedBoard(in boards: [Board], excludingDay day: String) -> Board? {
-        let earlier = boards.filter { $0.dueToday != nil && $0.dueToday?.day != day && $0.t3 != nil }
+        let earlier = boards.filter { $0.dueToday != nil && $0.dueToday?.day != day && $0.hasAgentWorkspace }
             .max { ($0.dueToday?.day ?? "") < ($1.dueToday?.day ?? "") }
-        return earlier ?? boards.first { $0.name.caseInsensitiveCompare("Misc") == .orderedSame && $0.t3 != nil }
+        return earlier ?? boards.first { $0.name.caseInsensitiveCompare("Misc") == .orderedSame && $0.hasAgentWorkspace }
     }
 
     /// A ticket due on the board's day that isn't on the board.
@@ -147,9 +148,9 @@ final class DueTodayAutomation {
 
     /// Builds today's board, or adds newly due tickets to it. `overdue` nil uses the Settings choice.
     @discardableResult
-    func run(day requested: String? = nil, name: String? = nil, t3: T3Link? = nil, overdue: Bool? = nil,
-             instructions: String? = nil, models: BoardModels? = nil,
-             startMateIfNew: Bool = true) async throws -> DueToday.Outcome {
+    func run(day requested: String? = nil, name: String? = nil, t3: T3Link? = nil, rex: RexWorkspaceLink? = nil,
+             overdue: Bool? = nil, instructions: String? = nil, models: BoardModels? = nil,
+             rexModels: BoardRexModels? = nil, startMateIfNew: Bool = true) async throws -> DueToday.Outcome {
         guard !isRunning else { throw LinearError(message: "Already building today's board.") }
         isRunning = true
         defer { isRunning = false }
@@ -178,7 +179,30 @@ final class DueTodayAutomation {
                     if !cols.isEmpty { new.columns = cols }
                 }
                 if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { new.name = name }
-                if let t3 { new.t3 = t3 }
+                if let rex {
+                    var updated = rex
+                    var merged = new.rex?.models ?? BoardRexModels()
+                    if let m = rex.models?.mate { merged.mate = m }
+                    if let m = rex.models?.minion { merged.minion = m }
+                    if let m = rex.models?.agent { merged.agent = m }
+                    if let m = rexModels?.mate { merged.mate = m }
+                    if let m = rexModels?.minion { merged.minion = m }
+                    if let m = rexModels?.agent { merged.agent = m }
+                    updated.models = (merged.mate == nil && merged.minion == nil && merged.agent == nil) ? nil : merged
+                    new.rex = updated
+                    new.t3 = nil
+                    new.models = nil
+                } else if let t3 {
+                    new.t3 = t3
+                    new.rex = nil
+                } else if let rm = rexModels, var existingRex = new.rex {
+                    var merged = existingRex.models ?? BoardRexModels()
+                    if let m = rm.mate { merged.mate = m }
+                    if let m = rm.minion { merged.minion = m }
+                    if let m = rm.agent { merged.agent = m }
+                    existingRex.models = merged
+                    new.rex = existingRex
+                }
                 if let models, !models.isEmpty {
                     // Roles without a model keep the inherited one.
                     var merged = new.models ?? BoardModels()
@@ -194,7 +218,7 @@ final class DueTodayAutomation {
             lastOutcome = created ? "Built \(board.name) with \(added.count) tickets."
                                   : added.isEmpty ? "Up to date." : "Added \(added.count) new tickets."
             if created, startMateIfNew, DueTodaySettings.startMate, board.mateInstructions != nil,
-               board.t3 != nil, board.mate == nil {
+               board.hasAgentWorkspace, board.mate == nil {
                 do { try await startMate?(board.id) } catch {
                     lastError = "Built the board, but the mate didn't start: \(error.localizedDescription)"
                 }

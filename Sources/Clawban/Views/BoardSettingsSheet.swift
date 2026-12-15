@@ -55,7 +55,22 @@ struct BoardSettingsSheet: View {
     @State private var loadingLinear = false
     @State private var linearError: String?
 
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     @State private var useT3 = false
+    @State private var selectedRuntime: AgentRuntimeKind = .t3
+    @State private var pendingRuntimeSwitch: AgentRuntimeKind?
+    @State private var localRepos: [LocalRepo] = []
+    @State private var rexRepoPath: String?
+    @State private var rexRepoError: String?
+    @State private var rexUseClove = true
+    @State private var rexApproveCloveSteps = false
+    @State private var rexAutoRemoveCleanWorktree = false
+    @State private var rexMateCLI: RexCLIProvider? = nil
+    @State private var rexMateModel = ""
+    @State private var rexMinionCLI: RexCLIProvider? = nil
+    @State private var rexMinionModel = ""
+    @State private var rexAgentCLI: RexCLIProvider? = nil
+    @State private var rexAgentModel = ""
     @State private var t3Projects: [T3Project] = []
     @State private var t3ProjectID: String?
     @State private var baseBranch = "main"
@@ -119,6 +134,7 @@ struct BoardSettingsSheet: View {
                 t3Section
                 if isNew && kind == .linear { newMateSection }
                 if showsModels { modelsSection }
+                if showsRexModels { rexModelsSection }
                 if showsPRLabels { prLabelsSection }
                 if !isNew { mateSection }
                 columnsSection
@@ -142,6 +158,23 @@ struct BoardSettingsSheet: View {
         .task { await load() }
         // On the sheet, not the row: a row that scrolls back into view would reload and drop an unsaved choice.
         .task(id: selectedT3Root) { loadClove() }
+        .alert("Switch agent runtime?", isPresented: Binding(
+            get: { pendingRuntimeSwitch != nil },
+            set: { if !$0 { pendingRuntimeSwitch = nil } }
+        )) {
+            Button("Cancel", role: .cancel) { pendingRuntimeSwitch = nil }
+            Button("Switch Runtime", role: .destructive) {
+                if let target = pendingRuntimeSwitch {
+                    selectedRuntime = target
+                }
+                pendingRuntimeSwitch = nil
+            }
+        } message: {
+            let currentRuntime = existing.flatMap { store.board($0.id)?.effectiveRuntime }
+                ?? existing?.effectiveRuntime ?? selectedRuntime
+            Text("This board has active agents or a mate on \(currentRuntime == .rex ? "Rex" : "T3 Code"). "
+                 + "Switching runtimes affects new agents only; existing ones stay where they started until settled.")
+        }
     }
 
     // MARK: Sections
@@ -245,12 +278,15 @@ struct BoardSettingsSheet: View {
     @ViewBuilder
     private var mateSection: some View {
         let mate = existing.flatMap { store.board($0.id)?.mate }
-        Section("Mate thread") {
-            LabeledContent("Thread", value: mate?.threadID ?? "None")
+        Section(showsRexUI && mate?.effectiveRuntime == .rex ? "Mate" : "Mate thread") {
+            LabeledContent(mate?.effectiveRuntime == .rex ? "Pane" : "Thread",
+                           value: mate?.rex?.blockID ?? mate?.threadID ?? "None")
             Toggle("Send agent updates to the mate", isOn: $notifyMate)
                 .disabled(mate == nil)
             Text(mate == nil
-                 ? "A T3 thread becomes the mate when it creates the board or calls clawban_set_mate."
+                 ? (showsRexUI
+                    ? "A Rex pane or T3 thread becomes the mate when it creates the board or calls clawban_set_mate."
+                    : "A T3 thread becomes the mate when it creates the board or calls clawban_set_mate.")
                  : "Tells the mate when a card's agent needs input, opens or merges a PR, finishes, or fails.")
                 .font(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
@@ -306,8 +342,11 @@ struct BoardSettingsSheet: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                Text("With instructions and a T3 project below, a mate starts on the board. Leave the project off to inherit "
-                     + "the last Due Today (or Misc) board's.")
+                Text(showsRexUI
+                     ? "With instructions and an agent workspace below, a mate starts on the board. Leave it off to inherit "
+                       + "the last Due Today (or Misc) board's."
+                     : "With instructions and a T3 project below, a mate starts on the board. Leave the project off to inherit "
+                       + "the last Due Today (or Misc) board's.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let dueError { Text(dueError).font(.caption).foregroundStyle(.red) }
@@ -349,58 +388,229 @@ struct BoardSettingsSheet: View {
             Toggle("Start a mate on the new board", isOn: $startMate)
                 .disabled(!useT3)
             Text(useT3
-                 ? "Starts a mate you talk to and a minion that runs the board, in the T3 project above."
-                 : "Hand cards to a T3 Code project above to start a mate.")
+                 ? (showsRexUI && selectedRuntime == .rex
+                    ? "Starts a mate you talk to and a minion that runs the board, in the Rex repo above."
+                    : "Starts a mate you talk to and a minion that runs the board, in the T3 project above.")
+                 : (showsRexUI
+                    ? "Hand cards to a coding agent workspace above to start a mate."
+                    : "Hand cards to a T3 Code project above to start a mate."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Whether any Rex configuration UI should appear in Board Settings (`D1`: false when Rex is off & board is T3).
+    private var showsRexUI: Bool {
+        BoardSettingsLogic.showsRexUI(rexEnabled: rexEnabled, existing: existing, prefill: prefill)
+    }
+
+    private var activeRuntime: AgentRuntimeKind {
+        showsRexUI ? selectedRuntime : .t3
+    }
+
+    private var boardHasLiveAgents: Bool {
+        guard let existing, let current = store.board(existing.id) else { return false }
+        return BoardSettingsLogic.hasLiveAgents(on: current, cards: store.cards(in: current.id))
+    }
+
+    private var runtimeSelectionBinding: Binding<AgentRuntimeKind> {
+        Binding(
+            get: { selectedRuntime },
+            set: { next in
+                guard next != selectedRuntime else { return }
+                if boardHasLiveAgents {
+                    pendingRuntimeSwitch = next
+                } else {
+                    selectedRuntime = next
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var t3Section: some View {
+        Section(showsRexUI ? "Agents" : "Agents (T3 Code)") {
+            Toggle(showsRexUI ? "Hand cards to coding agents" : "Hand cards to T3 Code agents", isOn: $useT3)
+                .accessibilityLabel(showsRexUI ? "Hand cards to coding agents" : "Hand cards to T3 Code agents")
+                .accessibilityValue(useT3 ? "On" : "Off")
+            Text(showsRexUI
+                 ? "Lets a card start a coding agent in T3 Code or Rex. Each agent works on its own branch of the repo you pick here."
+                 : "Lets a card start a coding agent in T3 Code. Each agent works on its own branch of the repo you pick here.")
+                .font(.caption).foregroundStyle(.secondary)
+            if useT3 {
+                if showsRexUI {
+                    Picker("Runtime", selection: runtimeSelectionBinding) {
+                        Text("T3 Code").tag(AgentRuntimeKind.t3)
+                        Text("Rex").tag(AgentRuntimeKind.rex)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityLabel("Agent runtime")
+                    .accessibilityValue(selectedRuntime == .rex ? "Rex" : "T3 Code")
+                }
+                if activeRuntime == .rex {
+                    rexWorkspaceRows
+                } else {
+                    t3WorkspaceRows
+                }
+            }
+            let settleTitle = BoardSettingsLogic.settleToggleTitle(runtime: activeRuntime, showsRexUI: showsRexUI)
+            Toggle(settleTitle, isOn: $settleOnDone)
+                .help(activeRuntime == .rex && showsRexUI
+                      ? "Closes a card's Rex pane once the card is in a Done column and its agent has stopped. "
+                        + "Never touches the board's mate pane."
+                      : "Files a card's T3 thread away as done once the card is in a Done column and its agent has stopped. "
+                        + "Moving the card out of Done doesn't unsettle it. Never touches the board's mate thread.")
+                .accessibilityLabel(settleTitle)
+                .accessibilityValue(settleOnDone ? "On" : "Off")
+            Text(activeRuntime == .rex && showsRexUI
+                 ? "Once its agent stops. Skips dirty worktrees or panes with multiple tabs unless confirmed."
+                 : "Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
-    private var t3Section: some View {
-        Section("Agents (T3 Code)") {
-            Toggle("Hand cards to T3 Code agents", isOn: $useT3)
-            Text("Lets a card start a coding agent in T3 Code. Each agent works on its own branch of the repo you pick here.")
+    private var t3WorkspaceRows: some View {
+        if t3Projects.isEmpty {
+            Text(T3Client.isInstalled
+                 ? "No T3 Code projects found. Add the repo in T3 Code first."
+                 : "T3 Code's CLI isn't installed (~/.t3/bin/t3).")
+                .foregroundStyle(.secondary)
+        } else {
+            Picker("Repo", selection: $t3ProjectID) {
+                Text("Choose…").tag(String?.none)
+                ForEach(t3Projects) { p in
+                    Text("\(p.title) — \(abbreviate(p.workspaceRoot))").tag(Optional(p.id))
+                }
+            }
+            .onChange(of: t3ProjectID) { _, new in
+                if let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot,
+                   let detected = Git.defaultBranch(root) { baseBranch = detected }
+            }
+            Toggle("Give each agent its own worktree", isOn: $useWorktrees)
+            Text(useWorktrees
+                 ? "Agents work on a new branch in a new worktree off the base branch."
+                 : "Agents work in the project folder itself, one after another, with no new branch or worktree. "
+                    + "Folders that aren't git repos always work this way.")
                 .font(.caption).foregroundStyle(.secondary)
-            if useT3 {
-                if t3Projects.isEmpty {
-                    Text(T3Client.isInstalled
-                         ? "No T3 Code projects found. Add the repo in T3 Code first."
-                         : "T3 Code's CLI isn't installed (~/.t3/bin/t3).")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Repo", selection: $t3ProjectID) {
-                        Text("Choose…").tag(String?.none)
-                        ForEach(t3Projects) { p in
-                            Text("\(p.title) — \(abbreviate(p.workspaceRoot))").tag(Optional(p.id))
-                        }
-                    }
-                    .onChange(of: t3ProjectID) { _, new in
-                        if let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot,
-                           let detected = Git.defaultBranch(root) { baseBranch = detected }
-                    }
-                    Toggle("Give each agent its own worktree", isOn: $useWorktrees)
-                    Text(useWorktrees
-                         ? "Agents work on a new branch in a new worktree off the base branch."
-                         : "Agents work in the project folder itself, one after another, with no new branch or worktree. "
-                            + "Folders that aren't git repos always work this way.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if useWorktrees { TextField("Base branch", text: $baseBranch) }
-                    if t3ProjectID != nil { cloveRows }
-                    Toggle("Move cards as agents progress", isOn: $autoMove)
-                    Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if autoMove {
-                        Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
-                        Text("For review, triage and research boards whose agents don't open PRs.")
-                            .font(.caption).foregroundStyle(.secondary)
+            if useWorktrees { TextField("Base branch", text: $baseBranch) }
+            if t3ProjectID != nil { cloveRows }
+            Toggle("Move cards as agents progress", isOn: $autoMove)
+            Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
+                .font(.caption).foregroundStyle(.secondary)
+            if autoMove {
+                Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
+                Text("For review, triage and research boards whose agents don't open PRs.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var selectableLocalRepos: [LocalRepo] {
+        var repos = localRepos
+        if let saved = rexRepoPath, !saved.isEmpty, !repos.contains(where: { $0.repoPath == saved }) {
+            let title = existing?.rex?.repoPath == saved
+                ? (existing?.rex?.repoTitle ?? URL(fileURLWithPath: saved).lastPathComponent)
+                : URL(fileURLWithPath: saved).lastPathComponent
+            repos.insert(LocalRepo(repoPath: saved, title: title, defaultBranch: baseBranch, isCloveInitialized: false), at: 0)
+        }
+        return repos
+    }
+
+    private var selectedLocalRepo: LocalRepo? {
+        selectableLocalRepos.first { $0.repoPath == rexRepoPath }
+    }
+
+    @ViewBuilder
+    private var rexWorkspaceRows: some View {
+        HStack {
+            Picker("Repo", selection: $rexRepoPath) {
+                Text("Choose…").tag(String?.none)
+                ForEach(selectableLocalRepos) { repo in
+                    Text("\(repo.title) — \(abbreviate(repo.repoPath))").tag(Optional(repo.repoPath))
+                }
+            }
+            .accessibilityLabel("Rex repository")
+            .accessibilityValue(selectedLocalRepo?.title ?? "None")
+            .onChange(of: rexRepoPath) { _, new in
+                guard let path = new, !path.isEmpty else { return }
+                if let known = selectableLocalRepos.first(where: { $0.repoPath == path }), !known.defaultBranch.isEmpty {
+                    baseBranch = known.defaultBranch
+                }
+                Task {
+                    if let detected = await Task.detached(operation: { Git.defaultBranch(path) }).value,
+                       rexRepoPath == path {
+                        baseBranch = detected
                     }
                 }
             }
-            Toggle("Settle T3 threads when cards move to Done", isOn: $settleOnDone)
-                .help("Files a card's T3 thread away as done once the card is in a Done column and its agent has stopped. "
-                      + "Moving the card out of Done doesn't unsettle it. Never touches the board's mate thread.")
-            Text("Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
+            Button("Add…", action: pickRexRepository)
+                .controlSize(.small)
+                .accessibilityLabel("Add local git repository")
+        }
+        if let rexRepoError {
+            Text(rexRepoError).font(.caption).foregroundStyle(.red)
+        }
+        Toggle("Give each agent its own worktree", isOn: $useWorktrees)
+            .accessibilityLabel("Give each agent its own worktree")
+            .accessibilityValue(useWorktrees ? "On" : "Off")
+        Text(useWorktrees
+             ? "Agents work on a new branch in a new worktree off the base branch."
+             : "Agents work in the repository folder itself without creating a worktree.")
+            .font(.caption).foregroundStyle(.secondary)
+        if useWorktrees {
+            TextField("Base branch", text: $baseBranch)
+            Toggle("Create worktrees with Clove", isOn: $rexUseClove)
+                .accessibilityLabel("Create Rex worktrees with Clove")
+                .accessibilityValue(rexUseClove ? "On" : "Off")
+            Text(selectedLocalRepo?.isCloveInitialized == true
+                 ? "Uses `clove new` directly for fast copy-on-write clones; falls back to `git worktree` if Clove is unavailable."
+                 : "Runs `clove new` when the repo is initialized with Clove, otherwise falls back to `git worktree`.")
                 .font(.caption).foregroundStyle(.secondary)
+            if rexUseClove {
+                Toggle("Run repo Clove setup/teardown hooks", isOn: $rexApproveCloveSteps)
+                    .accessibilityLabel("Run repo Clove setup and teardown hooks")
+                    .accessibilityValue(rexApproveCloveSteps ? "On" : "Off")
+                Text("Off by default (--no-setup/--no-teardown). Turn on only for repos whose clove.toml hooks you trust.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle("Auto-remove clean worktrees when cards move to Done", isOn: $rexAutoRemoveCleanWorktree)
+                .accessibilityLabel("Auto-remove clean worktrees on Done")
+                .accessibilityValue(rexAutoRemoveCleanWorktree ? "On" : "Off")
+            Text("Off by default. Always skips dirty worktrees or panes with multiple tabs unless confirmed.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Toggle("Move cards as agents progress", isOn: $autoMove)
+        Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
+            .font(.caption).foregroundStyle(.secondary)
+        if autoMove {
+            Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
+            Text("For review, triage and research boards whose agents don't open PRs.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func pickRexRepository() {
+        rexRepoError = nil
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose Repository"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.path
+        Task {
+            let cloveRepos = await LocalRepoDefaults.cloveInitializedRepos()
+            let result: Result<LocalRepo, Error> = await Task.detached {
+                Result { try LocalRepoDefaults.register(folderPath: path, cloveRepos: cloveRepos) }
+            }.value
+            switch result {
+            case .success(let repo):
+                localRepos = LocalRepoDefaults.load()
+                rexRepoPath = repo.repoPath
+                baseBranch = repo.defaultBranch
+            case .failure(let err):
+                rexRepoError = err.localizedDescription
+            }
         }
     }
 
@@ -445,7 +655,56 @@ struct BoardSettingsSheet: View {
 
     /// Threads can start on this board: it hands cards to T3, its cards have their own project, or models are set.
     private var showsModels: Bool {
-        useT3 || !models.isEmpty || existing.map { store.cards(in: $0.id).contains { $0.t3 != nil } } == true
+        guard activeRuntime == .t3 || !useT3 else { return false }
+        return (useT3 && activeRuntime == .t3)
+            || !models.isEmpty
+            || existing.map { store.cards(in: $0.id).contains { $0.t3 != nil } } == true
+    }
+
+    private var showsRexModels: Bool {
+        showsRexUI && useT3 && activeRuntime == .rex
+    }
+
+    private var rexModelsSection: some View {
+        Section("Rex CLI & Models") {
+            rexRoleRow(title: "Card", role: .card, cli: $rexAgentCLI, model: $rexAgentModel)
+            rexRoleRow(title: "Mate", role: .mate, cli: $rexMateCLI, model: $rexMateModel)
+            rexRoleRow(title: "Minion", role: .minion, cli: $rexMinionCLI, model: $rexMinionModel)
+            Text(isNew && kind == .dueDay
+                 ? "Left on Use Settings, the board uses Settings defaults or inherits from the last Due Today (or Misc) board."
+                 : "For Rex panes this board starts from now on; running panes keep their CLI and model.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func rexRoleRow(
+        title: String,
+        role: CLIModelCatalog.RoleDefault,
+        cli: Binding<RexCLIProvider?>,
+        model: Binding<String>
+    ) -> some View {
+        let defaultName = CLIModelCatalog.defaultCLI(for: role).displayName
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(title, selection: cli) {
+                Text("Use Settings (\(defaultName))").tag(RexCLIProvider?.none)
+                ForEach(RexCLIProvider.allCases) { p in
+                    Text(p.displayName).tag(Optional(p))
+                }
+            }
+            .accessibilityLabel("\(title) Rex CLI")
+            .accessibilityValue(cli.wrappedValue?.displayName ?? "Use Settings (\(defaultName))")
+
+            if cli.wrappedValue != nil {
+                TextField("Model slug (optional)", text: model, prompt: Text("e.g. claude-sonnet-4-5"))
+                    .font(.caption.monospaced())
+                    .accessibilityLabel("\(title) model slug")
+                if !BoardSettingsLogic.isValidOptionalModelSlug(model.wrappedValue) {
+                    Text("Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars).")
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
     }
 
     private var modelsSection: some View {
@@ -498,27 +757,30 @@ struct BoardSettingsSheet: View {
         .task(id: gh) { ghPath = await agents.prs.usableGH() }
     }
 
-    /// Agents can open PRs for this board: it hands cards to T3, or its cards have agents or their own project.
+    /// Agents can open PRs for this board: it hands cards to T3 or Rex, or its cards have agents or their own project.
     private var showsPRLabels: Bool {
-        PRLabelLogic.showsSettings(boardUsesT3: useT3, labels: existing.flatMap { store.board($0.id)?.agentPRLabels } ?? [],
+        PRLabelLogic.showsSettings(boardHasAgentWorkspace: useT3, labels: existing.flatMap { store.board($0.id)?.agentPRLabels } ?? [],
                                    cards: existing.map { store.cards(in: $0.id) } ?? [])
     }
 
-    /// The board doesn't hand cards to T3, so labels are listed from a repo its cards use.
+    /// The board doesn't hand cards to an agent workspace, so labels are listed from a repo its cards use.
     private var labelRepoFromCards: Bool { !useT3 }
 
-    /// The projects this board's cards use (New T3 Session cards), most recently used first.
+    /// The projects this board's cards use (New T3/Rex Session cards), most recently used first.
     private var cardRepos: [LabelRepo] {
         guard let id = existing?.id else { return [] }
         return GitHubLabelLogic.cardRepos(cards: store.cards(in: id), lastProjectID: store.board(id)?.lastTaskProjectID)
     }
 
-    /// The repo labels are listed from: the chosen T3 project's folder; without one, the card repo picked in
+    /// The repo labels are listed from: the chosen workspace folder (T3 or Rex); without one, the card repo picked in
     /// the Repo picker, else the default one.
     private var labelRepoRoot: String? {
         if labelRepoFromCards {
             let repos = cardRepos
             return repos.first { $0.root == cardRepoChoice }?.root ?? repos.first?.root
+        }
+        if activeRuntime == .rex {
+            return rexRepoPath ?? existing?.rex?.repoPath
         }
         return t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot
             ?? existing.flatMap { b in b.t3?.projectID == t3ProjectID ? b.t3?.workspaceRoot : nil }
@@ -527,7 +789,8 @@ struct BoardSettingsSheet: View {
     /// Folders of cards on this board that use a project other than the board's.
     private var otherLabelRepos: [String] {
         guard let id = existing?.id else { return [] }
-        return GitHubLabelLogic.otherRepos(board: labelRepoRoot, cards: store.cards(in: id).map { $0.t3?.workspaceRoot })
+        return GitHubLabelLogic.otherRepos(board: labelRepoRoot,
+                                           cards: store.cards(in: id).map { AppStore.effectiveWorkspaceRoot($0, nil) })
     }
 
     /// Saves the labels as typed, then applies them to every open PR on the board.
@@ -611,13 +874,23 @@ struct BoardSettingsSheet: View {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if kind == .linear && isNew && (teamID == nil || !linear.isConfigured) { return false }
         if kind == .dueDay && isNew && !linear.isConfigured { return false }
-        if useT3 && t3ProjectID == nil { return false }
+        if useT3 {
+            if activeRuntime == .rex {
+                guard let path = rexRepoPath, !path.isEmpty else { return false }
+                if rexMateCLI != nil && !BoardSettingsLogic.isValidOptionalModelSlug(rexMateModel) { return false }
+                if rexMinionCLI != nil && !BoardSettingsLogic.isValidOptionalModelSlug(rexMinionModel) { return false }
+                if rexAgentCLI != nil && !BoardSettingsLogic.isValidOptionalModelSlug(rexAgentModel) { return false }
+            } else if t3ProjectID == nil {
+                return false
+            }
+        }
         return true
     }
 
     private func load() async {
-        t3Projects = T3Client.projects()
-        providers = T3Models.load()
+        t3Projects = T3Client.isInstalled ? T3Client.projects() : []
+        providers = T3Client.isInstalled ? T3Models.load() : []
+        localRepos = LocalRepoDefaults.load()
         if let b = existing {
             models = b.models ?? BoardModels()
             name = b.name
@@ -632,26 +905,68 @@ struct BoardSettingsSheet: View {
             settleOnDone = b.settlesThreadsOnDone
             kind = b.isLinear ? .linear : .personal
             columns = b.columns
-            if let t = b.t3 {
+            if let r = b.rex {
                 useT3 = true
+                selectedRuntime = .rex
+                rexRepoPath = r.repoPath
+                baseBranch = r.baseBranch
+                autoMove = r.autoMoveCards
+                moveToReviewOnFinish = r.movesToReviewOnFinish
+                useWorktrees = r.usesWorktrees
+                rexUseClove = r.useClove
+                rexApproveCloveSteps = r.approvesCloveSteps
+                rexAutoRemoveCleanWorktree = r.autoRemovesCleanWorktree
+                rexMateCLI = r.models?.mate?.cli
+                rexMateModel = r.models?.mate?.model ?? ""
+                rexMinionCLI = r.models?.minion?.cli
+                rexMinionModel = r.models?.minion?.model ?? ""
+                rexAgentCLI = r.models?.agent?.cli
+                rexAgentModel = r.models?.agent?.model ?? ""
+            } else if let t = b.t3 {
+                useT3 = true
+                selectedRuntime = .t3
                 t3ProjectID = t.projectID
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
                 moveToReviewOnFinish = t.movesToReviewOnFinish
                 useWorktrees = t.usesWorktrees
+            } else {
+                selectedRuntime = RuntimeRegistry.interactiveRuntime(for: nil)
             }
             prLabelsText = PRLabelLogic.format(b.agentPRLabels)
         } else if let p = prefill {
             kind = .linear
             name = p.name
             startMate = p.startMate
-            if let t = p.t3, t3Projects.contains(where: { $0.id == t.projectID }) {
+            if let r = p.rex {
                 useT3 = true
+                selectedRuntime = .rex
+                rexRepoPath = r.repoPath
+                baseBranch = r.baseBranch
+                autoMove = r.autoMoveCards
+                moveToReviewOnFinish = r.movesToReviewOnFinish
+                useWorktrees = r.usesWorktrees
+                rexUseClove = r.useClove
+                rexApproveCloveSteps = r.approvesCloveSteps
+                rexAutoRemoveCleanWorktree = r.autoRemovesCleanWorktree
+                rexMateCLI = r.models?.mate?.cli
+                rexMateModel = r.models?.mate?.model ?? ""
+                rexMinionCLI = r.models?.minion?.cli
+                rexMinionModel = r.models?.minion?.model ?? ""
+                rexAgentCLI = r.models?.agent?.cli
+                rexAgentModel = r.models?.agent?.model ?? ""
+            } else if let t = p.t3, t3Projects.contains(where: { $0.id == t.projectID }) {
+                useT3 = true
+                selectedRuntime = .t3
                 t3ProjectID = t.projectID
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
                 moveToReviewOnFinish = t.movesToReviewOnFinish
+            } else {
+                selectedRuntime = RuntimeRegistry.interactiveRuntime(for: nil)
             }
+        } else {
+            selectedRuntime = RuntimeRegistry.interactiveRuntime(for: nil)
         }
         if isNew, let client = linear.client {
             loadingLinear = true
@@ -684,7 +999,7 @@ struct BoardSettingsSheet: View {
     private func save() async {
         saving = true
         defer { saving = false }
-        if useT3, let root = selectedT3Root, useClove != (cloveLayout == .clove) {
+        if useT3, activeRuntime == .t3, let root = selectedT3Root, useClove != (cloveLayout == .clove) {
             do {
                 try Clove.setEnabled(useClove, root: root)
             } catch {
@@ -692,12 +1007,38 @@ struct BoardSettingsSheet: View {
                 return
             }
         }
-        let t3: T3Link? = useT3
+        let t3: T3Link? = (useT3 && activeRuntime == .t3)
             ? t3Projects.first { $0.id == t3ProjectID }.map {
                 T3Link(projectID: $0.id, projectTitle: $0.title, workspaceRoot: $0.workspaceRoot,
                        baseBranch: baseBranch.trimmingCharacters(in: .whitespaces), autoMoveCards: autoMove,
                        moveToReviewOnFinish: moveToReviewOnFinish ? true : nil,
                        projectFolder: useWorktrees ? nil : true)
+            }
+            : nil
+        let builtRexModels = BoardSettingsLogic.buildRexModels(
+            mateCLI: rexMateCLI, mateModel: rexMateModel,
+            minionCLI: rexMinionCLI, minionModel: rexMinionModel,
+            agentCLI: rexAgentCLI, agentModel: rexAgentModel
+        )
+        let trimmedBase = baseBranch.trimmingCharacters(in: .whitespaces)
+        let existingSessionName = existing.flatMap { store.board($0.id)?.rex?.sessionName ?? $0.rex?.sessionName }
+        let rex: RexWorkspaceLink? = (useT3 && activeRuntime == .rex)
+            ? rexRepoPath.flatMap { path in
+                guard !path.isEmpty else { return nil }
+                let title = selectedLocalRepo?.title ?? URL(fileURLWithPath: path).lastPathComponent
+                return RexWorkspaceLink(
+                    repoPath: path,
+                    repoTitle: title,
+                    baseBranch: trimmedBase.isEmpty ? "main" : trimmedBase,
+                    autoMoveCards: autoMove,
+                    moveToReviewOnFinish: moveToReviewOnFinish ? true : nil,
+                    projectFolder: useWorktrees ? nil : true,
+                    useClove: rexUseClove,
+                    approveCloveSteps: rexApproveCloveSteps ? true : nil,
+                    autoRemoveCleanWorktree: rexAutoRemoveCleanWorktree ? true : nil,
+                    sessionName: existingSessionName,
+                    models: builtRexModels
+                )
             }
             : nil
 
@@ -710,7 +1051,8 @@ struct BoardSettingsSheet: View {
             b.mateInstructions = MateInstructions.clean(mateInstructions)
             b.autoSettleOnDone = settleOnDone ? nil : false
             b.t3 = t3
-            b.models = models.isEmpty ? nil : models
+            b.rex = rex
+            b.models = ((activeRuntime == .t3 || !useT3) && !models.isEmpty) ? models : nil
             let labels = parsedPRLabels
             if b.agentPRLabels != labels {
                 b.prLabels = labels.isEmpty ? nil : labels
@@ -733,12 +1075,18 @@ struct BoardSettingsSheet: View {
         if kind == .dueDay {
             dueError = nil
             do {
-                let outcome = try await dueToday.run(day: LinearDates.day(dueDate), name: name, t3: t3, overdue: dueOverdue,
-                                                     instructions: dueInstructions, models: useT3 ? models : nil)
+                let outcome = try await dueToday.run(
+                    day: LinearDates.day(dueDate), name: name, t3: t3, rex: rex, overdue: dueOverdue,
+                    instructions: dueInstructions,
+                    models: (useT3 && activeRuntime == .t3) ? models : nil,
+                    rexModels: (useT3 && activeRuntime == .rex) ? builtRexModels : nil
+                )
                 var b = outcome.board
                 if outcome.created {
                     b.symbol = symbol
                     b.icon = chosenIcon
+                    if !settleOnDone { b.autoSettleOnDone = false }
+                    if b.hasAgentWorkspace, !parsedPRLabels.isEmpty { b.prLabels = parsedPRLabels }
                     store.updateBoard(b)
                     saveImage(image, for: b.id)
                 }
@@ -750,21 +1098,30 @@ struct BoardSettingsSheet: View {
             return
         }
 
-        var board = Board(name: name.trimmingCharacters(in: .whitespaces), symbol: symbol,
-                          columns: kind == .personal ? columns : [], t3: t3)
-        board.icon = chosenIcon
-        if !settleOnDone { board.autoSettleOnDone = false }
-        if useT3, !models.isEmpty { board.models = models }
-        if useT3, !parsedPRLabels.isEmpty { board.prLabels = parsedPRLabels }
+        let linearLink: LinearLink?
         if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
             let project = projects.first { $0.id == projectID }
-            board.linear = LinearLink(teamID: team.id, teamKey: team.key, teamName: team.name,
-                                      projectID: project?.id, projectName: project?.name)
+            linearLink = LinearLink(teamID: team.id, teamKey: team.key, teamName: team.name,
+                                    projectID: project?.id, projectName: project?.name)
+        } else {
+            linearLink = nil
         }
+        let board = BoardSettingsLogic.buildNewBoard(
+            name: name.trimmingCharacters(in: .whitespaces),
+            symbol: symbol,
+            icon: chosenIcon,
+            columns: kind == .personal ? columns : [],
+            linear: linearLink,
+            t3: t3,
+            rex: rex,
+            models: models,
+            prLabels: parsedPRLabels,
+            settleOnDone: settleOnDone
+        )
         let created = store.addBoard(board)
         saveImage(image, for: created.id)
         if created.isLinear { await linear.sync(boardID: created.id) }
-        if kind == .linear, startMate, created.t3 != nil {
+        if kind == .linear, startMate, created.hasAgentWorkspace {
             let store = store
             Task { await Self.startMate(boardID: created.id, store: store) }
         }
@@ -793,6 +1150,70 @@ struct BoardSettingsSheet: View {
 
     private func abbreviate(_ path: String) -> String {
         path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
+    }
+}
+
+/// Pure, testable Board Settings rules for runtime visibility, active-agent switch guard, Rex model validation,
+/// and board creation preserving `rex`, `BoardRexModels`, and initial PR labels.
+enum BoardSettingsLogic {
+    /// Hide all Rex UI when `rexEnabled == false` and neither the board nor prefill uses Rex (`D1`).
+    static func showsRexUI(rexEnabled: Bool, existing: Board?, prefill: BoardPrefill?) -> Bool {
+        rexEnabled || existing?.rex != nil || prefill?.rex != nil
+    }
+
+    static func settleToggleTitle(runtime: AgentRuntimeKind, showsRexUI: Bool) -> String {
+        (showsRexUI && runtime == .rex)
+            ? "Settle Rex panes when cards move to Done"
+            : "Settle T3 threads when cards move to Done"
+    }
+
+    static func hasLiveAgents(on board: Board, cards: [Card]) -> Bool {
+        board.mate != nil || board.minion != nil || cards.contains { $0.agent?.isLive == true }
+    }
+
+    static func isValidOptionalModelSlug(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return CLIModelCatalog.isValidModelSlug(trimmed)
+    }
+
+    static func buildRexModels(
+        mateCLI: RexCLIProvider?, mateModel: String,
+        minionCLI: RexCLIProvider?, minionModel: String,
+        agentCLI: RexCLIProvider?, agentModel: String
+    ) -> BoardRexModels? {
+        func choice(_ cli: RexCLIProvider?, _ model: String) -> RexCLIChoice? {
+            guard let cli else { return nil }
+            let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+            let validModel = (!trimmed.isEmpty && CLIModelCatalog.isValidModelSlug(trimmed)) ? trimmed : nil
+            return RexCLIChoice(cli: cli, model: validModel)
+        }
+        let m = BoardRexModels(
+            mate: choice(mateCLI, mateModel),
+            minion: choice(minionCLI, minionModel),
+            agent: choice(agentCLI, agentModel)
+        )
+        return (m.mate == nil && m.minion == nil && m.agent == nil) ? nil : m
+    }
+
+    static func buildNewBoard(
+        name: String,
+        symbol: String,
+        icon: BoardIcon?,
+        columns: [BoardColumn],
+        linear: LinearLink?,
+        t3: T3Link?,
+        rex: RexWorkspaceLink?,
+        models: BoardModels,
+        prLabels: [String],
+        settleOnDone: Bool
+    ) -> Board {
+        var board = Board(name: name, symbol: symbol, columns: columns, linear: linear, t3: t3, rex: rex)
+        board.icon = icon
+        if !settleOnDone { board.autoSettleOnDone = false }
+        if t3 != nil, !models.isEmpty { board.models = models }
+        if board.hasAgentWorkspace, !prLabels.isEmpty { board.prLabels = prLabels }
+        return board
     }
 }
 

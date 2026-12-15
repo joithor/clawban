@@ -82,20 +82,44 @@ enum GitHubLabelLogic {
         return cards.compactMap { $0 }.map(norm).filter { $0 != boardPath && seen.insert($0).inserted }
     }
 
-    /// The projects a board's cards use, one per repo folder, for a board with no T3 project of its own: the
+    /// The projects a board's cards use, one per repo folder, for a board with no agent workspace of its own: the
     /// board's last quick-task project first when a card uses it, then the most recently used (a card's agent
     /// start, else its creation). The first is the label picker's default repo.
     static func cardRepos(cards: [Card], lastProjectID: String?) -> [LabelRepo] {
         let norm = { (p: String) in URL(fileURLWithPath: p).standardizedFileURL.path }
-        let used = cards.compactMap { c in c.t3.map { ($0, c.agent?.startedAt ?? c.createdAt) } }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
+        struct CardRepoEntry {
+            var root: String
+            var title: String
+            var projectID: String
+            var usedAt: Date
+        }
+        let used: [CardRepoEntry] = cards.compactMap { c in
+            let ts = c.agent?.startedAt ?? c.createdAt
+            if c.effectiveRuntime == .rex {
+                if let r = c.rex {
+                    return CardRepoEntry(root: r.repoPath, title: r.repoTitle, projectID: r.repoPath, usedAt: ts)
+                }
+                if let t = c.t3 {
+                    return CardRepoEntry(root: t.workspaceRoot, title: t.projectTitle, projectID: t.projectID, usedAt: ts)
+                }
+            } else {
+                if let t = c.t3 {
+                    return CardRepoEntry(root: t.workspaceRoot, title: t.projectTitle, projectID: t.projectID, usedAt: ts)
+                }
+                if let r = c.rex {
+                    return CardRepoEntry(root: r.repoPath, title: r.repoTitle, projectID: r.repoPath, usedAt: ts)
+                }
+            }
+            return nil
+        }
+        .sorted { $0.usedAt > $1.usedAt }
+
         let ordered = used.filter { $0.projectID == lastProjectID } + used.filter { $0.projectID != lastProjectID }
         var seen: Set<String> = []
-        return ordered.compactMap { t in
-            let root = norm(t.workspaceRoot)
+        return ordered.compactMap { entry in
+            let root = norm(entry.root)
             guard seen.insert(root).inserted else { return nil }
-            return LabelRepo(root: root, title: t.projectTitle, projectID: t.projectID)
+            return LabelRepo(root: root, title: entry.title, projectID: entry.projectID)
         }
     }
 

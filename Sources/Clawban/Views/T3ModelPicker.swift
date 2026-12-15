@@ -36,7 +36,13 @@ struct ModelSettingsSection: View {
     @AppStorage(T3ThreadRole.mate.defaultsKey) private var mate = ""
     @AppStorage(T3ThreadRole.minion.defaultsKey) private var minion = ""
     @AppStorage(T3ThreadRole.agent.defaultsKey) private var agent = ""
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     @State private var providers: [T3Provider] = []
+
+    /// Hide the "no T3 models found" warning on Rex-only Macs where T3 Code isn't installed.
+    static func showsMissingT3ModelsWarning(providersEmpty: Bool, t3Installed: Bool, rexEnabled: Bool) -> Bool {
+        providersEmpty && (t3Installed || !rexEnabled)
+    }
 
     var body: some View {
         Section("Models") {
@@ -46,7 +52,9 @@ struct ModelSettingsSection: View {
             rolePicker(.mate, $mate)
             rolePicker(.minion, $minion)
             rolePicker(.agent, $agent)
-            if providers.isEmpty {
+            if Self.showsMissingT3ModelsWarning(providersEmpty: providers.isEmpty,
+                                                t3Installed: T3Client.isInstalled,
+                                                rexEnabled: rexEnabled) {
                 Text("Couldn't find any models in T3 Code. Open T3 Code and enable a provider there.")
                     .font(.caption).foregroundStyle(.orange)
             }
@@ -55,7 +63,7 @@ struct ModelSettingsSection: View {
                  + "in Board Settings.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { providers = T3Models.load() }
+        .onAppear { providers = T3Client.isInstalled ? T3Models.load() : [] }
     }
 
     private func rolePicker(_ role: T3ThreadRole, _ value: Binding<String>) -> some View {

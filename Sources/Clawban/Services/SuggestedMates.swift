@@ -69,14 +69,22 @@ final class SuggestedMates {
         defaults.removeObject(forKey: Self.dismissedKey)
     }
 
-    /// What New Board starts with for `project`: its first team, and the T3 project of the newest board on that team
-    /// that has one, so the mate can start without setup.
-    static func prefill(for project: LinearMyProject, boards: [Board]) -> BoardPrefill {
+    /// What New Board starts with for `project`: its first team, and the T3 or Rex workspace of the newest board
+    /// on that team that has one, so the mate can start without setup.
+    static func prefill(
+        for project: LinearMyProject,
+        boards: [Board],
+        rexEnabled: Bool = RuntimeRegistry.rexEnabled()
+    ) -> BoardPrefill {
         let teams = project.teams.nodes
-        let onTeam = boards.filter { b in b.t3 != nil && teams.contains { $0.id == b.linear?.teamID } }
-            .max { $0.sortOrder < $1.sortOrder }
+        let onTeam = boards.filter { b in
+            let usable = rexEnabled ? b.hasAgentWorkspace : (b.t3 != nil)
+            return usable && teams.contains { $0.id == b.linear?.teamID }
+        }
+        .max { $0.sortOrder < $1.sortOrder }
         let team = onTeam.flatMap { b in teams.first { $0.id == b.linear?.teamID } } ?? teams[0]
-        return BoardPrefill(name: project.name, teamID: team.id, projectID: project.id, t3: onTeam?.t3, startMate: true)
+        return BoardPrefill(name: project.name, teamID: team.id, projectID: project.id,
+                            t3: onTeam?.t3, rex: rexEnabled ? onTeam?.rex : nil, startMate: true)
     }
 }
 
@@ -86,6 +94,7 @@ struct BoardPrefill: Identifiable, Hashable {
     var teamID: String
     var projectID: String
     var t3: T3Link?
+    var rex: RexWorkspaceLink? = nil
     /// Start a mate (and minion) once the board is made.
     var startMate: Bool
     var id: String { projectID }
