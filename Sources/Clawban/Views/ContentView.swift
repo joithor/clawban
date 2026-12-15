@@ -7,6 +7,9 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var showingNewBoard = false
     @State private var editingBoard: Board?
+    /// New Board for a suggested mate, filled in.
+    @State private var prefillBoard: BoardPrefill?
+    @State private var suggestedMates = SuggestedMates()
     @State private var showingAgentSearch = false
     /// The pasted link ⌘K opens with, if it was opened by a paste.
     @State private var searchSeed = ""
@@ -17,7 +20,8 @@ struct ContentView: View {
     var body: some View {
         @Bindable var store = store
         NavigationSplitView {
-            SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard)
+            SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard)
+                .environment(suggestedMates)
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
@@ -52,11 +56,14 @@ struct ContentView: View {
         .sheet(item: $editingBoard) { board in
             BoardSettingsSheet(existing: board)
         }
+        .sheet(item: $prefillBoard) { prefill in
+            BoardSettingsSheet(existing: nil, prefill: prefill)
+        }
         .sheet(isPresented: $showingAgentSearch, onDismiss: { searchSeed = "" }) {
             AgentSearchSheet(initialQuery: searchSeed)
         }
         .background { PastedLinkRouter(store: store) { text in
-            guard !showingNewBoard, editingBoard == nil, !showingAgentSearch else { return }
+            guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch else { return }
             searchSeed = text
             showingAgentSearch = true
         } }
@@ -329,8 +336,10 @@ struct SidebarView: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @Environment(SuggestedMates.self) private var suggested
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
+    @Binding var prefillBoard: BoardPrefill?
     @State private var confirmDelete: Board?
     /// The board whose Complete Board… or Reopen Board… waits for confirmation.
     @State private var confirmCompletion: Board?
@@ -346,58 +355,7 @@ struct SidebarView: View {
     var body: some View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 2) {
-                let personal = store.boardIDs(linked: false)
-                let linked = store.boardIDs(linked: true)
-
-                dropHeader("Boards", section: nil)
-                ForEach(personal, id: \.self) { id in
-                    BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
-                             confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
-                }
-
-                if !linked.isEmpty {
-                    dropHeader("Linear", section: nil).padding(.top, 10)
-                    ForEach(linked, id: \.self) { id in
-                        BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
-                                 confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
-                    }
-                }
-
-                ForEach(store.sections) { section in
-                    let ids = store.boardIDs(inSection: section.id)
-                    dropHeader(section.name, section: section.id)
-                        .padding(.top, 10)
-                        .draggable(SidebarDrag.section(section.id)) { DragChip(text: section.name) }
-                        .contextMenu {
-                            Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
-                            Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
-                        }
-                    ForEach(ids, id: \.self) { id in
-                        BoardRow(boardID: id, sectionID: section.id, editingBoard: $editingBoard,
-                                 confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
-                    }
-                }
-
-                ForEach(store.agentGroups) { entry in
-                    HStack {
-                        Text("\(entry.group.title) · \(entry.ids.count)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.sidebarMuted)
-                        Spacer()
-                        if entry.group == .recentlyFinished {
-                            Button("Clear All") { store.markAllFinishesRead() }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.sidebarMuted)
-                                .help("Mark every finished run as seen")
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 12)
-                    .padding(.bottom, 3)
-
-                    ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
-                }
+                listContent
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
@@ -407,6 +365,13 @@ struct SidebarView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { statusFooter }
+        .task(id: linear.isConfigured) {
+            guard !ClawbanApp.isDemo, !ClawbanApp.isTesting else { return }
+            while !Task.isCancelled {
+                await suggested.refresh(client: linear.client)
+                try? await Task.sleep(for: SuggestedMates.interval)
+            }
+        }
         .overlay(alignment: .trailing) {
             Rectangle().fill(Theme.sidebarBorder).frame(width: 1).ignoresSafeArea()
         }
@@ -456,6 +421,82 @@ struct SidebarView: View {
             } else {
                 Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id))))
             }
+        }
+    }
+
+    /// The sidebar's rows: boards, Linear boards, suggestions, the user's sections, then agents. Apart from `body`,
+    /// which is too slow to type-check with them inline.
+    @ViewBuilder
+    private var listContent: some View {
+        let personal = store.boardIDs(linked: false)
+        let linked = store.boardIDs(linked: true)
+
+        dropHeader("Boards", section: nil)
+        ForEach(personal, id: \.self) { id in
+            BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                     confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+        }
+
+        if !linked.isEmpty {
+            dropHeader("Linear", section: nil).padding(.top, 10)
+            ForEach(linked, id: \.self) { id in
+                BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                         confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+            }
+        }
+
+        suggestedSection
+
+        ForEach(store.sections) { section in
+            let ids = store.boardIDs(inSection: section.id)
+            dropHeader(section.name, section: section.id)
+                .padding(.top, 10)
+                .draggable(SidebarDrag.section(section.id)) { DragChip(text: section.name) }
+                .contextMenu {
+                    Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
+                    Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
+                }
+            ForEach(ids, id: \.self) { id in
+                BoardRow(boardID: id, sectionID: section.id, editingBoard: $editingBoard,
+                         confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+            }
+        }
+
+        ForEach(store.agentGroups) { entry in
+            HStack {
+                Text("\(entry.group.title) · \(entry.ids.count)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.sidebarMuted)
+                Spacer()
+                if entry.group == .recentlyFinished {
+                    Button("Clear All") { store.markAllFinishesRead() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.sidebarMuted)
+                        .help("Mark every finished run as seen")
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 3)
+
+            ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
+        }
+    }
+
+    /// Linear projects the user is on that have no board yet.
+    @ViewBuilder
+    private var suggestedSection: some View {
+        let suggestions = suggested.visible(linkedProjectIDs: store.linkedLinearProjectIDs)
+        if !suggestions.isEmpty {
+            Text("Suggested Mates")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.sidebarMuted)
+                .padding(.horizontal, 8)
+                .padding(.top, 13)
+                .padding(.bottom, 3)
+                .help("Linear projects you're on that have no board yet")
+            ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
         }
     }
 
@@ -611,5 +652,52 @@ enum SidebarDrag {
         case "clawban-section": return .section(id)
         default: return nil
         }
+    }
+}
+
+/// A Linear project the user is on that has no board: click to make its board and start a mate.
+struct SuggestedMateRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(SuggestedMates.self) private var suggested
+    var project: LinearMyProject
+    @Binding var prefillBoard: BoardPrefill?
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: open) {
+                HStack(spacing: 7) {
+                    Image(systemName: "sailboat").font(.system(size: 12)).foregroundStyle(Theme.amber).frame(width: 16)
+                    Text(project.name).font(.system(size: 13)).foregroundStyle(Theme.sidebarText).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(project.teams.nodes.map(\.key).joined(separator: ", "))
+                        .font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Make a board for \(project.name) and start its mate")
+            Button { suggested.dismiss(project.id) } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sidebarMuted)
+            }
+            .buttonStyle(.plain)
+            .help("Don't suggest this project")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Make Board and Start Mate…", action: open)
+            if let url = project.url.flatMap(URL.init(string:)) {
+                Button("Open in Linear") { NSWorkspace.shared.open(url) }
+            }
+            Divider()
+            Button("Don't Suggest") { suggested.dismiss(project.id) }
+        }
+    }
+
+    private func open() {
+        prefillBoard = SuggestedMates.prefill(for: project, boards: store.storage.boards)
     }
 }

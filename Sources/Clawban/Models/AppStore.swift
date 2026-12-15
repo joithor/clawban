@@ -266,6 +266,12 @@ final class AppStore {
             .filter { $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
     }
 
+    /// The Linear projects boards mirror. A board's project is set when it's made, so this tracks only board membership.
+    var linkedLinearProjectIDs: Set<String> {
+        boardListSignal.track()
+        return Set(storage.boards.compactMap { $0.linear?.projectID })
+    }
+
     /// The user's sidebar sections, in order.
     var sections: [BoardSection] {
         boardListSignal.track()

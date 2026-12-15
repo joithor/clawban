@@ -11,6 +11,8 @@ struct BoardSettingsSheet: View {
     @Environment(\.openSettings) private var openSettings
 
     var existing: Board?
+    /// A new board filled in ahead of time (a suggested mate).
+    var prefill: BoardPrefill? = nil
 
     enum Kind: String, CaseIterable, Identifiable {
         case personal = "Personal", linear = "Linear", dueDay = "Due Day"
@@ -67,6 +69,8 @@ struct BoardSettingsSheet: View {
     @State private var cardRepoChoice: String?
 
     @State private var saving = false
+    /// Start a mate and minion on the new board once it's made.
+    @State private var startMate = false
 
     private var isNew: Bool { existing == nil }
 
@@ -93,6 +97,7 @@ struct BoardSettingsSheet: View {
                 if kind == .linear { linearSection }
                 if kind == .dueDay && isNew { dueDaySection }
                 t3Section
+                if isNew && kind == .linear { newMateSection }
                 if showsPRLabels { prLabelsSection }
                 if !isNew { mateSection }
                 columnsSection
@@ -314,6 +319,17 @@ struct BoardSettingsSheet: View {
         }
     }
 
+    private var newMateSection: some View {
+        Section("Mate") {
+            Toggle("Start a mate on the new board", isOn: $startMate)
+                .disabled(!useT3)
+            Text(useT3
+                 ? "Starts a mate you talk to and a minion that runs the board, in the T3 project above."
+                 : "Hand cards to a T3 Code project above to start a mate.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder
     private var t3Section: some View {
         Section("Agents (T3 Code)") {
@@ -522,11 +538,22 @@ struct BoardSettingsSheet: View {
                 autoMove = t.autoMoveCards
             }
             prLabelsText = PRLabelLogic.format(b.agentPRLabels)
+        } else if let p = prefill {
+            kind = .linear
+            name = p.name
+            startMate = p.startMate
+            if let t = p.t3, t3Projects.contains(where: { $0.id == t.projectID }) {
+                useT3 = true
+                t3ProjectID = t.projectID
+                baseBranch = t.baseBranch
+                autoMove = t.autoMoveCards
+            }
         }
         if isNew, let client = linear.client {
             loadingLinear = true
             defer { loadingLinear = false }
             do { teams = try await client.teams() } catch { linearError = error.localizedDescription }
+            if let p = prefill, teams.contains(where: { $0.id == p.teamID }) { teamID = p.teamID }
         }
     }
 
@@ -539,6 +566,13 @@ struct BoardSettingsSheet: View {
         do {
             projects = try await client.projects(teamID: teamID)
                 .filter { !["completed", "canceled"].contains($0.state ?? "") }
+            if let p = prefill, p.teamID == teamID {
+                // The team's list stops at 100 projects: keep the suggested one even if it's past that.
+                if !projects.contains(where: { $0.id == p.projectID }) {
+                    projects.insert(LinearProject(id: p.projectID, name: p.name), at: 0)
+                }
+                projectID = p.projectID
+            }
             if name.isEmpty, let t = teams.first(where: { $0.id == teamID }) { name = t.name }
         } catch { linearError = error.localizedDescription }
     }
@@ -614,7 +648,24 @@ struct BoardSettingsSheet: View {
         let created = store.addBoard(board)
         saveImage(image, for: created.id)
         if created.isLinear { await linear.sync(boardID: created.id) }
+        if kind == .linear, startMate, created.t3 != nil {
+            let store = store
+            Task { await Self.startMate(boardID: created.id, store: store) }
+        }
         dismiss()
+    }
+
+    /// Starts the new board's mate and minion and shows the mate panel. Runs after the sheet closes.
+    private static func startMate(boardID: UUID, store: AppStore) async {
+        store.openMatePanel(for: boardID, tab: .chat)
+        do {
+            let started = try await MateSession.startWithMinion(boardID: boardID, store: store)
+            if let e = started.minionError {
+                store.notice = "Started the mate without a minion. Couldn't start the minion: " + e.localizedDescription
+            }
+        } catch {
+            store.notice = "Made the board, but the mate didn't start: " + error.localizedDescription
+        }
     }
 
     private func saveImage(_ image: IconImage?, for boardID: UUID) {

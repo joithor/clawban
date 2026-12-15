@@ -32,6 +32,14 @@ final class FakeOAuthProtocol: URLProtocol {
         case "list_teams":
             return (["teams": [["id": teamID, "key": "ENG", "name": "Engineering"],
                                ["id": "sub-team", "key": "POD", "name": "Pod"]], "hasNextPage": false], false)
+        case "list_projects":
+            return (["projects": [
+                ["id": "p-1", "uuid": "uuid-p1", "name": "Billing", "url": "https://linear.app/x/project/p-1",
+                 "status": ["type": "started"], "teams": [["id": teamID, "name": "Engineering"]]],
+                ["uuid": "uuid-p2", "name": "Shipped", "status": ["type": "completed"], "teams": [["id": teamID]]],
+                ["uuid": "uuid-p3", "name": "By key", "status": ["type": "planned"], "teams": ["POD"]],
+                ["uuid": "uuid-p4", "name": "Hidden team", "status": ["type": "started"], "teams": [["id": "other"]]],
+            ], "hasNextPage": false], false)
         case "list_issue_statuses":
             // Server order isn't board order.
             return ([["id": "s-done", "type": "completed", "name": "Done"], ["id": "s-prog", "type": "started", "name": "In Progress"],
@@ -198,6 +206,14 @@ final class LinearOAuthTests: XCTestCase {
         XCTAssertEqual(call.args["team"] as? String, "ENG")
         XCTAssertEqual(call.args["includeSubTeams"] as? Bool, false)
         XCTAssertEqual(call.args["project"] as? String, "proj-1")
+    }
+
+    func testMyProjectsAreActiveOnesWithAKnownTeam() async throws {
+        let projects = try await signedIn().myProjects()
+        XCTAssertEqual(projects.map(\.id), ["uuid-p1", "uuid-p3"])
+        XCTAssertEqual(projects.map { $0.teams.nodes.map(\.key) }, [["ENG"], ["POD"]])
+        let call = try XCTUnwrap(FakeOAuthProtocol.toolCalls.first { $0.name == "list_projects" })
+        XCTAssertEqual(call.args["member"] as? String, "me")
     }
 
     func testToolErrorsComeBackAsLinearErrors() async {

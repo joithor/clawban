@@ -23,6 +23,15 @@ struct LinearProject: Decodable, Identifiable, Hashable {
     var state: String?
 }
 
+/// A project the user is a member or the lead of (`myProjects`), with the teams it belongs to.
+struct LinearMyProject: Decodable, Identifiable, Hashable {
+    struct Teams: Decodable, Hashable { var nodes: [LinearTeam] }
+    var id: String
+    var name: String
+    var url: String?
+    var teams: Teams
+}
+
 struct LinearState: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -184,6 +193,44 @@ struct LinearClient {
         query($id: String!) { team(id: $id) { projects(first: 100, orderBy: updatedAt) { nodes { id name state } } } }
         """
         return try await query(q, variables: ["id": teamID], as: R.self).team.projects.nodes
+    }
+
+    /// Projects the signed-in user is a member or the lead of that aren't completed or canceled, with their teams.
+    func myProjects() async throws -> [LinearMyProject] {
+        if let mcp { return try await mcp.myProjects() }
+        struct R: Decodable {
+            struct C: Decodable {
+                struct P: Decodable { var hasNextPage: Bool; var endCursor: String? }
+                var nodes: [LinearMyProject]
+                var pageInfo: P
+            }
+            var projects: C
+        }
+        let q = """
+        query($filter: ProjectFilter, $after: String) {
+          projects(first: 100, after: $after, filter: $filter, orderBy: updatedAt) {
+            nodes { id name url teams(first: 10) { nodes { id key name } } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+        """
+        let me: [String: Any] = ["isMe": ["eq": true]]
+        let filter: [String: Any] = [
+            "or": [["members": ["some": me]], ["lead": me]],
+            "completedAt": ["null": true],
+            "canceledAt": ["null": true],
+        ]
+        var all: [LinearMyProject] = []
+        var after: String?
+        for _ in 0..<5 {
+            var vars: [String: Any] = ["filter": filter]
+            if let after { vars["after"] = after }
+            let page = try await query(q, variables: vars, as: R.self).projects
+            all += page.nodes
+            guard page.pageInfo.hasNextPage, let cursor = page.pageInfo.endCursor else { break }
+            after = cursor
+        }
+        return all
     }
 
     func states(teamID: String) async throws -> [LinearState] {

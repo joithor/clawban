@@ -116,6 +116,27 @@ struct LinearMCPClient {
         }
     }
 
+    /// Active projects the signed-in user is a member of. The tool filters by member only, so a project the user leads
+    /// without being a member is left out.
+    func myProjects() async throws -> [LinearMyProject] {
+        let teams = try await teams()
+        return try await pages("list_projects", ["member": "me", "limit": 50, "fields": ["uuid", "name", "url", "status", "teams"]],
+                               key: "projects", maxPages: 4).compactMap { Self.myProject($0, teams: teams) }
+    }
+
+    /// Nil for a completed or canceled project, and for one with no team the user can see (a board needs one).
+    static func myProject(_ p: J, teams: [LinearTeam]) -> LinearMyProject? {
+        guard let id = uuid(p), let name = p["name"] as? String else { return nil }
+        if let type = (p["status"] as? J)?["type"] as? String, ["completed", "canceled"].contains(type) { return nil }
+        // Teams come as objects or plain strings: match either on id, key or name.
+        let mine = (p["teams"] as? [Any] ?? []).compactMap { t -> LinearTeam? in
+            let refs = (t as? String).map { [$0] } ?? ["id", "key", "name"].compactMap { (t as? J)?[$0] as? String }
+            return teams.first { refs.contains($0.id) } ?? teams.first { refs.contains($0.key) } ?? teams.first { refs.contains($0.name) }
+        }
+        guard !mine.isEmpty else { return nil }
+        return LinearMyProject(id: id, name: name, url: p["url"] as? String, teams: .init(nodes: mine))
+    }
+
     /// Linear's order of state types, for ordering states that come without a position.
     static let stateTypeOrder = ["triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"]
 

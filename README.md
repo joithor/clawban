@@ -45,6 +45,7 @@ Turn **Auto-move with agent** off on a card to keep it where you put it, for wor
 
 - **Personal boards** stay on this Mac.
 - **Linear boards** mirror a team or project, both ways: create, edit, move, delete (archives in Linear). A full pass runs every 60 s and 1.5 s after a local edit. Cards with unpushed edits are never overwritten; otherwise the newer `updatedAt` wins. Card and column order stay local.
+- **Suggested mates**: the sidebar lists active Linear projects you're a member or the lead of that have no board yet. Click one to make its board and start its mate; × hides it.
 - **Local-only cards** on a Linear board (Create Linear ticket off) never sync.
 - **New T3 Session** (⌘N): a chat-style composer. `/` lists the project's Claude skills. **Import T3 Session** (⇧⌘T) adds a thread you started in T3 as a hands-off card.
 - **Hands-off cards**: the mate and minion stay out of them. You get macOS notifications instead.

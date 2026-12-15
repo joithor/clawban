@@ -270,14 +270,19 @@ struct SettingsView: View {
         } header: {
             Text("MCP")
         } footer: {
-            Text("Lets agents in T3 Code, Claude Code or Codex create boards, add cards, start agents and report "
-                 + "progress. The button registers the bridge with Claude Code for T3 Code's Claude config"
-                 + (MCPSetup.t3ClaudeConfigDir().map { " (\($0.replacingOccurrences(of: MCPSetup.home, with: "~")))" } ?? "")
-                 + " and for your default Claude config"
-                 + (MCPSetup.claudePath() == nil ? ". Claude Code's CLI wasn't found." : "."))
+            Text(mcpFooter)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// Built in steps: one long concatenation is too slow for the type checker.
+    private var mcpFooter: String {
+        let t3Dir: String = MCPSetup.t3ClaudeConfigDir().map { " (" + $0.replacingOccurrences(of: MCPSetup.home, with: "~") + ")" } ?? ""
+        let cli: String = MCPSetup.claudePath() == nil ? ". Claude Code's CLI wasn't found." : "."
+        return "Lets agents in T3 Code, Claude Code or Codex create boards, add cards, start agents and report progress. "
+            + "The button registers the bridge with Claude Code for T3 Code's Claude config" + t3Dir
+            + " and for your default Claude config" + cli
     }
 
     private func snippet(_ title: String, _ text: String) -> some View {
