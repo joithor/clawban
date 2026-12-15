@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Settings → Updates: the version, whether Clawban checks GitHub releases by itself, and a button to check now.
+/// Settings → Updates: the version, whether Clawban checks GitHub releases by itself, a button to check now, and
+/// "Restart to Update" when a downloaded update is waiting.
 struct UpdatesSettingsSection: View {
     @State private var updates = UpdateController.shared
 
@@ -11,6 +12,13 @@ struct UpdatesSettingsSection: View {
                 Toggle("Check for updates automatically", isOn: Binding(get: { updates.automaticChecks },
                                                                         set: { updates.automaticChecks = $0 }))
                 Button("Check for Updates…") { updates.checkForUpdates() }.disabled(!updates.enabled)
+                if let version = updates.waitingVersion {
+                    LabeledContent("Clawban \(version) is downloaded") {
+                        Button("Restart to Update") { updates.installWaitingUpdate() }
+                    }
+                    Text("It installs by itself after 10 minutes without keyboard or mouse input, or when you quit.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if !updates.canCheck {
                     Text("An update check is in progress. If it gets stuck, Clawban resets it after 15 minutes.")
                         .font(.caption).foregroundStyle(.secondary)
