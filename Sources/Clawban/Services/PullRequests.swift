@@ -507,6 +507,7 @@ final class PullRequestCache {
     /// When a PR's details last changed between two fetches (keeps it on the fast schedule for a while).
     @ObservationIgnored private var changedAt: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
+    @ObservationIgnored private var activeRefreshes = 0
     @ObservationIgnored private var ghPath: String?
     @ObservationIgnored private var ghCheckedAt: Date?
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -602,22 +603,34 @@ final class PullRequestCache {
             pausedUntil = nil
         }
         let busy = working()
-        let entries = Array(Set(list)).sorted().filter { !inFlight.contains($0) }.map { url in
+        // In the caller's order (open PRs come first from AgentMonitor), each URL once.
+        var seen = Set<String>()
+        let ordered = list.filter { seen.insert($0).inserted }
+        let entries = ordered.filter { !inFlight.contains($0) }.map { url in
             PRPolling.Entry(url: url, fetchedAt: fetchedAt[url], failedAt: failedAt[url],
                             interval: PRPolling.interval(boxes[url]?.details, agentWorking: busy.contains(url),
                                                          changedAt: changedAt[url], now: now))
         }
         let due = PRPolling.select(entries, force: force, now: now)
         guard !due.isEmpty, let gh = await usableGH() else { return }
-        inFlight.formUnion(due)
+        activeRefreshes += 1
         isRefreshing = true
         defer {
-            inFlight.subtract(due)
-            isRefreshing = !inFlight.isEmpty
+            activeRefreshes -= 1
+            isRefreshing = activeRefreshes > 0
         }
-        for chunk in PRQuery.chunks(due) {
-            guard pausedUntil == nil else { break }
+        // Mark a batch in flight only while it's being fetched, so a caller that needs a few PRs now (the Review
+        // picker) isn't stuck behind a long sweep of queued ones, e.g. every PR after launch. A PR another call
+        // fetched in the meantime is skipped.
+        var remaining = due
+        while !remaining.isEmpty, pausedUntil == nil {
+            let pending = remaining.filter { !inFlight.contains($0) && (fetchedAt[$0].map { $0 < now } ?? true) }
+            guard !pending.isEmpty else { break }
+            let chunk = Array(pending.prefix(PRQuery.batchSize))
+            remaining = Array(pending.dropFirst(chunk.count))
+            inFlight.formUnion(chunk)
             await fetch(chunk, gh: gh)
+            inFlight.subtract(chunk)
         }
     }
 

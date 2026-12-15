@@ -140,6 +140,29 @@ final class PRFetchTests: XCTestCase {
         return GHOutput(status: 0, stdout: String(decoding: json, as: UTF8.self), stderr: "")
     }
 
+    /// The Review picker asks for its PRs while a long sweep (every PR, after launch) is still queued: they're
+    /// fetched at once instead of waiting their turn, and the sweep doesn't fetch them again.
+    @MainActor
+    func testPickerRefreshIsNotStuckBehindASweep() async {
+        let gh = FakeGH { Self.answer($0) }
+        let slow: GHRunner = { path, args in
+            try? await Task.sleep(for: .milliseconds(300))
+            return await gh.runner(path, args)
+        }
+        let cache = PullRequestCache(runner: slow)
+        let urls = (1...60).map { url($0) }
+        cache.activate(urls: { urls })
+        let sweep = Task { await cache.refreshStale() }
+        try? await Task.sleep(for: .milliseconds(50))
+        await cache.refresh([url(55)], force: false)
+        XCTAssertEqual(cache.details(url(55))?.title, "T55")
+        XCTAssertNil(cache.details(url(41)), "The sweep hasn't reached its last batch yet")
+        await sweep.value
+        XCTAssertEqual(cache.details(url(60))?.title, "T60")
+        XCTAssertFalse(cache.isRefreshing)
+        XCTAssertEqual(gh.calls.filter { $0.last?.contains("pullRequest(number:55)") == true }.count, 1)
+    }
+
     @MainActor
     func testCacheFetchesManyPRsInOneRequest() async {
         let gh = FakeGH { Self.answer($0) }

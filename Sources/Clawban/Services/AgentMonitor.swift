@@ -178,8 +178,12 @@ final class AgentMonitor {
             }
         }
         prs.start(urls: { [store] in
-                      store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
+                      // Open PRs first, so after a launch the ones on screen fill in before old merged ones.
+                      let refs = store.cardsWithAgents.flatMap { $0.agent?.pullRequests ?? [] }
+                      let isOpen = { (r: PullRequestRef) in r.state != "merged" && r.state != "closed" }
+                      return refs.filter(isOpen).map(\.url)
                           + store.boards.filter { !$0.isCompleted }.flatMap { $0.prWatches.map(\.url) }
+                          + refs.filter { !isOpen($0) }.map(\.url)
                   },
                   working: { [store] in
                       Set(store.cardsWithAgents.filter { $0.agent?.status.isActive == true }
