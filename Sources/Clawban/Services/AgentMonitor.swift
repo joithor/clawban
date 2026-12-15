@@ -301,11 +301,22 @@ final class AgentMonitor {
     }
 
     static func prompt(for card: Card, board: Board, extra: String) -> String {
-        // A New T3 Session that starts with a skill or command goes as typed, so Claude Code expands `/name args`.
+        // Gate `/` slash-command passthrough strictly on `card.allowSlashPassthrough == true`
+        // (set only by local QuickTaskSheet creation and cleared on any MCP `notes` edit).
         let notes = card.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if card.titleFollowsThread == true, notes.hasPrefix("/") {
+        if card.allowSlashPassthrough == true, notes.hasPrefix("/") {
             let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
             return more.isEmpty ? notes : notes + "\n\n" + more
+        }
+        let isRex = card.effectiveRuntime == .rex || board.effectiveRuntime == .rex
+        if isRex {
+            let nonce = PromptFraming.randomNonce()
+            var p = PromptFraming.instruction(nonce: nonce) + "\n\n"
+            p += "# " + PromptFraming.wrap(card.title, nonce: nonce) + "\n\n"
+            if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
+            if !card.notes.isEmpty { p += PromptFraming.wrap(card.notes, nonce: nonce) + "\n\n" }
+            if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+            return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
         }
         var p = "# \(card.title)\n\n"
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
@@ -320,6 +331,29 @@ final class AgentMonitor {
     /// An agent prompt built from a freshly fetched Linear ticket: its title, link, description, latest comments,
     /// then any extra instructions and the standard footer.
     static func ticketPrompt(_ issue: LinearIssueDetail, extra: String, board: Board? = nil) -> String {
+        let isRex = board?.effectiveRuntime == .rex
+        if isRex {
+            let nonce = PromptFraming.randomNonce()
+            var p = PromptFraming.instruction(nonce: nonce) + "\n\n"
+            p += "# \(issue.identifier) " + PromptFraming.wrap(issue.title, nonce: nonce) + "\n\n\(issue.url)\n\n"
+            let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !description.isEmpty { p += PromptFraming.wrap(description, nonce: nonce) + "\n\n" }
+            let comments = (issue.comments?.nodes ?? [])
+                .filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .sorted { $0.createdAt < $1.createdAt }
+                .suffix(ticketPromptComments)
+            if !comments.isEmpty {
+                p += "## Comments\n\n"
+                for c in comments {
+                    let date = LinearDates.parse(c.createdAt) != nil ? String(c.createdAt.prefix(10)) : nil
+                    let byline = [c.user?.name, date].compactMap { $0 }.joined(separator: ", ")
+                    p += (byline.isEmpty ? "" : "**\(byline)**:\n")
+                        + PromptFraming.wrap(c.body.trimmingCharacters(in: .whitespacesAndNewlines), nonce: nonce) + "\n\n"
+                }
+            }
+            if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+            return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: issue.identifier)
+        }
         var p = "# \(issue.identifier) \(issue.title)\n\n\(issue.url)\n\n"
         let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { p += description + "\n\n" }
@@ -734,6 +768,10 @@ final class AgentMonitor {
 
     func detach(cardID: UUID) {
         bumpRefreshGeneration(for: cardID)
+        if let agent = store.card(cardID)?.agent, agent.effectiveRuntime == .rex,
+           let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
+            rexRT.detachCleanup(agent: agent)
+        }
         store.setAgent(nil, for: cardID)
         mateState.forget(cardID: cardID)
     }
@@ -1582,19 +1620,44 @@ final class AgentMonitor {
         }
     }
 
+    /// Resolves a board's Rex coordinator (`MateLink`) for a given `threadID`, if any.
+    private func rexCoordinator(for threadID: String) -> MateLink? {
+        for board in store.boards {
+            if let m = board.mate, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+            if let m = board.minion, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+        }
+        return nil
+    }
+
     /// Send what's queued, one message per mate thread. Sends run on their own so polling never waits on them.
+    /// Rex coordinator sends route through `RexRuntime.sendToCoordinator(..., automated: true)` which fails closed
+    /// unless a present, fresh Tier 1 hook confirms `state != .waiting` (and `.completed` on `agy`).
     func flushMateOutbox() {
         mateFlush = nil
         let outbox = mateOutbox
         mateOutbox = [:]
         let send = sendToThread
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         for (thread, lines) in outbox where !lines.isEmpty {
             let message = MateNotifications.message(lines: lines)
-            Task.detached {
-                do {
-                    try await send(thread, message)
-                } catch {
-                    Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            if let rexLink = rexCoordinator(for: thread) {
+                guard let rexRuntime else { continue }
+                let nonce = PromptFraming.randomNonce()
+                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
+                Task.detached {
+                    do {
+                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                    } catch {
+                        Self.log.error("Deferred/blocked Rex mate update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+            } else {
+                Task.detached {
+                    do {
+                        try await send(thread, message)
+                    } catch {
+                        Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 }
             }
         }
