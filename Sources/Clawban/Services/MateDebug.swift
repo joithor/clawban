@@ -11,6 +11,13 @@ enum MateDebug {
         var lastDigestAttempt: Date?
         var mateRun: InboxActions.LatestRun?
         var minionRun: InboxActions.LatestRun?
+        // Additive Rex runtime diagnostics (nil for T3 boards — zero secrets ever included).
+        var rexReachable: Bool? = nil
+        var rexRemoteControlWarning: String? = nil
+        var rexTelemetryTier: String? = nil
+        var rexHookUpdatedAt: Date? = nil
+        var codexTrustStatus: RexHookInstaller.CodexTrustStatus? = nil
+        var ghPausedUntil: Date? = nil
     }
 
     static func clip(_ s: String, _ n: Int = 220) -> String {
@@ -35,6 +42,30 @@ enum MateDebug {
         out.append("mate thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now))")
         out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now))")
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
+        if board.effectiveRuntime == .rex || c.rexReachable != nil || c.rexTelemetryTier != nil {
+            out.append("Rex reachable: \(c.rexReachable.map { $0 ? "yes" : "NO" } ?? "unknown") · tier: \(c.rexTelemetryTier ?? "tier2") · hook age: \(ago(c.rexHookUpdatedAt, c.now))")
+            if let warn = c.rexRemoteControlWarning, !warn.isEmpty {
+                out.append("Rex Remote Control: \(clip(warn, 140))")
+            }
+            if let mateRex = board.mate?.rex {
+                out.append("Rex mate: session \(mateRex.sessionID) · block \(mateRex.blockID) · cli \(mateRex.cli.rawValue)")
+            }
+            if let minionRex = board.minion?.rex {
+                out.append("Rex minion: session \(minionRex.sessionID) · block \(minionRex.blockID) · cli \(minionRex.cli.rawValue)")
+            }
+            if let trust = c.codexTrustStatus {
+                let trustLabel: String
+                switch trust {
+                case .trusted: trustLabel = "trusted"
+                case .untrusted(let hint): trustLabel = "untrusted (\(hint))"
+                case .notInstalled: trustLabel = "not installed"
+                }
+                out.append("Codex /hooks trust: \(trustLabel)")
+            }
+            if let until = c.ghPausedUntil, until > c.now {
+                out.append("GitHub gh backoff until: \(until.formatted(.iso8601))")
+            }
+        }
         let lull = c.mateRun.map { InboxActions.isLull($0, now: c.now) }
         out.append("digests: last check \(ago(c.lastDigestCheck, c.now)), last send attempt \(ago(c.lastDigestAttempt, c.now)); "
                    + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the mate quiet \(Int(InboxActions.lull))s; mate quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")

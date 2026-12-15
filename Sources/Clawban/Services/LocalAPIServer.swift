@@ -74,6 +74,7 @@ final class ScopedTokenStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var records: [String: Record] = [:] // keyed by agentID
+    private var activeRawTokens: [String: String] = [:] // in-memory only (for SecretRedactor registration)
 
     init(directory: URL = ScopedTokenStore.defaultDirectory) {
         self.directory = directory
@@ -134,11 +135,16 @@ final class ScopedTokenStore: @unchecked Sendable {
         do {
             try lock.withLock {
                 records[agentID] = record
+                activeRawTokens[agentID] = rawToken
                 try persistLocked()
             }
+            SecretRedactor.shared.registerSecret(rawToken)
         } catch {
             try? FileManager.default.removeItem(at: tokenURL)
-            _ = lock.withLock { records.removeValue(forKey: agentID) }
+            _ = lock.withLock {
+                records.removeValue(forKey: agentID)
+                activeRawTokens.removeValue(forKey: agentID)
+            }
             throw StoreError.persistenceFailed(error.localizedDescription)
         }
         return tokenURL
@@ -162,11 +168,14 @@ final class ScopedTokenStore: @unchecked Sendable {
         guard CLIModelCatalog.isValidAgentID(agentID) else { return }
         let tokenURL = tokenFileURL(for: agentID)
         try? FileManager.default.removeItem(at: tokenURL)
-        lock.withLock {
+        let oldRaw: String? = lock.withLock {
+            let raw = activeRawTokens.removeValue(forKey: agentID)
             if records.removeValue(forKey: agentID) != nil {
                 try? persistLocked()
             }
+            return raw
         }
+        if let oldRaw { SecretRedactor.shared.unregisterSecret(oldRaw) }
     }
 
     /// Prunes orphaned `.pending` entries and, when `liveBlockIDs` is known, entries whose Rex block is dead.
@@ -278,6 +287,7 @@ final class LocalAPIServer {
         self.preferredPort = preferredPort
         self.maxConcurrentConnections = maxConcurrentConnections
         self.idleReadTimeout = idleReadTimeout
+        SecretRedactor.shared.registerSecret(token)
     }
 
     static var configURL: URL {

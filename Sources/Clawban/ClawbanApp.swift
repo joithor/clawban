@@ -171,7 +171,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         let raw = info["url"] as? String
         let t3 = info["t3url"] as? String
+        let rexSession = info["rexSession"] as? String
+        let rexBlock = info["rexBlock"] as? String
         completionHandler()
+        // Rex input notifications jump straight to the waiting Rex pane.
+        if let rexSession, let rexBlock {
+            Task { @MainActor in _ = await AgentOpener.openRex(sessionID: rexSession, blockID: rexBlock) }
+            return
+        }
         // "Your turn": the conversation is in T3, so go straight there.
         if let t3 { Task { @MainActor in T3Client.open(link: t3) }; return }
         guard let raw, let url = URL(string: raw) else { return }

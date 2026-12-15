@@ -2874,7 +2874,10 @@ final class ToolRouter {
                 rawLines = agent.lastMessage.map { [$0] } ?? []
             }
             let nonce = PromptFraming.randomNonce()
-            let cut = { (t: String) in t.count > Self.agentMessageLimit ? String(t.prefix(Self.agentMessageLimit)) + "…" : t }
+            let cut = { (t: String) in
+                let clean = SecretRedactor.shared.redact(t)
+                return clean.count > Self.agentMessageLimit ? String(clean.prefix(Self.agentMessageLimit)) + "…" : clean
+            }
             let framedMessages = rawLines.suffix(count).map { line -> [String: String] in
                 ["role": "assistant", "text": PromptFraming.wrap(cut(line), nonce: nonce)]
             }

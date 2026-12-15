@@ -32,6 +32,11 @@ targets:
         embed: true
         copy:
           destination: executables
+      # The signed Swift Rex hook helper ships inside the app: Clawban.app/Contents/MacOS/clawban-rex-hook
+      - target: clawban-rex-hook
+        embed: true
+        copy:
+          destination: executables
     info:
       path: Sources/Clawban/Info.plist
       properties:
@@ -71,6 +76,15 @@ targets:
       base:
         PRODUCT_NAME: clawban-mcp
         PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.mcp
+  clawban-rex-hook:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/ClawbanRexHook
+    settings:
+      base:
+        PRODUCT_NAME: clawban-rex-hook
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.rexhook
   ClawbanTests:
     type: bundle.unit-test
     platform: macOS

@@ -87,6 +87,14 @@ final class AgentMonitor {
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ t3Link: String?) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false, t3Link: $4)
     }
+    /// Shows a macOS notification for a Rex card needing input, attaching `rexSession`/`rexBlock` to `userInfo`.
+    @ObservationIgnored var postRexNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ rexSession: String, _ rexBlock: String) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false,
+                                         rexSession: $4, rexBlock: $5)
+    }
+    /// Last GitHub PR discovery run per repo root (30 s per-repo throttle for Rex boards).
+    @ObservationIgnored private var lastRexPRDiscovery: [String: Date] = [:]
+    nonisolated static let rexPRDiscoveryInterval: TimeInterval = 30
     /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
     @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
         switch update {
@@ -219,6 +227,21 @@ final class AgentMonitor {
             }
         }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
+        if let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
+            rexRT.telemetry.pruneStaleStateFiles()
+            rexRT.telemetry.startEventStream(
+                onEvent: { [weak self] event in
+                    Task { @MainActor [weak self] in
+                        self?.handleRexStreamEvent(event)
+                    }
+                },
+                onReconcile: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        await self?.pollOnce()
+                    }
+                }
+            )
+        }
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -850,6 +873,7 @@ final class AgentMonitor {
         }
         if !rexTargets.isEmpty {
             await pollRexTargets(rexTargets)
+            await discoverRexPRsIfDue(for: rexCards)
         }
 
         labeler.retryDue()
@@ -966,45 +990,82 @@ final class AgentMonitor {
         }
     }
 
+    /// Handles a Tier 2 `rex --autostart=false events --all --json` stream event immediately on the MainActor.
+    func handleRexStreamEvent(_ event: RexTelemetry.StreamEvent) {
+        switch event {
+        case .childExited(_, let blockID, let exitCode):
+            for card in store.cardsWithAgents where card.agent?.rex?.blockID == blockID {
+                applyRexTerminalEvent(cardID: card.id, blockID: blockID, exitCode: exitCode)
+            }
+        case .blockClosed(_, let blockID):
+            for card in store.cardsWithAgents where card.agent?.rex?.blockID == blockID {
+                applyRexBlockClosed(cardID: card.id, blockID: blockID)
+            }
+        }
+    }
+
     func sendInboxDigests() async {
         let t = now()
         if let last = lastDigestCheck, t.timeIntervalSince(last) < Self.digestCheckInterval { return }
         lastDigestCheck = t
         notifyUnsettledInbox(at: t)
-        guard canMessageThreads(), t3Reachable != false else { return }
         let read = latestRun
-        var due: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
+        var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
+        var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, message: String)] = []
         for board in store.boards where !board.isCompleted && board.minion != nil {
-            guard let mateLink = board.mate, mateLink.effectiveRuntime == .t3 else { continue }
-            let mate = mateLink.threadID
+            guard let mateLink = board.mate else { continue }
             let items = board.openInbox.filter { $0.digestedAt == nil }
             guard !items.isEmpty else { continue }
             if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
-            guard let run = await Task.detached(operation: { read(mate) }).value, InboxActions.isLull(run, now: t) else { continue }
-            digestAttempts[board.id] = t
-            let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-            due.append((board.id, mate, Set(items.map(\.id)), message))
+
+            if mateLink.effectiveRuntime == .rex {
+                guard let rexRuntime, let run = rexRuntime.telemetry.latestRun(for: mateLink),
+                      InboxActions.isLull(run, now: t) else { continue }
+                digestAttempts[board.id] = t
+                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
+                dueRex.append((board.id, mateLink, Set(items.map(\.id)), message))
+            } else {
+                guard canMessageThreads(), t3Reachable != false else { continue }
+                let mate = mateLink.threadID
+                guard let run = await Task.detached(operation: { read(mate) }).value,
+                      InboxActions.isLull(run, now: t) else { continue }
+                digestAttempts[board.id] = t
+                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
+                dueT3.append((board.id, mate, Set(items.map(\.id)), message))
+            }
         }
-        guard !due.isEmpty else { return }
-        let send = sendToThread
-        let sent = await withTaskGroup(of: (Int, Bool).self) { group in
-            for (i, item) in due.enumerated() {
-                group.addTask {
-                    do {
-                        try await send(item.threadID, item.message)
-                        return (i, true)
-                    } catch {
-                        Self.log.error("Couldn't send the inbox digest to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        return (i, false)
+        if !dueT3.isEmpty {
+            let send = sendToThread
+            let sent = await withTaskGroup(of: (Int, Bool).self) { group in
+                for (i, item) in dueT3.enumerated() {
+                    group.addTask {
+                        do {
+                            try await send(item.threadID, item.message)
+                            return (i, true)
+                        } catch {
+                            Self.log.error("Couldn't send the inbox digest to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                            return (i, false)
+                        }
                     }
                 }
+                var ok: Set<Int> = []
+                for await (i, success) in group where success { ok.insert(i) }
+                return ok
             }
-            var ok: Set<Int> = []
-            for await (i, success) in group where success { ok.insert(i) }
-            return ok
+            for i in sent.sorted() {
+                store.markInboxDigested(dueT3[i].itemIDs, boardID: dueT3[i].boardID, at: now())
+            }
         }
-        for i in sent.sorted() {
-            store.markInboxDigested(due[i].itemIDs, boardID: due[i].boardID, at: now())
+        if !dueRex.isEmpty, let rexRuntime {
+            for item in dueRex {
+                do {
+                    try await rexRuntime.sendToCoordinator(item.mate, message: item.message, automated: true)
+                    store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: now())
+                } catch {
+                    Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 
@@ -1242,7 +1303,8 @@ final class AgentMonitor {
                 agent.lastFinishedAt = snap.lastFinishedAt ?? now()
             }
             if snap.status == .failed {
-                agent.failure = snap.failure ?? agent.failure ?? "Rex agent failed."
+                let rawFailure = snap.failure ?? agent.failure ?? "Rex agent failed."
+                agent.failure = SecretRedactor.shared.redact(rawFailure)
                 agent.failedAt = snap.failedAt ?? old.failedAt ?? snap.updatedAt ?? now()
                 newFailure = old.status != .failed || (old.failure == nil && agent.failure != nil)
                     || agent.failedAt != old.failedAt
@@ -1259,7 +1321,7 @@ final class AgentMonitor {
         if let snapPRs = snap.pullRequests {
             agent.pullRequests = snapPRs
         }
-        agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
+        agent.lastMessage = snap.lastAssistantMessage.map { SecretRedactor.shared.redact($0) } ?? agent.lastMessage
         agent.updatedAt = snap.updatedAt ?? agent.updatedAt
         if let settled = snap.settled { agent.settled = settled ? true : nil }
         if let rex = snap.rex { agent.rex = rex }
@@ -1270,6 +1332,52 @@ final class AgentMonitor {
         }
         let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
         return (card, old, agent, newPRs, newFailure)
+    }
+
+    /// Batched per-repo GraphQL PR discovery for Rex cards (at most once per 30 s per repo; skipped when Rex is off).
+    private func discoverRexPRsIfDue(for rexCards: [Card]) async {
+        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo, !rexCards.isEmpty else { return }
+        let t = now()
+        var branchesByRepo: [String: [(cardID: UUID, branch: String)]] = [:]
+        for card in rexCards {
+            guard let agent = card.agent, !agent.isSettled,
+                  let branch = agent.branch, !branch.isEmpty,
+                  let board = store.board(card.boardID),
+                  let repoPath = AppStore.effectiveRex(card, board)?.repoPath else { continue }
+            branchesByRepo[repoPath, default: []].append((card.id, branch))
+        }
+        for (repoPath, items) in branchesByRepo {
+            if let last = lastRexPRDiscovery[repoPath], t.timeIntervalSince(last) < Self.rexPRDiscoveryInterval {
+                continue
+            }
+            lastRexPRDiscovery[repoPath] = t
+            let branches = Array(Set(items.map(\.branch))).sorted()
+            guard let slug = await GitHubPRDiscovery.originSlug(repoRoot: repoPath),
+                  let discovered = await GitHubPRDiscovery.discover(
+                repo: slug,
+                branches: branches,
+                cache: prs
+            ), !discovered.isEmpty else { continue }
+            var newlyFound: [(cardID: UUID, urls: [String])] = []
+            store.batch {
+                for item in items {
+                    guard let found = discovered[item.branch], !found.isEmpty,
+                          let card = store.card(item.cardID), var agent = card.agent,
+                          agent.effectiveRuntime == .rex else { continue }
+                    let existing = Set(agent.pullRequests.map(\.url))
+                    let added = found.filter { !existing.contains($0.url) }
+                    guard !added.isEmpty else { continue }
+                    agent.pullRequests.append(contentsOf: added)
+                    store.setAgent(agent, for: item.cardID)
+                    newlyFound.append((item.cardID, added.map(\.url)))
+                }
+            }
+            for item in newlyFound {
+                let prs = prs
+                Task { await prs.refresh(item.urls, force: true) }
+                labeler.labelNew(cardID: item.cardID, urls: item.urls)
+            }
+        }
     }
 
     private func performRexRefresh(card: Card, old: CardAgent, expectedGeneration: UInt64) async {
@@ -1385,8 +1493,12 @@ final class AgentMonitor {
         }
         for n in MateNotifications.userNotifications(for: events, agent: agent) {
             let body = MateNotifications.cardLabel(card) + (n.detail.map { " — \($0)" } ?? "")
-            notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id,
-                   t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
+            if agent.effectiveRuntime == .rex, n.id == "input", let rex = agent.rex {
+                postRexNotification(n.title, body, "\(n.id)-\(card.id)", card.id, rex.sessionID, rex.blockID)
+            } else {
+                notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id,
+                       t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
+            }
         }
         guard !events.isEmpty,
               let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
@@ -1754,18 +1866,37 @@ final class AgentMonitor {
         deliverNotification(title: title, body: body, id: id, link: cardID.map { .card($0) }, urgent: false)
     }
 
-    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
-    /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
-    /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
-    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
-                                    t3Link: String? = nil) {
+    /// Builds the `UNMutableNotificationContent` (pure helper for unit tests verifying `userInfo`).
+    static func notificationContent(
+        title: String,
+        body: String,
+        link: DeepLink?,
+        urgent: Bool,
+        t3Link: String? = nil,
+        rexSession: String? = nil,
+        rexBlock: String? = nil
+    ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         if let link { content.userInfo = ["url": link.string] }
         if let t3Link { content.userInfo["t3url"] = t3Link }
+        if let rexSession, let rexBlock {
+            content.userInfo["rexSession"] = rexSession
+            content.userInfo["rexBlock"] = rexBlock
+        }
         content.title = title
         content.body = body
         content.sound = .default
         if urgent { content.interruptionLevel = .timeSensitive }
+        return content
+    }
+
+    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
+    /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
+    /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
+    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
+                                    t3Link: String? = nil, rexSession: String? = nil, rexBlock: String? = nil) {
+        let content = notificationContent(title: title, body: body, link: link, urgent: urgent,
+                                          t3Link: t3Link, rexSession: rexSession, rexBlock: rexBlock)
         let center = UNUserNotificationCenter.current()
         center.add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
                                          content: content, trigger: nil)) { error in

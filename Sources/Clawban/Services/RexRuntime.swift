@@ -138,6 +138,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
     let rexClient: RexClient
     let tokenStore: ScopedTokenStore
+    let telemetry: RexTelemetry
     let auditLog: RexAuditLog
     let promptsDirectory: URL
     private let cliBinaryResolver: @Sendable (RexCLIProvider) -> String?
@@ -150,11 +151,12 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     init(
         rexClient: RexClient = RexClient(),
         tokenStore: ScopedTokenStore = ScopedTokenStore(),
+        telemetry: RexTelemetry = RexTelemetry(),
         auditLog: RexAuditLog = .shared,
         promptsDirectory: URL = CLIModelCatalog.defaultPromptsDirectory,
         cliBinaryResolver: @escaping @Sendable (RexCLIProvider) -> String? = { TrustedBinaryLocator.locateCLI($0) },
         defaults: UserDefaults = .standard,
-        tier1StateProvider: @escaping @Sendable (_ agentID: String, _ blockID: String) -> RexTier1HookState? = { _, _ in nil },
+        tier1StateProvider: (@Sendable (_ agentID: String, _ blockID: String) -> RexTier1HookState?)? = nil,
         worktreeCreator: @escaping @Sendable (_ repoRoot: String, _ branch: String, _ baseBranch: String, _ useClove: Bool, _ approveSteps: Bool) async throws -> WorktreeManager.CreatedWorktree = { repo, branch, base, useClove, approve in
             try await WorktreeManager.create(repoRoot: repo, branch: branch, baseBranch: base, useClove: useClove, approveCloveSteps: approve)
         },
@@ -167,11 +169,14 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     ) {
         self.rexClient = rexClient
         self.tokenStore = tokenStore
+        self.telemetry = telemetry
         self.auditLog = auditLog
         self.promptsDirectory = promptsDirectory
         self.cliBinaryResolver = cliBinaryResolver
         self.defaults = defaults
-        self.tier1StateProvider = tier1StateProvider
+        self.tier1StateProvider = tier1StateProvider ?? { agentID, blockID in
+            telemetry.effectiveTier1State(agentID: agentID, blockID: blockID)
+        }
         self.worktreeCreator = worktreeCreator
         self.worktreeRemover = worktreeRemover
         self.worktreeDirtyChecker = worktreeDirtyChecker
@@ -543,9 +548,34 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
         rex.paneCount = window.blocks.count
 
+        // Check recorded `child_exited` ahead of stale pre-crash hook files.
+        if let recorded = telemetry.recordedExit(for: rex.blockID) {
+            if recorded.exitCode == 0 {
+                return AgentSnapshot(
+                    threadID: agent.threadID,
+                    runtime: .rex,
+                    status: .completed,
+                    updatedAt: recorded.recordedAt,
+                    lastFinishedAt: recorded.recordedAt,
+                    rex: rex
+                )
+            } else {
+                return AgentSnapshot(
+                    threadID: agent.threadID,
+                    runtime: .rex,
+                    status: .failed,
+                    updatedAt: recorded.recordedAt,
+                    failure: "Rex agent exited with status \(recorded.exitCode).",
+                    failedAt: recorded.recordedAt,
+                    rex: rex
+                )
+            }
+        }
+
         // Check `block call process` for authoritative exit code ahead of stale hook files.
         let proc = try? await rexClient.blockProcess(sessionID: rex.sessionID, blockID: rex.blockID)
         if let code = proc?.lastExitCode {
+            telemetry.recordChildExited(blockID: rex.blockID, exitCode: code)
             if code == 0 {
                 return AgentSnapshot(
                     threadID: agent.threadID,
@@ -568,6 +598,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             }
         }
 
+        let hookSnap = telemetry.readHookSnapshot(agentID: rex.agentID, blockID: rex.blockID)
         let tier1 = tier1StateProvider(rex.agentID, rex.blockID)
         let status: AgentStatus
         switch tier1 {
@@ -580,7 +611,10 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             threadID: agent.threadID,
             runtime: .rex,
             status: status,
-            updatedAt: .now,
+            waitingRequest: status == .waiting ? (hookSnap?.message ?? "Needs your input in Rex") : nil,
+            lastAssistantMessage: hookSnap?.message.map { SecretRedactor.shared.redact($0) },
+            updatedAt: hookSnap?.updatedAt ?? .now,
+            lastFinishedAt: status == .completed ? (hookSnap?.updatedAt ?? .now) : nil,
             rex: rex
         )
     }
@@ -662,10 +696,12 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, false, false)
         }
 
-        // Close the pane in Rex if it still exists and revoke credentials/prompt file.
+        // Close the pane in Rex if it still exists and revoke credentials/prompt/state files.
         try? await rexClient.closeBlock(sessionID: rex.sessionID, blockID: rex.blockID)
         tokenStore.revokeToken(agentID: rex.agentID)
         CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+        telemetry.deleteStateFiles(agentID: rex.agentID)
+        telemetry.clearRecordedExit(for: rex.blockID)
 
         auditLog.record(
             event: "settle",
@@ -680,6 +716,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         guard link.effectiveRuntime == .rex, let rex = link.rex else { return }
         tokenStore.revokeToken(agentID: rex.agentID)
         CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+        telemetry.deleteStateFiles(agentID: rex.agentID)
+        telemetry.clearRecordedExit(for: rex.blockID)
         auditLog.record(event: "detach", role: "coordinator", agentID: rex.agentID,
                         sessionID: rex.sessionID, blockID: rex.blockID, cli: rex.cli.rawValue)
     }
@@ -688,6 +726,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         guard let rex = agent.rex else { return }
         tokenStore.revokeToken(agentID: rex.agentID)
         CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+        telemetry.deleteStateFiles(agentID: rex.agentID)
+        telemetry.clearRecordedExit(for: rex.blockID)
         auditLog.record(
             event: "detach",
             agentID: rex.agentID,
