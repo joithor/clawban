@@ -588,6 +588,17 @@ final class AppStore {
         save()
     }
 
+    /// Changes a board's watched PRs; saves only when they changed.
+    func updatePRWatches(boardID: UUID, _ change: (inout [PRWatch]) -> Void) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var list = live.boards[i].watchedPRs ?? []
+        change(&list)
+        let new: [PRWatch]? = list.isEmpty ? nil : list
+        guard new != live.boards[i].watchedPRs else { return }
+        live.boards[i].watchedPRs = new
+        save()
+    }
+
     /// Set or clear a board's icon. A replaced image file is deleted.
     func setIcon(_ icon: BoardIcon?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }

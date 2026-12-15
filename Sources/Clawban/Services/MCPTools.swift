@@ -134,6 +134,7 @@ final class ToolRouter {
             case "clawban_inbox": return try inbox(arguments, context: context)
             case "clawban_inbox_resolve": return try await inboxResolve(arguments, context: context)
             case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, toMinion: true)
+            case "clawban_watch_pr": return try await watchPR(arguments, context: context)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -426,6 +427,18 @@ final class ToolRouter {
                  + "with [Minion] messages only when the user needs to know.",
                  ["message": str("What the minion should do or know."), "board": boardArg],
                  required: ["message"]),
+            tool("clawban_watch_pr",
+                 "Mate or minion: have Clawban watch a GitHub PR and message you (\"[Clawban] Watched PR update\") when it "
+                 + "changes in a way that matters: approved or changes requested, checks passing or failing, merge conflicts, "
+                 + "merge queue, ready to merge, merged or closed. Changes are told once they settle, and a message for the "
+                 + "mate waits until its chat is quiet. Works for any PR, on a card or not. Use it whenever you tell the user "
+                 + "you'll report back on a PR, instead of promising to check later. Watching ends when the PR merges or "
+                 + "closes, after 14 days, or with stop: true. Without `pr`, lists the PRs you watch.",
+                 ["pr": str("The PR: its GitHub URL, owner/repo#123, or a number (with `repo`, or when one card on the board has that PR)."),
+                  "repo": str("owner/repo, when `pr` is a bare number."),
+                  "why": str("One line on what you promised, e.g. \"tell the user when it's ready to merge\"."),
+                  "stop": ["type": "boolean", "description": "Stop watching this PR."],
+                  "board": boardArg]),
             tool("clawban_delete_board",
                  "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. "
                  + "Linear boards can't be deleted here (the user can remove them in the app). confirm_name must "
@@ -2000,6 +2013,81 @@ final class ToolRouter {
         let resolved = store.inboxItem(item.id)?.item ?? item
         return result(answer.isEmpty ? "Dismissed \(item.id)." : "Resolved \(item.id); the minion has the answer.",
                       inboxInfo(resolved, board: b))
+    }
+
+    // MARK: Watched PRs
+
+    static func watchInfo(_ w: PRWatch) -> [String: Any] {
+        var d: [String: Any] = ["url": w.url, "number": w.number, "since": ISO8601DateFormatter().string(from: w.since)]
+        if let why = w.why { d["why"] = why }
+        if let s = w.lastReported { d["state"] = s.summary }
+        return d
+    }
+
+    /// `clawban_watch_pr`: the calling mate or minion (the board's mate when the caller is unknown) watches a PR.
+    private func watchPR(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let watcher: String
+        if let caller = context.t3ThreadID {
+            guard b.isCoordinator(caller) else {
+                throw ToolError("Only \"\(b.name)\"'s mate or minion can watch PRs (Clawban messages the thread that asked).")
+            }
+            watcher = caller
+        } else if let mate = b.mate?.threadID {
+            watcher = mate
+        } else {
+            throw ToolError("\"\(b.name)\" has no mate to tell about the PR.")
+        }
+        guard let raw = (args["pr"] as? String) ?? (args["pr"] as? NSNumber)?.stringValue,
+              !raw.trimmingCharacters(in: .whitespaces).isEmpty else {
+            let mine = b.prWatches.filter { $0.threadID == watcher }
+            return result(mine.isEmpty ? "You aren't watching any PRs on \"\(b.name)\"."
+                                       : "You're watching \(mine.count) PR(s) on \"\(b.name)\".",
+                          ["board": b.name, "watching": mine.map(Self.watchInfo)])
+        }
+        let known = store.cards(in: b.id).flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
+        guard let url = PRWatches.canonicalURL(raw, repo: args["repo"] as? String, known: known),
+              let (_, _, number) = PRLogic.repoParts(url) else {
+            throw ToolError("Couldn't tell which PR \"\(raw)\" is. Pass its GitHub URL (https://github.com/owner/repo/pull/123), "
+                            + "owner/repo#123, or the number with `repo`.")
+        }
+        if (args["stop"] as? Bool) == true {
+            let had = b.prWatches.contains { $0.url == url && $0.threadID == watcher }
+            store.updatePRWatches(boardID: b.id) { $0.removeAll { $0.url == url && $0.threadID == watcher } }
+            return result(had ? "Stopped watching PR #\(number)." : "You weren't watching PR #\(number).", ["url": url])
+        }
+        let why = (args["why"] as? String).map { MateNotifications.oneLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
+        let existing = b.prWatches.first { $0.url == url && $0.threadID == watcher }
+        if existing == nil && b.prWatches.count >= PRWatches.limit {
+            throw ToolError("\"\(b.name)\" already watches \(PRWatches.limit) PRs; stop watching some first (clawban_watch_pr with stop: true).")
+        }
+        // Look now, so the baseline is today's state and the reply says where the PR stands.
+        if let prs = agents?.prs, prs.isLive { await prs.refresh([url], force: true) }
+        let details = agents?.prs.details(url)
+        let snapshot = details.map(PRWatchSnapshot.init)
+        if let snapshot, snapshot.isFinal {
+            store.updatePRWatches(boardID: b.id) { $0.removeAll { $0.url == url && $0.threadID == watcher } }
+            return result("PR #\(number) is already \(snapshot.state): nothing to watch.", ["url": url, "state": snapshot.state])
+        }
+        store.updatePRWatches(boardID: b.id) { list in
+            if let i = list.firstIndex(where: { $0.url == url && $0.threadID == watcher }) {
+                if let why { list[i].why = why }
+                if let snapshot { list[i].lastReported = snapshot }
+            } else {
+                list.append(PRWatch(url: url, number: number, threadID: watcher, since: .now, why: why, lastReported: snapshot))
+            }
+        }
+        var data: [String: Any] = ["url": url, "number": number, "watching": true]
+        let now: String
+        if let snapshot, let details {
+            data["state"] = snapshot.summary
+            data["title"] = details.title
+            now = "It's \(snapshot.summary) now" + (snapshot.isReadyToMerge ? ": already ready to merge" : "") + "."
+        } else {
+            now = "Clawban hasn't read it from GitHub yet (gh may be missing or signed out); you'll hear what it finds."
+        }
+        return result("Watching PR #\(number)\(existing == nil ? "" : " (already was)"). \(now) Clawban will message this "
+                      + "thread when it changes in a way that matters, until it merges or closes.", data)
     }
 
     /// `clawban_tell_minion` (from the mate).

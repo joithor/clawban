@@ -24,6 +24,8 @@ enum MateEvent: Hashable {
 /// A change on a PR that the agent's own PR watch would otherwise be the only one to see.
 enum PRChange: Hashable {
     case approved, changesRequested, queued, closed
+    /// Approved, checks passing, no conflicts: someone can merge it now.
+    case readyToMerge
 
     /// What changed between two GitHub looks at a PR. Nothing the first time a PR is seen (state that already
     /// existed isn't news). Merges are `PRChangeSet.merged`, told through `.prMerged`.
@@ -36,6 +38,14 @@ enum PRChange: Hashable {
         if new.review == .approved && old.review != .approved { out.append(.approved) }
         if new.review == .changesRequested && old.review != .changesRequested { out.append(.changesRequested) }
         if new.inMergeQueue && !old.inMergeQueue { out.append(.queued) }
+        // Approved, green and known to merge cleanly: say so once, as "ready to merge" (it covers the approval). A
+        // mergeability GitHub hasn't worked out yet waits for the next look. PRs that need no review are told as green
+        // and ready for review instead (`PRTransition`).
+        let ready = { (d: PRDetails) in d.review == .approved && d.mergeable == .mergeable && PRWatchSnapshot(d).isReadyToMerge }
+        if ready(new) && !ready(old) {
+            out.removeAll { $0 == .approved }
+            out.append(.readyToMerge)
+        }
         return PRChangeSet(changes: out)
     }
 
@@ -198,6 +208,10 @@ struct MateNotifications {
                     + "(`clawban_send_to_agent`); bring it to the user only if the review needs their judgment"
             case .queued:
                 return "\(name) entered the merge queue: \(pr.url). Just note it on the board and canvas"
+            case .readyToMerge:
+                return "\(name) is approved with checks passing and no conflicts: ready to merge: \(pr.url). Its agent "
+                    + "isn't watching the PR, so nothing will act on this unless you do: merge it if the plan says so and "
+                    + "it's not the user's call, otherwise bring it to the user, and update the board and canvas"
             case .closed:
                 return "\(name) was closed without merging: \(pr.url). Its agent isn't watching it. Find out whether "
                     + "that was intended (the PR's comments, the agent); if it's unclear, bring it to the user, and "

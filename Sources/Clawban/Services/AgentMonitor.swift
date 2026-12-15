@@ -30,6 +30,11 @@ final class AgentMonitor {
     /// agent has stopped: right after a push GitHub briefly reports only the first checks (all green) before the
     /// rest register, and an agent that is still working may push more.
     @ObservationIgnored private var readySince: [String: Date] = [:]
+    /// When each PR's GitHub details last changed, for watched PRs' settle time (`PRWatches.isDue`).
+    @ObservationIgnored private var prChangedAt: [String: Date] = [:]
+    /// Watched-PR sends in flight, and when one last failed, by "thread|url".
+    @ObservationIgnored private var watchSending: Set<String> = []
+    @ObservationIgnored private var watchFailedAt: [String: Date] = [:]
     /// Thread id → the id of the latest message the user typed into it, as last seen (`reportUserMessages`).
     @ObservationIgnored private var seenUserMessage: [String: String] = [:]
     /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
@@ -172,7 +177,10 @@ final class AgentMonitor {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        prs.start(urls: { [store] in store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] } },
+        prs.start(urls: { [store] in
+                      store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
+                          + store.boards.filter { !$0.isCompleted }.flatMap { $0.prWatches.map(\.url) }
+                  },
                   working: { [store] in
                       Set(store.cardsWithAgents.filter { $0.agent?.status.isActive == true }
                           .flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
@@ -594,6 +602,7 @@ final class AgentMonitor {
         }
         labeler.retryDue()
         announceSettledReady()
+        await deliverWatchedPRs()
         await reportUserMessages()
         await reconcileMateTitles()
         await sendInstructionUpdates()
@@ -941,6 +950,8 @@ final class AgentMonitor {
                     let reply = await read(threadID)
                     self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
                 }
+            } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
+                continue
             } else {
                 lines.append(MateNotifications.line(for: card, event))
             }
@@ -952,6 +963,7 @@ final class AgentMonitor {
     /// GitHub's view of a PR changed: tell the user when it turns green and ready for review, and the mate when
     /// it does or when its checks start failing. Hands-off cards keep the mate out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
+        prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
         reportPRChanges(old: old, new: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
@@ -966,8 +978,14 @@ final class AgentMonitor {
         case .checksFailing:
             event = .prChecksFailing(ref, title: new.title)
         }
-        guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+        guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
+              !isWatched(new.url, by: mate) else { return }
         queueForMate(mate, MateNotifications.line(for: card, event))
+    }
+
+    /// Whether `thread` watches this PR itself (`clawban_watch_pr`): then it hears about it from the watch, not twice.
+    func isWatched(_ url: String, by thread: String) -> Bool {
+        store.boards.contains { $0.prWatches.contains { $0.url == url && $0.threadID == thread } }
     }
 
     /// Review, queue, merge and close changes GitHub reports go to the board's minion (or mate) when the card's
@@ -978,7 +996,8 @@ final class AgentMonitor {
         guard set.merged || !set.changes.isEmpty,
               let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
               let agent = card.agent,
-              let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+              let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
+              !isWatched(new.url, by: mate) else { return }
         let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
         if set.merged {
             if mateState.claimMerged(cardID: card.id, threadID: agent.threadID, number: ref.number) {
@@ -1031,8 +1050,80 @@ final class AgentMonitor {
             guard let d = prs.details(url), PRTransition.isReady(d) else { continue }
             let ref = agent.pullRequests.first { $0.url == url } ?? PullRequestRef(number: d.number, url: url)
             let event = announceReady(card: card, ref: ref, details: d)
-            if let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
+            if let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
+               !isWatched(url, by: mate) {
                 queueForMate(mate, MateNotifications.line(for: card, event))
+            }
+        }
+    }
+
+    /// Tell each watcher what changed on the PRs it watches (`clawban_watch_pr`), once the change has settled and,
+    /// for the board's mate, its chat is quiet (`PRWatches.isDue`). One message per thread. Watches end when their PR
+    /// merges or closes (once told), expire after `PRWatches.expiry`, and drop when their thread is no longer the
+    /// board's mate or minion. A state that isn't news (a review going back to pending) is recorded silently.
+    func deliverWatchedPRs() async {
+        let t = now()
+        var due: [String: [(boardID: UUID, watch: PRWatch, snapshot: PRWatchSnapshot, line: String)]] = [:]
+        var lullCache: [String: Bool] = [:]
+        let read = latestRun
+        for board in store.boards where !board.prWatches.isEmpty {
+            let stale = board.prWatches.filter {
+                board.isCompleted || !board.isCoordinator($0.threadID) || t.timeIntervalSince($0.since) > PRWatches.expiry
+            }
+            if !stale.isEmpty {
+                store.updatePRWatches(boardID: board.id) { list in list.removeAll { w in stale.contains { $0.url == w.url && $0.threadID == w.threadID } } }
+            }
+            for watch in board.prWatches where !stale.contains(watch) {
+                let key = watch.threadID + "|" + watch.url
+                guard !watchSending.contains(key), let d = prs.details(watch.url) else { continue }
+                if let f = watchFailedAt[key], t.timeIntervalSince(f) < PRWatches.retry { continue }
+                let snap = PRWatchSnapshot(d)
+                guard snap != watch.lastReported else { continue }
+                let changes = PRWatches.changes(from: watch.lastReported, to: snap)
+                guard !changes.isEmpty else {
+                    store.updatePRWatches(boardID: board.id) { list in
+                        if let i = list.firstIndex(where: { $0.url == watch.url && $0.threadID == watch.threadID }) { list[i].lastReported = snap }
+                    }
+                    continue
+                }
+                let toMate = board.mate?.threadID == watch.threadID
+                var lull = true
+                if toMate {
+                    if let cached = lullCache[watch.threadID] { lull = cached } else {
+                        let thread = watch.threadID
+                        let run = await Task.detached { read(thread) }.value
+                        lull = run.map { InboxActions.isLull($0, now: t) } ?? true
+                        lullCache[watch.threadID] = lull
+                    }
+                }
+                guard PRWatches.isDue(final: snap.isFinal, changedAt: prChangedAt[watch.url], now: t, toMate: toMate, lull: lull) else { continue }
+                due[watch.threadID, default: []].append((board.id, watch, snap,
+                                                         PRWatches.line(watch, title: d.title, changes: changes, now: snap)))
+            }
+        }
+        guard !due.isEmpty, canMessageThreads() else { return }
+        let send = sendToThread
+        for (thread, items) in due.sorted(by: { $0.key < $1.key }) {
+            let keys = items.map { thread + "|" + $0.watch.url }
+            watchSending.formUnion(keys)
+            let toMate = store.boards.contains { $0.mate?.threadID == thread }
+            let message = PRWatches.message(lines: items.map(\.line), toMate: toMate, anyFinal: items.contains { $0.snapshot.isFinal })
+            let ok: Bool
+            do {
+                try await send(thread, message)
+                ok = true
+            } catch {
+                Self.log.error("Couldn't tell \(thread, privacy: .public) about watched PRs: \(error.localizedDescription, privacy: .public)")
+                ok = false
+            }
+            watchSending.subtract(keys)
+            for (item, key) in zip(items, keys) {
+                guard ok else { watchFailedAt[key] = now(); continue }
+                watchFailedAt[key] = nil
+                store.updatePRWatches(boardID: item.boardID) { list in
+                    guard let i = list.firstIndex(where: { $0.url == item.watch.url && $0.threadID == thread }) else { return }
+                    if item.snapshot.isFinal { list.remove(at: i) } else { list[i].lastReported = item.snapshot }
+                }
             }
         }
     }

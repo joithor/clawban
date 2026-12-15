@@ -49,6 +49,8 @@ enum MateSession {
         - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
         - `clawban_tell_mate` {message, kind?, summary?, card?, options?, pick?} (minion only): put an item in the \
         user's Inbox. `clawban_tell_minion` {message} (mate only): message the board's minion, when it has one.
+        - `clawban_watch_pr` {pr, why?, stop?}: have Clawban message you when a PR changes (approved, checks, conflicts, \
+        ready to merge, merged, closed); see "Watch the PRs you promise to follow" below.
         - `clawban_inbox` {board, include_resolved?}: the board's Inbox items. `clawban_inbox_resolve` {item, answer?} \
         (not the minion): resolve one with the user's answer, which Clawban passes to the minion.
         - `clawban_list_boards`, `clawban_create_board`, `clawban_set_mate`, `clawban_open`, \
@@ -99,6 +101,7 @@ enum MateSession {
         """
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
+        p += "\n\n" + watchPRs
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -264,6 +267,18 @@ enum MateSession {
     page, so don't design, preview or sketch one yourself. They may be reading on their phone, where `clawban://` links \
     and your canvas don't open, and this page does. It's a snapshot: after you change something they asked for from the \
     page, or when they ask again, call it again.
+    """
+
+    /// How a mate or minion follows a PR it promised to report on. Also `MateUpdates` v13.
+    static let watchPRs = """
+    **Watch the PRs you promise to follow.** Whenever you tell the user you'll let them know about a PR (when a review \
+    passes, checks go green, it's ready to merge, it merges), call `clawban_watch_pr` {pr, why} in the same turn: you \
+    have no timer and won't wake up on your own, so a promise to check later is otherwise never kept. It works for any \
+    PR, on a card or not. Clawban then sends you a `[Clawban] Watched PR update` when it is approved or gets changes \
+    requested, its checks pass or fail, it has merge conflicts, enters the merge queue, is ready to merge, merges or \
+    closes. Act on it right away (the mate tells the user in a sentence or two; the minion acts, or puts what's the \
+    user's in their Inbox); it's fresh from GitHub, so don't re-check with `gh`. Watching ends when the PR merges or \
+    closes; `clawban_watch_pr` {pr, stop: true} ends it sooner, and with no `pr` it lists what you watch.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.

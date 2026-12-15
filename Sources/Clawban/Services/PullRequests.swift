@@ -14,6 +14,12 @@ enum PRReview: String, Codable, Sendable {
     case approved, changesRequested = "changes_requested", reviewRequired = "review_required", none
 }
 
+/// GitHub's `mergeable`: whether the PR merges cleanly into its base. GitHub computes it lazily, so a fresh push often
+/// reads `unknown` for a moment.
+enum PRMergeable: String, Codable, Sendable {
+    case mergeable, conflicting, unknown
+}
+
 /// What the UI shows for one PR: GitHub's state when `gh` told us, otherwise T3's.
 enum PRState: String, Sendable {
     case open, draft, merged, closed, unknown
@@ -42,6 +48,8 @@ struct PRDetails: Codable, Hashable, Sendable {
     var queuePosition: Int?
     /// Auto-merge is enabled: it merges once checks and reviews pass.
     var autoMerge = false
+    /// Whether it merges cleanly (`unknown` until GitHub has worked it out).
+    var mergeable: PRMergeable = .unknown
 }
 
 /// The color a card's PR stage takes for all its PRs together.
@@ -277,7 +285,7 @@ enum PRQuery {
 
     /// Only what the app shows. The latest commit's check rollup state stands in for the full list of checks.
     static let fragment = "fragment F on PullRequest{number url title state isDraft reviewDecision additions deletions "
-        + "headRefName mergedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
+        + "headRefName mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
         + "commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
     /// Where one PR's node sits in the response: `data[repo][pr]`.
@@ -373,6 +381,11 @@ enum PRQuery {
         case "PENDING", "EXPECTED": .pending
         default: .none
         }
+        let mergeable: PRMergeable = switch (o["mergeable"] as? String ?? "").uppercased() {
+        case "MERGEABLE": .mergeable
+        case "CONFLICTING": .conflicting
+        default: .unknown
+        }
         let entry = o["mergeQueueEntry"] as? [String: Any]
         let queued = (o["isInMergeQueue"] as? Bool ?? false) || entry != nil
         return PRDetails(url: url, number: number, title: o["title"] as? String ?? "",
@@ -382,7 +395,7 @@ enum PRQuery {
                          headRefName: o["headRefName"] as? String,
                          mergedAt: (o["mergedAt"] as? String).flatMap { iso8601.date(from: $0) },
                          inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
-                         autoMerge: o["autoMergeRequest"] is [String: Any])
+                         autoMerge: o["autoMergeRequest"] is [String: Any], mergeable: mergeable)
     }
 
     /// gh's error text for GitHub's primary or secondary rate limit (HTTP 403 or 429 with a rate-limit message).

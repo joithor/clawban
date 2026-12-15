@@ -77,7 +77,7 @@ final class BoardPageTests: XCTestCase {
         XCTAssertTrue(MateSession.prompt(for: b).contains("clawban_show_board"))
         XCTAssertTrue((MateUpdates.message(since: 11, board: b, role: .mate) ?? "").contains("clawban_show_board"))
         b.minion = MateLink(threadID: "n")
-        XCTAssertNil(MateUpdates.message(since: 11, board: b, role: .minion))
+        XCTAssertFalse((MateUpdates.message(since: 11, board: b, role: .minion) ?? "").contains("clawban_show_board"))
     }
 
     /// A page of the demo board, kept when CLAWBAN_PAGE_OUT names a file (to look at it in T3).

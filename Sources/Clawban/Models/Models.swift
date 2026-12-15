@@ -292,6 +292,8 @@ struct Board: Codable, Identifiable, Hashable {
     var inbox: [InboxItem]?
     /// Models for this board's threads, instead of the ones in Settings. Optional so older store files decode.
     var models: BoardModels?
+    /// PRs the mate or minion asked Clawban to watch (`clawban_watch_pr`). Optional so older store files decode.
+    var watchedPRs: [PRWatch]?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -299,7 +301,7 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, symbol, columns, linear, t3, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, createdAt, sortOrder
+        case inbox, models, watchedPRs, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 
@@ -307,6 +309,7 @@ struct Board: Codable, Identifiable, Hashable {
     var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MateCanvas] { localCanvases ?? [] }
+    var prWatches: [PRWatch] { watchedPRs ?? [] }
     var notifiesMate: Bool { notifyMate ?? true }
     /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
     var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
