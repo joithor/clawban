@@ -219,7 +219,10 @@ final class LocalAPIServer {
     private nonisolated func acceptOnQueue(_ conn: NWConnection) {
         guard connectionState.tryAcquire(limit: maxConcurrentConnections) else {
             conn.start(queue: queue)
+            let cancelOverflow = DispatchWorkItem { conn.cancel() }
+            queue.asyncAfter(deadline: .now() + 2, execute: cancelOverflow)
             Self.respond(conn, status: 503, json: ["error": "Too many concurrent connections."], onFinish: {
+                cancelOverflow.cancel()
                 conn.cancel()
             })
             return
@@ -238,7 +241,7 @@ final class LocalAPIServer {
                 buf.append(data)
                 guardObj.armTimeout(seconds: self.idleReadTimeout, on: self.queue)
             }
-            if buf.count > Self.maxBodyBytes + Self.maxHeaderBytes {
+            if buf.count > Self.maxBodyBytes + Self.maxHeaderBytes + 4 {
                 guardObj.cancelTimeout()
                 Self.respond(conn, status: 413, json: ["error": "Request too large"], onFinish: { guardObj.close() })
                 return
@@ -261,9 +264,9 @@ final class LocalAPIServer {
     }
 
     private func handle(_ req: HTTPRequest, conn: NWConnection, guardObj: ConnectionGuard) async {
-        let close = { guardObj.close() }
-        // Reject browser cross-origin requests and DNS-rebinding Host headers before checking auth.
-        if let origin = req.headers["origin"], !origin.isEmpty {
+        let close: @Sendable () -> Void = { guardObj.close() }
+        // Reject any Origin header (even empty/duplicated) and invalid Host headers before checking auth.
+        if req.headers["origin"] != nil {
             Self.respond(conn, status: 403, json: ["error": "Cross-origin requests are not allowed."], onFinish: close)
             return
         }
@@ -371,6 +374,7 @@ struct HTTPRequest: Sendable {
 
         var h: [String: String] = [:]
         var seenContentLength = false
+        var seenHost = false
         for line in lines {
             if line.isEmpty { continue }
             guard let colon = line.firstIndex(of: ":") else {
@@ -387,7 +391,18 @@ struct HTTPRequest: Sendable {
                 }
                 seenContentLength = true
             }
-            h[key] = val
+            if key == "host" {
+                if seenHost {
+                    return .invalid(status: 400, message: "Duplicate Host header.")
+                }
+                seenHost = true
+            }
+            if key == "origin" {
+                // Preserve any Origin header presence so a trailing empty Origin cannot overwrite it.
+                if h["origin"] == nil { h["origin"] = val }
+            } else {
+                h[key] = val
+            }
         }
 
         let length: Int

@@ -202,9 +202,16 @@ final class TLCVerifiedLifecycleTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.agent?.status, .failed)
         XCTAssertEqual(store.card(card.id)?.agent?.failure, "Killed (SIGKILL)")
 
-        // Crash-then-poll-before-auto-close where stale hook file still says running:
+        // Crash-then-poll-before-auto-close where stale hook file still says running or prior-turn completed/idle:
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(store.card(card.id)?.agent?.status, .failed)
+        XCTAssertEqual(store.card(card.id)?.agent?.failure, "Killed (SIGKILL)")
+
+        mock.setSnapshotHandler { agent in
+            AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .completed, rex: ref)
+        }
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(store.card(card.id)?.agent?.status, .failed, "Stale prior-turn .completed must not overwrite .failed")
         XCTAssertEqual(store.card(card.id)?.agent?.failure, "Killed (SIGKILL)")
     }
 
@@ -298,5 +305,39 @@ final class TLCVerifiedLifecycleTests: XCTestCase {
         store.moveCard(card.id, toColumn: doneCol.id)
         await monitor.settleDoneCards()
         XCTAssertEqual(mock.settleCalls, 0, "Multi-pane Rex windows must never auto-settle silently")
+    }
+
+    /// Regression for review finding: `pollOnce()`'s `pollRexTargets` must hold `inFlightRefresh` so concurrent
+    /// `refresh(cardID:)` / `ActivationRefresh` cannot overlap, and stale events for an older `blockID` must not
+    /// bump `refreshGeneration`.
+    func testPollOnceAndRefreshSerializeAndStaleBlockEventDoesNotBumpGeneration() async throws {
+        let (store, _, card, ref) = try makeRexCard(status: .running)
+        let gate = AsyncStream<Void>.makeStream()
+        let mock = MockRexRuntime { agent in
+            for await _ in gate.stream { break }
+            return AgentSnapshot(threadID: agent.threadID, runtime: .rex, status: .waiting, rex: ref)
+        }
+        let monitor = AgentMonitor(store: store, runtimes: RuntimeRegistry(runtimes: [T3Runtime(), mock]))
+
+        let pollTask = Task { @MainActor in await monitor.pollOnce() }
+        try await Task.sleep(for: .milliseconds(25))
+
+        // While pollOnce is in flight, a stale block-close for a DIFFERENT blockID must NOT bump generation.
+        let genBefore = monitor.currentRefreshGeneration(for: card.id)
+        monitor.applyRexBlockClosed(cardID: card.id, blockID: "block:00000000-0000-0000-0000-000000000000")
+        XCTAssertEqual(monitor.currentRefreshGeneration(for: card.id), genBefore)
+
+        // Concurrent refresh(cardID:) must serialize behind pollOnce (`maxConcurrentSnapshots == 1`).
+        let actTask = Task { @MainActor in await monitor.refresh(cardID: card.id) }
+        try await Task.sleep(for: .milliseconds(25))
+        XCTAssertEqual(mock.maxConcurrentSnapshots, 1)
+
+        gate.continuation.yield()
+        gate.continuation.finish()
+        await pollTask.value
+        await actTask.value
+
+        XCTAssertEqual(mock.maxConcurrentSnapshots, 1)
+        XCTAssertEqual(store.card(card.id)?.agent?.status, .waiting)
     }
 }

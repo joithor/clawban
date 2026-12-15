@@ -175,11 +175,17 @@ final class LocalAPIServerHardeningTests: XCTestCase {
         }.value
         XCTAssertTrue(big.hasPrefix("HTTP/1.1 413 Payload Too Large\r\n"), big)
 
-        // Origin header -> 403 Forbidden
+        // Origin header -> 403 Forbidden (including duplicate/empty Origin bypass attempt)
         let origin = try await Task.detached {
-            try Self.sendRawHTTP(port: port, payload: "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: https://evil.example\r\nAuthorization: Bearer \(token)\r\n\r\n")
+            try Self.sendRawHTTP(port: port, payload: "GET /health HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nOrigin: https://evil.example\r\nOrigin:\r\nAuthorization: Bearer \(token)\r\n\r\n")
         }.value
         XCTAssertTrue(origin.hasPrefix("HTTP/1.1 403 Forbidden\r\n"), origin)
+
+        // Duplicate Host header -> 400 Bad Request
+        let dupHost = try await Task.detached {
+            try Self.sendRawHTTP(port: port, payload: "GET /health HTTP/1.1\r\nHost: evil.example:\(port)\r\nHost: 127.0.0.1:\(port)\r\nAuthorization: Bearer \(token)\r\n\r\n")
+        }.value
+        XCTAssertTrue(dupHost.hasPrefix("HTTP/1.1 400 Bad Request\r\n"), dupHost)
 
         // Bad Host header -> 403 Forbidden
         let badHost = try await Task.detached {

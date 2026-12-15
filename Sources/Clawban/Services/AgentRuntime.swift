@@ -167,12 +167,12 @@ final class RuntimeRegistry: @unchecked Sendable {
         return runtime(for: kind)
     }
 
-    /// Whether Rex runtime support is enabled. Always defaults to `false` whenever T3 is installed (D1).
+    /// Whether Rex runtime support is enabled. Always defaults to `false` until explicitly enabled (D1).
     static func rexEnabled(defaults: UserDefaults = .standard, t3Installed: Bool = T3Client.isInstalled) -> Bool {
         if defaults.object(forKey: rexEnabledKey) != nil {
             return defaults.bool(forKey: rexEnabledKey)
         }
-        return !t3Installed && false
+        return false
     }
 
     /// Unified interactive runtime choice for a board (or unlinked board) across QuickTask, CardDetail, BoardView,
@@ -188,7 +188,7 @@ final class RuntimeRegistry: @unchecked Sendable {
 /// Unified opener across T3 and Rex agents. PR 6 wires all 15 runtime-routed UI open sites here.
 enum AgentOpener {
     /// Pluggable Rex focus hook wired by `RexClient` in PR 3 / PR 6. Returns an actionable warning banner if needed.
-    nonisolated(unsafe) static var rexFocusHandler: (@Sendable (_ sessionID: String, _ blockID: String) async -> String?)? = nil
+    @MainActor static var rexFocusHandler: (@Sendable (_ sessionID: String, _ blockID: String) async -> String?)? = nil
 
     @MainActor
     @discardableResult
@@ -227,21 +227,21 @@ enum SecureFileIO {
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Ensures `dir` exists and has mode `0700` (without following a symlink at the final component).
+    /// Ensures `dir` exists and has mode `0700` using a symlink-safe `O_DIRECTORY | O_NOFOLLOW` descriptor.
     static func ensurePrivateDirectory(_ dir: URL) throws {
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path) {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
         }
-        var st = stat()
-        guard lstat(dir.path, &st) == 0 else {
-            throw IOError(message: "Couldn't inspect directory \(dir.path): \(String(cString: strerror(errno)))")
+        let fd = Darwin.open(dir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            throw IOError(message: "Refusing non-directory or symlink path \(dir.path): \(String(cString: strerror(errno)))")
         }
-        guard (st.st_mode & S_IFMT) == S_IFDIR else {
-            throw IOError(message: "Refusing non-directory path \(dir.path)")
+        defer { Darwin.close(fd) }
+        guard fchmod(fd, 0o700) == 0 else {
+            throw IOError(message: "Couldn't set 0700 on \(dir.path): \(String(cString: strerror(errno)))")
         }
-        _ = chmod(dir.path, 0o700)
     }
 
     /// Writes `data` atomically to `url` with `0600` permissions via `openat(O_DIRECTORY|O_NOFOLLOW)` + `O_EXCL` temp
@@ -289,8 +289,8 @@ enum SecureFileIO {
             var offset = 0
             while remaining > 0 {
                 let n = Darwin.write(tmpFD, base.advanced(by: offset), remaining)
-                if n < 0 {
-                    if errno == EINTR { continue }
+                if n <= 0 {
+                    if n < 0 && errno == EINTR { continue }
                     throw IOError(message: "Write failed for \(url.path): \(String(cString: strerror(errno)))")
                 }
                 offset += n

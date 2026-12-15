@@ -164,10 +164,10 @@ final class AgentMonitor {
 
     /// Apply a Rex `child_exited` event immediately, bumping `refreshGeneration` and making `.completed`/`.failed` sticky.
     func applyRexTerminalEvent(cardID: UUID, blockID: String, exitCode: Int32, failure: String? = nil) {
-        bumpRefreshGeneration(for: cardID)
         guard let card = store.card(cardID), var agent = card.agent,
               agent.effectiveRuntime == .rex, !agent.isSettled,
               agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
+        bumpRefreshGeneration(for: cardID)
         let old = agent
         if exitCode == 0 {
             agent.status = .completed
@@ -189,20 +189,17 @@ final class AgentMonitor {
         }
         store.setAgent(agent, for: cardID)
         transitions(card: card, old: old, new: agent)
-        notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: exitCode != 0)
+        notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: exitCode != 0 && old.status != .failed)
     }
 
-    /// Apply a Rex `block-close` event: terminal `.completed`/`.failed` states stay sticky across post-exit auto-close;
-    /// only non-terminal live states transition to `.missing` while preserving `CardAgent` metadata.
+    /// Apply a Rex `block-close` event: terminal states stay sticky across post-exit auto-close;
+    /// only non-terminal live states (`isActive` or `.waiting`) transition to `.missing` while preserving `CardAgent`.
     func applyRexBlockClosed(cardID: UUID, blockID: String) {
-        bumpRefreshGeneration(for: cardID)
         guard var agent = store.card(cardID)?.agent,
               agent.effectiveRuntime == .rex, !agent.isSettled,
               agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
-        if agent.status == .completed || agent.status == .failed {
-            return
-        }
-        guard agent.status != .missing else { return }
+        bumpRefreshGeneration(for: cardID)
+        guard agent.status.isActive || agent.status == .waiting else { return }
         agent.status = .missing
         agent.pendingRequestCount = 0
         agent.waitingRequest = nil
@@ -601,11 +598,13 @@ final class AgentMonitor {
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
         for thread in plan.coordinatorThreads { mateOutbox[thread] = nil }
-        if !plan.coordinatorThreads.isEmpty || !plan.cardIDs.isEmpty, let error = await connectIfNeeded() {
+        let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+        let hasT3Cards = plan.cardIDs.contains { store.card($0)?.agent?.effectiveRuntime == .t3 }
+        if (!t3Coordinators.isEmpty || hasT3Cards), let error = await connectIfNeeded() {
             return finish([error], verb: "settle", count: plan.coordinatorThreads.count + plan.cardIDs.count)
         }
         var failures: [String] = []
-        for thread in plan.coordinatorThreads {
+        for thread in t3Coordinators {
             do { try await settleThread(thread, true) } catch { failures.append(error.localizedDescription) }
         }
         for cardID in plan.cardIDs {
@@ -619,11 +618,12 @@ final class AgentMonitor {
     func reopenBoard(_ boardID: UUID) async -> String? {
         guard let board = store.board(boardID) else { return "No such board." }
         store.setCompleted(false, boardID: boardID)
-        if !board.coordinatorThreadIDs.isEmpty, let error = await connectIfNeeded() {
-            return finish([error], verb: "unsettle", count: board.coordinatorThreadIDs.count)
+        let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+        if !t3Coordinators.isEmpty, let error = await connectIfNeeded() {
+            return finish([error], verb: "unsettle", count: t3Coordinators.count)
         }
         var failures: [String] = []
-        for thread in board.coordinatorThreadIDs {
+        for thread in t3Coordinators {
             do { try await settleThread(thread, false) } catch { failures.append(error.localizedDescription) }
         }
         return finish(failures, verb: "unsettle")
@@ -867,7 +867,7 @@ final class AgentMonitor {
         let current = MateUpdates.currentVersion
         var due: [(boardID: UUID, threadID: String, message: String)] = []
         for board in store.boards where !board.isCompleted {
-            for link in [board.mate, board.minion].compactMap({ $0 }) where (link.instructionsVersion ?? 0) < current {
+            for link in [board.mate, board.minion].compactMap({ $0 }) where link.effectiveRuntime == .t3 && (link.instructionsVersion ?? 0) < current {
                 guard let role = MateUpdates.role(of: link.threadID, on: board) else { continue }
                 guard let message = MateUpdates.message(since: link.instructionsVersion, board: board, role: role) else {
                     store.setInstructionsVersion(current, threadID: link.threadID, boardID: board.id)
@@ -937,7 +937,8 @@ final class AgentMonitor {
         let read = latestRun
         var due: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
         for board in store.boards where !board.isCompleted && board.minion != nil {
-            guard let mate = board.mate?.threadID else { continue }
+            guard let mateLink = board.mate, mateLink.effectiveRuntime == .t3 else { continue }
+            let mate = mateLink.threadID
             let items = board.openInbox.filter { $0.digestedAt == nil }
             guard !items.isEmpty else { continue }
             if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
@@ -1096,59 +1097,73 @@ final class AgentMonitor {
     private func pollRexTargets(_ targets: [Card]) async {
         guard let runtime = runtimes.runtime(for: .rex) else { return }
         for chunk in ActivationRefresh.chunks(targets) {
-            var eligible: [(card: Card, old: CardAgent, gen: UInt64)] = []
+            var eligible: [(card: Card, old: CardAgent, gen: UInt64, token: UUID)] = []
             for card in chunk {
                 if inFlightRefresh[card.id] != nil { continue }
                 guard let current = store.card(card.id), let old = current.agent,
                       old.effectiveRuntime == .rex, !old.isSettled else { continue }
                 lastRefreshAt[card.id] = now()
                 let gen = bumpRefreshGeneration(for: card.id)
-                eligible.append((current, old, gen))
+                let token = UUID()
+                eligible.append((current, old, gen, token))
             }
             guard !eligible.isEmpty else { continue }
-            let fetched: [(card: Card, old: CardAgent, gen: UInt64, result: Result<AgentSnapshot, Error>)] =
-                await withTaskGroup(of: (Card, CardAgent, UInt64, Result<AgentSnapshot, Error>).self) { group in
-                    for item in eligible {
-                        group.addTask {
-                            do {
-                                let snap = try await runtime.snapshot(for: item.old)
-                                return (item.card, item.old, item.gen, .success(snap))
-                            } catch {
-                                return (item.card, item.old, item.gen, .failure(error))
+            // Register a shared batch task in `inFlightRefresh` for every eligible card so concurrent
+            // `ActivationRefresh` / `refresh(cardID:)` calls serialize strictly (`SingleFlightMutex`).
+            let batchTask = Task { @MainActor [self] in
+                defer {
+                    for item in eligible where self.inFlightRefresh[item.card.id]?.token == item.token {
+                        self.inFlightRefresh[item.card.id] = nil
+                    }
+                }
+                let fetched: [(card: Card, old: CardAgent, gen: UInt64, result: Result<AgentSnapshot, Error>)] =
+                    await withTaskGroup(of: (Card, CardAgent, UInt64, Result<AgentSnapshot, Error>).self) { group in
+                        for item in eligible {
+                            group.addTask {
+                                do {
+                                    let snap = try await runtime.snapshot(for: item.old)
+                                    return (item.card, item.old, item.gen, .success(snap))
+                                } catch {
+                                    return (item.card, item.old, item.gen, .failure(error))
+                                }
+                            }
+                        }
+                        var results: [(Card, CardAgent, UInt64, Result<AgentSnapshot, Error>)] = []
+                        for await r in group { results.append(r) }
+                        return results
+                    }
+                var postActions: [(card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)] = []
+                store.batch {
+                    for item in fetched {
+                        switch item.result {
+                        case .failure(let error):
+                            rexReachable = false
+                            lastError = error.localizedDescription
+                        case .success(let snap):
+                            rexReachable = true
+                            if let outcome = commitRexSnapshot(card: item.card, old: item.old, snap: snap,
+                                                               expectedGeneration: item.gen) {
+                                postActions.append(outcome)
                             }
                         }
                     }
-                    var results: [(Card, CardAgent, UInt64, Result<AgentSnapshot, Error>)] = []
-                    for await r in group { results.append(r) }
-                    return results
                 }
-            var postActions: [(card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)] = []
-            store.batch {
-                for item in fetched {
-                    switch item.result {
-                    case .failure(let error):
-                        rexReachable = false
-                        lastError = error.localizedDescription
-                    case .success(let snap):
-                        rexReachable = true
-                        if let outcome = commitRexSnapshot(card: item.card, old: item.old, snap: snap,
-                                                           expectedGeneration: item.gen) {
-                            postActions.append(outcome)
-                        }
+                for action in postActions {
+                    if !action.newPRs.isEmpty {
+                        let prs = prs
+                        let urls = action.newPRs
+                        Task { await prs.refresh(urls, force: true) }
+                        labeler.labelNew(cardID: action.card.id, urls: urls)
                     }
+                    transitions(card: action.card, old: action.old, new: action.agent)
+                    notifyChanges(card: store.card(action.card.id) ?? action.card, agent: action.agent,
+                                  newFailure: action.newFailure)
                 }
             }
-            for action in postActions {
-                if !action.newPRs.isEmpty {
-                    let prs = prs
-                    let urls = action.newPRs
-                    Task { await prs.refresh(urls, force: true) }
-                    labeler.labelNew(cardID: action.card.id, urls: urls)
-                }
-                transitions(card: action.card, old: action.old, new: action.agent)
-                notifyChanges(card: store.card(action.card.id) ?? action.card, agent: action.agent,
-                              newFailure: action.newFailure)
+            for item in eligible {
+                inFlightRefresh[item.card.id] = (item.token, batchTask)
             }
+            await batchTask.value
         }
     }
 
@@ -1163,13 +1178,15 @@ final class AgentMonitor {
         if agent.isSettled { return nil }
 
         let sameBlock = (snap.rex?.blockID == nil) || (snap.rex?.blockID == agent.rex?.blockID)
-        let wasTerminal = agent.status == .completed || agent.status == .failed
+        let keepSticky: Bool = sameBlock && (
+            (agent.status == .failed && snap.status != .failed)
+                || (agent.status == .completed && snap.status != .completed && snap.status != .failed)
+        )
         var newFailure = false
 
-        if wasTerminal && sameBlock
-            && (snap.status == .missing || snap.status.isActive || snap.status == .waiting || snap.status == .unknown) {
-            // TLC sticky terminal invariants: post-exit auto-close or stale pre-crash hook files never clobber
-            // `.completed` / `.failed` on the same block.
+        if keepSticky {
+            // TLC sticky terminal invariants: post-exit auto-close or stale pre-crash hook files (including prior-turn
+            // `.completed` or `.idle` over `.failed`) never clobber sticky terminal states on the same block.
         } else if snap.status == .missing {
             // Manual pane close on a non-terminal Rex agent preserves `CardAgent` (branch, worktreePath, pullRequests, rex).
             agent.status = .missing
@@ -1339,11 +1356,15 @@ final class AgentMonitor {
         for event in events {
             if case .answered = event {
                 answeredAt[agent.threadID] = now()
-                // The reply is read from the thread, so it reaches the mate a moment later.
-                let read = lastUserReply, threadID = agent.threadID
-                Task { [weak self] in
-                    let reply = await read(threadID)
-                    self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
+                if agent.effectiveRuntime == .t3 {
+                    // The reply is read from the thread, so it reaches the mate a moment later.
+                    let read = lastUserReply, threadID = agent.threadID
+                    Task { [weak self] in
+                        let reply = await read(threadID)
+                        self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
+                    }
+                } else {
+                    lines.append(MateNotifications.line(for: card, .answered(nil)))
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
