@@ -22,8 +22,8 @@ struct TranscriptRow: View, Equatable {
             ReasoningRow(text: text, live: item.streaming || item.status.isLive)
         case .tool(let tool):
             ToolRow(tool: tool, status: item.status)
-        case .request(let text):
-            RequestRow(text: text, waiting: item.status == .waiting)
+        case .request(let text, let questions):
+            RequestRow(text: text, waiting: item.status == .waiting, questionCount: questions?.questions.count ?? 0)
         case .notice(let text, let isError):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle")
@@ -302,15 +302,24 @@ struct ToolRow: View {
 struct RequestRow: View {
     var text: String
     var waiting: Bool
+    /// Questions the form at the bottom of the chat takes answers for; 0 when it can only be answered in T3.
+    var questionCount = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(waiting ? "Waiting for your answer" : "Asked", systemImage: "questionmark.bubble.fill")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
-            Text(text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
-            if waiting {
-                Text("Answer it in T3 (Open in T3 above), or reply here.").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+            if waiting, questionCount > 0 {
+                // The form below shows the questions and options; don't repeat them here.
+                Label(questionCount == 1 ? "Answer the question below" : "Answer the \(questionCount) questions below",
+                      systemImage: "arrow.down")
+                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+            } else {
+                Text(text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                if waiting {
+                    Text("This one can only be answered in T3.").font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                }
             }
         }
         .padding(9)

@@ -55,8 +55,8 @@ struct TranscriptItem: Identifiable, Equatable {
         case message(isUser: Bool, text: String, images: [TranscriptImage], fromAgent: Bool)
         case reasoning(text: String)
         case tool(TranscriptTool)
-        /// A question or approval waiting for the user (answered in T3).
-        case request(text: String)
+        /// A question or approval waiting for the user. With `questions` it can be answered in the chat, else in T3.
+        case request(text: String, questions: UserQuestions?)
         case notice(text: String, isError: Bool)
     }
 
@@ -187,10 +187,11 @@ enum MateTranscript {
                 let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
                 return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
             }
-            return make(.request(text: qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")))
+            return make(.request(text: qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n"),
+                                 questions: UserQuestions(payload: p)))
         case "approval_request":
             let prompt = firstLine(p["prompt"] as? String ?? "", max: 200)
-            return make(.request(text: "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt))))
+            return make(.request(text: "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt)), questions: nil))
         case "error":
             let msg = (p["failure"] as? [String: Any])?["message"] as? String ?? title ?? "Error"
             return make(.notice(text: msg, isError: true))
@@ -230,6 +231,14 @@ enum MateTranscript {
             }
         }
         return changed
+    }
+
+    /// The newest questions still waiting for an answer.
+    static func pendingQuestions(_ items: [TranscriptItem]) -> UserQuestions? {
+        for item in items.reversed() where item.status == .waiting {
+            if case .request(_, let questions?) = item.kind { return questions }
+        }
+        return nil
     }
 
     /// The run state shown in the panel, from the latest run's status and any open questions.

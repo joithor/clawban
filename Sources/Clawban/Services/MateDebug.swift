@@ -59,7 +59,7 @@ enum MateDebug {
             case .message(let isUser, let text, _, let fromAgent):
                 out.append("- \(isUser ? (fromAgent ? "agent→" : "user") : "assistant"): \(clip(text))")
             case .tool(let t): out.append("- tool: \(clip(t.summary, 120))" + (t.output.map { " → \(clip($0, 100))" } ?? ""))
-            case .request(let text): out.append("- request: \(clip(text))")
+            case .request(let text, _): out.append("- request: \(clip(text))")
             case .notice(let text, let isError): out.append("- \(isError ? "error" : "notice"): \(clip(text))")
             case .reasoning: out.append("- (reasoning)")
             }

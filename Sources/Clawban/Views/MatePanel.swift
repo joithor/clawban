@@ -113,6 +113,19 @@ final class MateChat {
         for i in queue.indices { queue[i].afterOrdinal = recorded[n - 1].ordinal }
     }
 
+    /// The questions the agent is blocked on, if they can be answered here.
+    var pendingQuestions: UserQuestions? { MateTranscript.pendingQuestions(items) }
+
+    /// Answers the pending question, connecting Clawban to T3 first if it isn't. Returns once T3 records the answer.
+    func answer(_ request: UserQuestions, with answers: [String: Any]) async throws {
+        if !T3Server.hasToken { try await T3Server.connect() }
+        try await T3Server.answer(threadID: threadID, requestID: request.requestID, answers: answers)
+        for _ in 0..<20 where pendingQuestions?.requestID == request.requestID {
+            await pollTranscript()
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
     /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
     /// Returns false when T3 refused it, so the caller can put the text back in the composer.
     @discardableResult
@@ -486,8 +499,18 @@ struct MateConversation: View {
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
     @State private var panelHeight: CGFloat = 600
+    /// The question set aside with "Write a message instead"; a new question shows its form again.
+    @State private var setAsideRequestID: String?
+
+    private var threadLink: String? {
+        chat.snapshot?.link ?? (who == "minion" ? board.minion?.link : board.mate?.link)
+    }
+
+    private var openInT3: (() -> Void)? { threadLink.map { link in { T3Client.open(link: link) } } }
 
     var body: some View {
+        let pending = chat.pendingQuestions
+        let form = pending?.requestID == setAsideRequestID ? nil : pending
         VStack(spacing: 0) {
             transcript
                 .modifier(ChatLinkScope(boardID: board.id))
@@ -498,18 +521,30 @@ struct MateConversation: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Theme.amber.opacity(0.08))
             }
-            RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count)
+            // The form has its own header, so the bar would only repeat it.
+            if form == nil {
+                RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count,
+                            answerLabel: pending != nil ? "Answer" : "Answer in T3",
+                            onAnswer: pending != nil ? { setAsideRequestID = nil } : openInT3)
+            }
             if who == "mate", InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0) {
                 InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox,
                           maxHeight: panelHeight * 0.45)
                     .equatable()
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            composer
-                .overlay(alignment: .topLeading) {
-                    if mentionOpen { mentionList.alignmentGuide(.top) { $0[.bottom] + 4 } }
-                }
-                .zIndex(1)
+            if let form {
+                QuestionForm(request: form, who: who, maxHeight: panelHeight * 0.5, connected: T3Server.hasToken,
+                             send: { try await chat.answer(form, with: $0) }, openInT3: openInT3,
+                             writeMessage: { setAsideRequestID = form.requestID; focusRequest += 1 })
+                    .id(form.requestID)
+            } else {
+                composer
+                    .overlay(alignment: .topLeading) {
+                        if mentionOpen { mentionList.alignmentGuide(.top) { $0[.bottom] + 4 } }
+                    }
+                    .zIndex(1)
+            }
         }
         .overlay {
             if dropTargeted {
@@ -598,7 +633,8 @@ struct MateConversation: View {
                                                                                  url: $0.url, sentAsPath: true) })
                                 .shimmer(!p.delivered).opacity(0.8)
                             if p.delivered {
-                                Label("Queued, sends when the agent finishes this turn", systemImage: "clock")
+                                Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
+                                      : "Queued, sends when the agent finishes this turn", systemImage: "clock")
                                     .font(.caption2).foregroundStyle(Theme.textFaint)
                             }
                         }
@@ -690,6 +726,7 @@ struct MateConversation: View {
                 ZStack(alignment: .topLeading) {
                     if draft.isEmpty {
                         Text(!images.isEmpty ? "Add a message, or just send the images"
+                             : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
                              : chat.isActive ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
@@ -874,6 +911,9 @@ struct RunStateBar: View {
     var state: MateRunState
     var sending: Bool
     var queued = 0
+    /// The button shown while the agent waits for the user.
+    var answerLabel = "Answer in T3"
+    var onAnswer: (() -> Void)?
 
     var body: some View {
         Group {
@@ -883,7 +923,16 @@ struct RunStateBar: View {
                 switch state {
                 case .running:
                     row(Spinner(color: Theme.blue, size: 9), queued > 0 ? "Working… · \(queued) queued" : "Working…", Theme.blue)
-                case .waitingForInput: row(PulseDot(color: Theme.amber, size: 6), "Waiting for your input", Theme.amber)
+                case .waitingForInput: 
+                    HStack(spacing: 0) {
+                        row(PulseDot(color: Theme.amber, size: 6), "Waiting for your answer", Theme.amber)
+                        if let onAnswer {
+                            Button(answerLabel, action: onAnswer)
+                                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                                .padding(.trailing, 12).padding(.vertical, 4)
+                        }
+                    }
+                    .background(Theme.amber.opacity(0.06))
                 case .failed(let msg):
                     row(Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.red), "Run failed" + (msg.map { ": " + $0 } ?? ""), Theme.red)
                 case .interrupted:

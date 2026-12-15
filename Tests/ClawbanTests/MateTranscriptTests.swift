@@ -55,7 +55,7 @@ final class MateTranscriptTests: XCTestCase {
         let items = try items()
         let request = items.first { if case .request = $0.kind { return true }; return false }
         XCTAssertEqual(request?.status, .waiting)
-        if case .request(let text)? = request?.kind {
+        if case .request(let text, _)? = request?.kind {
             XCTAssertTrue(text.contains("Should I move all cards"))
             XCTAssertTrue(text.contains("• Stale only"))
         }

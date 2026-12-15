@@ -83,6 +83,13 @@ enum T3Server {
          "deliveryIntent": "steer", "dispatchMode": ["type": "queue_after_active"]]
     }
 
+    /// Answers a question the thread is blocked on, as T3's own question card does. `answers` is keyed by question id.
+    static func answerCommand(threadID: String, requestID: String, answers: [String: Any],
+                              commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "runtime-request.respond", "commandId": commandID, "threadId": threadID, "requestId": requestID,
+         "answers": answers]
+    }
+
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
         let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
                                     "payload": command, "headers": [Any]()]
@@ -137,6 +144,10 @@ enum T3Server {
 
     static func sendNow(threadID: String, message: String) async throws {
         try await dispatch(sendNowCommand(threadID: threadID, message: message))
+    }
+
+    static func answer(threadID: String, requestID: String, answers: [String: Any]) async throws {
+        try await dispatch(answerCommand(threadID: threadID, requestID: requestID, answers: answers))
     }
 
     static func setTitle(_ title: String, threadID: String) async throws {
