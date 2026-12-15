@@ -34,6 +34,7 @@ final class WorktreeManagerTests: XCTestCase {
         XCTAssertFalse(WorktreeManager.isValidRef("feat/trailing/"))
         XCTAssertFalse(WorktreeManager.isValidRef("feat/trailing."))
         XCTAssertFalse(WorktreeManager.isValidRef("bad space"))
+        XCTAssertFalse(WorktreeManager.isValidRef("main\n"), "Trailing newline must be rejected")
         XCTAssertFalse(WorktreeManager.isValidRef(String(repeating: "a", count: 121)))
     }
 

@@ -78,6 +78,7 @@ enum LocalRepoDefaults {
     }
 
     /// Resolves the git top-level root for `path` (nil if `path` is not inside a git work tree).
+    /// Uses a 5 s timeout and discards stderr to avoid pipe-buffer deadlocks.
     static func gitTopLevel(
         for path: String,
         gitPath: String = TrustedBinaryLocator.locateGit() ?? "/usr/bin/git"
@@ -89,11 +90,14 @@ enum LocalRepoDefaults {
         p.arguments = ["-C", canonical, "rev-parse", "--show-toplevel"]
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()
+        p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
+        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: killer)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        killer.cancel()
         guard p.terminationStatus == 0 else { return nil }
         let root = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !root.isEmpty else { return nil }
@@ -114,9 +118,10 @@ enum LocalRepoDefaults {
             throw RepoError(message: "Selected folder is not a git repository.")
         }
         let canonicalRoot = TrustedBinaryLocator.canonicalPath(root) ?? root
+        let canonicalClove = Set(cloveRepos.map { TrustedBinaryLocator.canonicalPath($0) ?? $0 })
         let title = URL(fileURLWithPath: canonicalRoot).lastPathComponent
         let branch = detectDefaultBranch(canonicalRoot) ?? "main"
-        let isClove = cloveRepos.contains(canonicalRoot)
+        let isClove = canonicalClove.contains(canonicalRoot)
         let repo = LocalRepo(repoPath: canonicalRoot, title: title, defaultBranch: branch, isCloveInitialized: isClove)
 
         var existing = load(defaults: defaults)
@@ -137,7 +142,8 @@ enum LocalRepoDefaults {
         save(existing, defaults: defaults)
     }
 
-    /// Merges discovered `clove repos --json` paths into `UserDefaults` without removing manually added git repos.
+    /// Merges discovered `clove repos --json` paths into `UserDefaults` in a single load/save pass without removing
+    /// manually added git repos.
     @discardableResult
     static func refreshCloveDiscovery(
         cloveRepos: Set<String>,
@@ -145,15 +151,25 @@ enum LocalRepoDefaults {
         resolveGitRoot: (String) -> String? = { gitTopLevel(for: $0) },
         detectDefaultBranch: (String) -> String? = Git.defaultBranch
     ) -> [LocalRepo] {
+        let canonicalClove = Set(cloveRepos.map { TrustedBinaryLocator.canonicalPath($0) ?? $0 })
         var existing = load(defaults: defaults)
         for idx in existing.indices {
-            existing[idx].isCloveInitialized = cloveRepos.contains(existing[idx].repoPath)
+            existing[idx].isCloveInitialized = canonicalClove.contains(existing[idx].repoPath)
         }
+        for path in canonicalClove.sorted() {
+            guard let root = resolveGitRoot(path) else { continue }
+            let canonicalRoot = TrustedBinaryLocator.canonicalPath(root) ?? root
+            let title = URL(fileURLWithPath: canonicalRoot).lastPathComponent
+            let branch = detectDefaultBranch(canonicalRoot) ?? "main"
+            let repo = LocalRepo(repoPath: canonicalRoot, title: title, defaultBranch: branch, isCloveInitialized: true)
+            if let idx = existing.firstIndex(where: { $0.repoPath == canonicalRoot }) {
+                existing[idx] = repo
+            } else {
+                existing.append(repo)
+            }
+        }
+        existing.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         save(existing, defaults: defaults)
-        for path in cloveRepos.sorted() {
-            _ = try? register(folderPath: path, defaults: defaults, cloveRepos: cloveRepos,
-                              resolveGitRoot: resolveGitRoot, detectDefaultBranch: detectDefaultBranch)
-        }
-        return load(defaults: defaults)
+        return existing
     }
 }

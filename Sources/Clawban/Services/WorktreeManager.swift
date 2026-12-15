@@ -30,13 +30,18 @@ enum WorktreeManager {
         }
     }
 
-    /// Single unified git ref validator (`^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$`), rejecting `..`, `@{`, `//`, `.lock`,
-    /// leading `-`, and trailing `.` or `/`.
+    /// Single unified git ref validator (`\A[A-Za-z0-9][A-Za-z0-9._/-]{0,119}\z`), rejecting newlines, `..`, `@{`,
+    /// `//`, `.lock`, leading `-`, and trailing `.` or `/`.
     static func isValidRef(_ ref: String) -> Bool {
-        guard !ref.isEmpty, ref.count <= 120 else { return false }
-        guard ref.range(of: "^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$", options: .regularExpression) != nil else {
-            return false
+        let bytes = Array(ref.utf8)
+        guard !bytes.isEmpty, bytes.count <= 120 else { return false }
+        func isAlnum(_ b: UInt8) -> Bool {
+            (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
         }
+        func isAllowed(_ b: UInt8) -> Bool {
+            isAlnum(b) || b == 46 || b == 95 || b == 47 || b == 45 // . _ / -
+        }
+        guard isAlnum(bytes[0]), bytes.allSatisfy(isAllowed) else { return false }
         if ref.contains("..") || ref.contains("@{") || ref.contains("//") { return false }
         if ref.hasSuffix(".lock") || ref.hasSuffix(".") || ref.hasSuffix("/") { return false }
         for component in ref.split(separator: "/") {
@@ -129,8 +134,9 @@ enum WorktreeManager {
     ) async throws -> CreatedWorktree {
         guard isValidRef(branch) else { throw WorktreeError.invalidRef(branch) }
         guard isValidRef(baseBranch) else { throw WorktreeError.invalidRef(baseBranch) }
-        let canonicalRepo = TrustedBinaryLocator.canonicalPath(repoRoot) ?? repoRoot
-        guard canonicalRepo.hasPrefix("/") else { throw WorktreeError.invalidRepo(repoRoot) }
+        guard let canonicalRepo = TrustedBinaryLocator.canonicalPath(repoRoot) else {
+            throw WorktreeError.invalidRepo(repoRoot)
+        }
 
         if useClove, cloveInitialized, let clovePath {
             var currentBranch = branch
@@ -213,11 +219,18 @@ enum WorktreeManager {
         }
     ) async throws {
         guard kind != .none else { return }
+        guard worktreePath.hasPrefix("/") else {
+            throw WorktreeError.commandFailed("Refusing to remove non-absolute worktree path: \(worktreePath)")
+        }
+        let canonicalRepo = TrustedBinaryLocator.canonicalPath(repoRoot) ?? repoRoot
+        let canonicalWT = TrustedBinaryLocator.canonicalPath(worktreePath) ?? worktreePath
+        guard canonicalWT != canonicalRepo else {
+            throw WorktreeError.commandFailed("Refusing to remove the main repository root as a worktree.")
+        }
         if !force {
             let dirty = await isDirty(worktreePath: worktreePath, gitPath: gitPath, runner: runner)
             if dirty { throw WorktreeError.dirtyWorktree(worktreePath) }
         }
-        let canonicalRepo = TrustedBinaryLocator.canonicalPath(repoRoot) ?? repoRoot
 
         switch kind {
         case .clove:

@@ -1382,8 +1382,8 @@ final class AgentMonitor {
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
-        syncRexPRState(from: new)
         reportPRChanges(old: old, new: new)
+        syncRexPRState(from: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
               let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
               let agent = card.agent else { return }

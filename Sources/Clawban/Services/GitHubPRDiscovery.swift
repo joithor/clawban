@@ -35,10 +35,9 @@ enum GitHubPRDiscovery {
         guard !trimmed.isEmpty else { return nil }
 
         let pathPart: String
-        if let range = trimmed.range(of: "github.com:") {
+        if trimmed.hasPrefix("git@github.com:") {
             // SCP-style SSH: git@github.com:owner/repo.git
-            guard trimmed.hasPrefix("git@github.com:") || trimmed.hasPrefix("ssh://") else { return nil }
-            pathPart = String(trimmed[range.upperBound...])
+            pathPart = String(trimmed.dropFirst("git@github.com:".count))
         } else if let url = URL(string: trimmed),
                   let host = url.host?.lowercased(), host == "github.com" {
             pathPart = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -143,7 +142,8 @@ enum GitHubPRDiscovery {
         return DiscoveryResult(pullRequestsByBranch: byBranch, rateLimit: rateLimit)
     }
 
-    /// Runs batched discovery for `repo` + `branches`, sharing `PullRequestCache`'s `usableGH()` and `pausedUntil`.
+    /// Runs batched discovery for `repo` + `branches` (chunked at 20 branches per call), sharing `PullRequestCache`'s
+    /// `usableGH()` and `pausedUntil`.
     @MainActor
     static func discover(
         repo: RepoSlug,
@@ -151,27 +151,40 @@ enum GitHubPRDiscovery {
         cache: PullRequestCache,
         runner: GHRunner? = nil
     ) async -> [String: [PullRequestRef]]? {
-        let now = cache.clock()
-        guard !cache.isPaused(at: now) else { return nil }
-        guard let built = buildQuery(repo: repo, branches: branches) else { return [:] }
+        guard !cache.isPaused(at: cache.clock()) else { return nil }
+        var seen = Set<String>()
+        let validBranches = branches.filter { WorktreeManager.isValidRef($0) && seen.insert($0).inserted }
+        guard !validBranches.isEmpty else { return [:] }
         guard let gh = await cache.usableGH() else { return nil }
 
         let exec: GHRunner = runner ?? { exe, args in
             await PullRequestCache.runFull(exe, args, timeout: timeout)
         }
-        let out = await exec(gh, built.arguments)
-        let after = cache.clock()
 
-        let parsed = parse(Data(out.stdout.utf8), query: built)
-        if let rl = parsed?.rateLimit, let until = PRPolling.pause(after: rl, now: after) {
-            cache.pause(until: until, reason: "\(rl.remaining) GraphQL points left")
-        }
-        guard let parsed else {
-            if PRQuery.isRateLimited(out.stderr + out.stdout) {
-                cache.pause(until: after.addingTimeInterval(PRPolling.errorPause), reason: "rate limited")
+        var combined: [String: [PullRequestRef]] = [:]
+        var anySucceeded = false
+        for start in stride(from: 0, to: validBranches.count, by: maxBranchesPerCall) {
+            if cache.isPaused(at: cache.clock()) { break }
+            let chunk = Array(validBranches[start..<min(start + maxBranchesPerCall, validBranches.count)])
+            guard let built = buildQuery(repo: repo, branches: chunk) else { continue }
+            let out = await exec(gh, built.arguments)
+            let after = cache.clock()
+
+            let parsed = parse(Data(out.stdout.utf8), query: built)
+            if let rl = parsed?.rateLimit, let until = PRPolling.pause(after: rl, now: after) {
+                cache.pause(until: until, reason: "\(rl.remaining) GraphQL points left")
             }
-            return nil
+            guard let parsed else {
+                if PRQuery.isRateLimited(out.stderr + out.stdout) {
+                    cache.pause(until: after.addingTimeInterval(PRPolling.errorPause), reason: "rate limited")
+                }
+                continue
+            }
+            anySucceeded = true
+            for (b, refs) in parsed.pullRequestsByBranch {
+                combined[b] = refs
+            }
         }
-        return parsed.pullRequestsByBranch
+        return anySucceeded ? combined : nil
     }
 }

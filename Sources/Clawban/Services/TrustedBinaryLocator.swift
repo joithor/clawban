@@ -41,22 +41,19 @@ enum ProcessRunner {
                 var inPipe: Pipe?
                 if stdinData != nil {
                     let pipe = Pipe()
+                    _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
                     p.standardInput = pipe
                     inPipe = pipe
                 } else {
                     p.standardInput = FileHandle.nullDevice
                 }
 
-                final class OutputCollector: @unchecked Sendable {
+                final class RunState: @unchecked Sendable {
                     private let lock = NSLock()
-                    private var _stdout = Data()
-                    private var _stderr = Data()
                     private var _timedOut = false
                     private var _resumed = false
-
-                    func appendStdout(_ d: Data) { lock.withLock { _stdout.append(d) } }
-                    func appendStderr(_ d: Data) { lock.withLock { _stderr.append(d) } }
                     func markTimedOut() { lock.withLock { _timedOut = true } }
+                    var isTimedOut: Bool { lock.withLock { _timedOut } }
                     func tryResume() -> Bool {
                         lock.withLock {
                             guard !_resumed else { return false }
@@ -64,22 +61,8 @@ enum ProcessRunner {
                             return true
                         }
                     }
-                    func snapshot() -> (stdout: Data, stderr: Data, timedOut: Bool) {
-                        lock.withLock { (_stdout, _stderr, _timedOut) }
-                    }
                 }
-                let collector = OutputCollector()
-
-                outPipe.fileHandleForReading.readabilityHandler = { fh in
-                    let chunk = fh.availableData
-                    if chunk.isEmpty { fh.readabilityHandler = nil }
-                    else { collector.appendStdout(chunk) }
-                }
-                errPipe.fileHandleForReading.readabilityHandler = { fh in
-                    let chunk = fh.availableData
-                    if chunk.isEmpty { fh.readabilityHandler = nil }
-                    else { collector.appendStderr(chunk) }
-                }
+                let state = RunState()
 
                 let killItem = DispatchWorkItem {
                     if p.isRunning {
@@ -88,45 +71,16 @@ enum ProcessRunner {
                 }
                 let termItem = DispatchWorkItem {
                     if p.isRunning {
-                        collector.markTimedOut()
+                        state.markTimedOut()
                         p.terminate()
                         DispatchQueue.global().asyncAfter(deadline: .now() + killGrace, execute: killItem)
-                    }
-                }
-
-                p.terminationHandler = { proc in
-                    termItem.cancel()
-                    killItem.cancel()
-                    outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
-                    let snap = collector.snapshot()
-                    var outData = snap.stdout
-                    var errData = snap.stderr
-                    if !snap.timedOut {
-                        let tailOut = outPipe.fileHandleForReading.readDataToEndOfFile()
-                        let tailErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-                        outData.append(tailOut)
-                        errData.append(tailErr)
-                    } else {
-                        try? outPipe.fileHandleForReading.close()
-                        try? errPipe.fileHandleForReading.close()
-                    }
-                    if collector.tryResume() {
-                        cont.resume(returning: ProcessOutput(
-                            status: snap.timedOut ? -1 : proc.terminationStatus,
-                            stdout: String(decoding: outData, as: UTF8.self),
-                            stderr: String(decoding: errData, as: UTF8.self),
-                            timedOut: snap.timedOut
-                        ))
                     }
                 }
 
                 do {
                     try p.run()
                 } catch {
-                    outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
-                    if collector.tryResume() {
+                    if state.tryResume() {
                         cont.resume(returning: ProcessOutput(status: -1, stdout: "", stderr: error.localizedDescription))
                     }
                     return
@@ -139,6 +93,62 @@ enum ProcessRunner {
                         try? inPipe.fileHandleForWriting.write(contentsOf: stdinData)
                         try? inPipe.fileHandleForWriting.close()
                     }
+                }
+
+                // Drain stdout and stderr exclusively on two dedicated reader tasks (never mixing with readabilityHandler).
+                final class PipeBox: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var _data = Data()
+                    func set(_ d: Data) { lock.withLock { _data = d } }
+                    var data: Data { lock.withLock { _data } }
+                }
+                let outBox = PipeBox()
+                let errBox = PipeBox()
+                let readGroup = DispatchGroup()
+
+                readGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
+                    readGroup.leave()
+                }
+                readGroup.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    errBox.set(errPipe.fileHandleForReading.readDataToEndOfFile())
+                    readGroup.leave()
+                }
+
+                p.waitUntilExit()
+                termItem.cancel()
+                killItem.cancel()
+
+                if state.isTimedOut {
+                    // Do not hang on orphaned grandchildren holding inherited stdout/stderr pipes after SIGKILL.
+                    _ = readGroup.wait(timeout: .now() + 0.05)
+                    try? outPipe.fileHandleForReading.close()
+                    try? errPipe.fileHandleForReading.close()
+                    if state.tryResume() {
+                        cont.resume(returning: ProcessOutput(
+                            status: -1,
+                            stdout: String(decoding: outBox.data, as: UTF8.self),
+                            stderr: String(decoding: errBox.data, as: UTF8.self),
+                            timedOut: true
+                        ))
+                    }
+                    return
+                }
+
+                // Normal exit: wait cleanly for pipes to reach EOF (bounded grace protects against detached daemons).
+                if readGroup.wait(timeout: .now() + 2.0) == .timedOut {
+                    try? outPipe.fileHandleForReading.close()
+                    try? errPipe.fileHandleForReading.close()
+                }
+                if state.tryResume() {
+                    cont.resume(returning: ProcessOutput(
+                        status: p.terminationStatus,
+                        stdout: String(decoding: outBox.data, as: UTF8.self),
+                        stderr: String(decoding: errBox.data, as: UTF8.self),
+                        timedOut: false
+                    ))
                 }
             }
         }
@@ -198,6 +208,13 @@ enum TrustedBinaryLocator {
     static func validatedExecutable(at candidatePath: String, currentUID: uid_t = getuid()) -> String? {
         guard candidatePath.hasPrefix("/") else { return nil }
         guard let resolved = canonicalPath(candidatePath) else { return nil }
+
+        // If the candidate itself is a symlink, verify its owner is also trusted.
+        if candidatePath != resolved {
+            var linkStat = stat()
+            guard lstat(candidatePath, &linkStat) == 0,
+                  linkStat.st_uid == currentUID || linkStat.st_uid == 0 else { return nil }
+        }
 
         var st = stat()
         guard lstat(resolved, &st) == 0 else { return nil }
@@ -302,6 +319,7 @@ enum TrustedBinaryLocator {
     ) async throws -> RexVersionInfo {
         let out = await runner(executablePath, ["version", "--json"], nil, nil, nil, 5)
         guard out.status == 0 else {
+            if out.timedOut { throw VerificationError(message: "`rex version --json` timed out.") }
             let detail = out.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw VerificationError(message: detail.isEmpty ? "`rex version --json` failed (exit \(out.status))." : detail)
         }
@@ -334,6 +352,7 @@ enum TrustedBinaryLocator {
     ) async throws -> String {
         let out = await runner(executablePath, ["--version"], nil, nil, nil, 5)
         guard out.status == 0 else {
+            if out.timedOut { throw VerificationError(message: "`clove --version` timed out.") }
             let detail = out.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             throw VerificationError(message: detail.isEmpty ? "`clove --version` failed (exit \(out.status))." : detail)
         }

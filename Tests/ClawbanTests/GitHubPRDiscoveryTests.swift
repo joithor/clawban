@@ -12,9 +12,12 @@ final class GitHubPRDiscoveryTests: XCTestCase {
                        .init(owner: "sidpremkumar", name: "clawban"))
         XCTAssertEqual(GitHubPRDiscovery.parseGitHubRemote("git@github.com:vitalizecare/web-app.git"),
                        .init(owner: "vitalizecare", name: "web-app"))
+        XCTAssertEqual(GitHubPRDiscovery.parseGitHubRemote("ssh://git@github.com:22/vitalizecare/web-app.git"),
+                       .init(owner: "vitalizecare", name: "web-app"))
 
         // Crafted names failing PRQuery.safeName must be rejected.
         XCTAssertNil(GitHubPRDiscovery.parseGitHubRemote("https://github.com/evil/repo\"){mutation}.git"))
+        XCTAssertNil(GitHubPRDiscovery.parseGitHubRemote("ssh://evil.com/github.com:owner/repo.git"))
         XCTAssertNil(GitHubPRDiscovery.parseGitHubRemote("git@github.com:bad owner/repo.git"))
         XCTAssertNil(GitHubPRDiscovery.parseGitHubRemote("https://gitlab.com/owner/repo.git"))
         XCTAssertNil(GitHubPRDiscovery.parseGitHubRemote("https://github.com/owner/repo/extra"))
