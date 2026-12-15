@@ -143,11 +143,16 @@ final class RuntimeRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var runtimes: [AgentRuntimeKind: any AgentRuntime]
+    private let rexEnabledChecker: (@Sendable () -> Bool)?
 
-    init(runtimes: [any AgentRuntime] = [T3Runtime()]) {
+    init(
+        runtimes: [any AgentRuntime] = [T3Runtime()],
+        rexEnabledChecker: (@Sendable () -> Bool)? = nil
+    ) {
         var map: [AgentRuntimeKind: any AgentRuntime] = [:]
         for rt in runtimes { map[rt.kind] = rt }
         self.runtimes = map
+        self.rexEnabledChecker = rexEnabledChecker
     }
 
     func register(_ runtime: any AgentRuntime) {
@@ -155,7 +160,8 @@ final class RuntimeRegistry: @unchecked Sendable {
     }
 
     func runtime(for kind: AgentRuntimeKind) -> (any AgentRuntime)? {
-        lock.withLock { runtimes[kind] }
+        if kind == .rex, let check = rexEnabledChecker, !check() { return nil }
+        return lock.withLock { runtimes[kind] }
     }
 
     func runtime(for agent: CardAgent) -> (any AgentRuntime)? {

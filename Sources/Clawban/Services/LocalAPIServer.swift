@@ -90,12 +90,20 @@ final class ScopedTokenStore: @unchecked Sendable {
     }
 
     func reloadFromDisk() {
-        guard let data = try? Data(contentsOf: registryURL),
-              let decoded = try? JSONDecoder().decode([Record].self, from: data) else {
+        let fd = Darwin.open(registryURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0, st.st_size <= 4 * 1024 * 1024 else { return }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let data = handle.readDataToEndOfFile()
+        guard let decoded = try? JSONDecoder().decode([Record].self, from: data) else {
             return
         }
         lock.withLock {
-            records = Dictionary(uniqueKeysWithValues: decoded.map { ($0.agentID, $0) })
+            records = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
         }
     }
 
@@ -287,9 +295,10 @@ final class LocalAPIServer {
 
     func start() {
         guard listener == nil else { return }
-        // Rehydrate persistent scoped tokens and drop orphaned `.pending` entries left from any crashed launch.
+        // Rehydrate persistent scoped tokens, drop orphaned `.pending` entries, and prune stale >7d prompt files.
         tokenStore.reloadFromDisk()
         tokenStore.pruneOnStartup(liveBlockIDs: nil)
+        CLIModelCatalog.pruneStalePromptFiles()
         if !listen(on: preferredPort) { _ = listen(on: 0) }
     }
 

@@ -176,10 +176,48 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
                                             context: importedCardCtx)
         XCTAssertTrue(deniedCross.isError)
 
-        // Untracked Rex terminal block falls back to `.interactive`.
+        // Untracked Rex terminal block falls back to `.interactive` only when no T3 thread matches.
         let untracked = router.resolveCaller(ToolContext(rexBlockID: "block:01a2726e-b61e-7f43-9f7e-ffffffffffff"))
         XCTAssertEqual(untracked.role, .interactive)
         XCTAssertFalse(untracked.enforcesStrictAllowlist)
+
+        // REQ-11: Sibling split pane with different REX_BLOCK cannot reuse primary scoped token!
+        let cardCaller = AuthenticatedCaller(
+            role: .card,
+            boardID: b1.id,
+            cardID: c1.id,
+            agentID: "cb_33333333333333333333333333333333",
+            blockID: "block:01a2726e-b61e-7f43-9f7e-50d7a73c0003"
+        )
+        let siblingCtx = ToolContext(rexBlockID: "block:01a2726e-b61e-7f43-9f7e-999999999999",
+                                     authenticatedCaller: cardCaller)
+        let siblingDenied = await router.call(name: "clawban_get_board",
+                                              arguments: ["board": b1.id.uuidString],
+                                              context: siblingCtx)
+        XCTAssertTrue(siblingDenied.isError)
+        XCTAssertTrue(siblingDenied.text.contains("REX_BLOCK"))
+
+        // T3 minion passing an untracked REX_BLOCK must NOT escalate to `.interactive`.
+        let t3Store = AppStore(fileURL: tempDir.appendingPathComponent("t3-store.json"))
+        let t3Board = t3Store.addBoard(Board(name: "T3Board", columns: Board.projectColumns()))
+        t3Store.setMinion(MateLink(threadID: "t3-minion-1"), for: t3Board.id)
+        let t3Router = ToolRouter(store: t3Store, linear: nil, agents: nil)
+        let spoofedCtx = ToolContext(t3ThreadID: "t3-minion-1",
+                                     rexBlockID: "block:01a2726e-b61e-7f43-9f7e-ffffffffffff")
+        XCTAssertEqual(t3Router.resolveCaller(spoofedCtx).role, .minion)
+        let delAttempt = await t3Router.call(name: "clawban_delete_board",
+                                             arguments: ["board": "T3Board", "confirm_name": "T3Board"],
+                                             context: spoofedCtx)
+        XCTAssertTrue(delAttempt.isError)
+
+        // D1 zero-spawn gate: `create_board(runtime: "rex")` and `import_rex_session` refuse when Rex is disabled.
+        router.isRexEnabled = { false }
+        let disabledCreate = await router.call(name: "clawban_create_board",
+                                               arguments: ["name": "R", "kind": "personal", "runtime": "rex", "repo": "/tmp/alpha"])
+        XCTAssertTrue(disabledCreate.isError)
+        let disabledImport = await router.call(name: "clawban_import_rex_session",
+                                               arguments: ["session_id": "session:01a2726e-b61e-7e66-9b31-597c4e9d9d77"])
+        XCTAssertTrue(disabledImport.isError)
     }
 
     func testRexUnsupportedDeliverNowAndUnsettleReturnStructuredErrors() async throws {

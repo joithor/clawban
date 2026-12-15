@@ -132,8 +132,9 @@ enum BoardIcons {
         // ::/128 (unspecified) and ::1/128 (loopback)
         let first15Zero = b[0..<15].allSatisfy { $0 == 0 }
         if first15Zero && (b[15] == 0 || b[15] == 1) { return false }
-        // ::ffff:0:0/96 (IPv4-mapped) — blocked unconditionally
+        // ::ffff:0:0/96 (IPv4-mapped) and ::ffff:0:0:0/96 (IPv4-translated) — blocked unconditionally
         if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF { return false }
+        if b[0..<8].allSatisfy({ $0 == 0 }) && b[8] == 0xFF && b[9] == 0xFF && b[10] == 0 && b[11] == 0 { return false }
         // ::/96 (deprecated IPv4-compatible)
         if b[0..<12].allSatisfy({ $0 == 0 }) { return false }
         // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64)
@@ -143,8 +144,11 @@ enum BoardIcons {
         }
         // 100::/64 (discard)
         if b[0] == 0x01 && b[1] == 0x00 && b[2..<8].allSatisfy({ $0 == 0 }) { return false }
-        // 2001:db8::/32 (documentation)
+        // 2001::/32 (Teredo) and 2001:db8::/32 (documentation)
+        if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00 { return false }
         if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8 { return false }
+        // 2002::/16 (6to4 embedding IPv4)
+        if b[0] == 0x20 && b[1] == 0x02 { return false }
         // fc00::/7 (unique local)
         if (b[0] & 0xFE) == 0xFC { return false }
         // fe80::/10 (link-local) and fec0::/10 (site-local)
@@ -241,13 +245,28 @@ enum BoardIcons {
                 headers[k] = v
             }
         }
-        if let clRaw = headers["content-length"], let cl = Int(clRaw), cl > maxBytes {
-            throw Failure("The image is over 5 MB.")
+        let isChunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
+        var expectedLength: Int?
+        if let clRaw = headers["content-length"] {
+            guard !clRaw.isEmpty, clRaw.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+                  let cl = Int(clRaw), cl >= 0 else {
+                throw Failure("Malformed Content-Length header while downloading the image.")
+            }
+            guard cl <= maxBytes else {
+                throw Failure("The image is over 5 MB.")
+            }
+            expectedLength = cl
         }
 
         let rawBody = Data(raw[range.upperBound...])
-        if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
+        if isChunked {
             return try decodeChunked(rawBody, maxBytes: maxBytes)
+        }
+        if let cl = expectedLength {
+            guard rawBody.count >= cl else {
+                throw Failure("Truncated HTTP body while downloading the image.")
+            }
+            return Data(rawBody.prefix(cl))
         }
         guard rawBody.count <= maxBytes else {
             throw Failure("The image is over 5 MB.")
@@ -259,6 +278,7 @@ enum BoardIcons {
         var out = Data()
         var idx = data.startIndex
         let crlf = Data("\r\n".utf8)
+        var sawTerminator = false
         while idx < data.endIndex {
             guard let lineEnd = data.range(of: crlf, in: idx..<data.endIndex) else {
                 throw Failure("Malformed chunked HTTP body.")
@@ -266,22 +286,31 @@ enum BoardIcons {
             let sizeStr = String(decoding: data[idx..<lineEnd.lowerBound], as: UTF8.self)
                 .split(separator: ";").first.map(String.init)?
                 .trimmingCharacters(in: .whitespaces) ?? ""
-            guard let chunkLen = Int(sizeStr, radix: 16), chunkLen >= 0 else {
+            guard !sizeStr.isEmpty, sizeStr.count <= 8,
+                  let chunkLen = Int(sizeStr, radix: 16), chunkLen >= 0 else {
                 throw Failure("Malformed chunk size in HTTP body.")
             }
             idx = lineEnd.upperBound
-            if chunkLen == 0 { break }
-            guard out.count + chunkLen <= maxBytes else {
+            if chunkLen == 0 {
+                sawTerminator = true
+                break
+            }
+            // Overflow-safe bounds checks against remaining output budget and input bytes.
+            guard chunkLen <= maxBytes - out.count else {
                 throw Failure("The image is over 5 MB.")
             }
-            guard idx + chunkLen <= data.endIndex else {
+            guard chunkLen <= data.endIndex - idx else {
                 throw Failure("Truncated chunked HTTP body.")
             }
             out.append(data[idx..<(idx + chunkLen)])
             idx += chunkLen
-            if idx + 2 <= data.endIndex && data[idx..<(idx + 2)] == crlf {
-                idx += 2
+            guard data.endIndex - idx >= 2, data[idx..<(idx + 2)] == crlf else {
+                throw Failure("Malformed chunk delimiter in HTTP body.")
             }
+            idx += 2
+        }
+        guard sawTerminator else {
+            throw Failure("Truncated chunked HTTP body (missing 0 terminator).")
         }
         return out
     }
@@ -317,13 +346,20 @@ enum BoardIcons {
 
     private static func fetchDirectHTTPS(host: String, ip: String, target: String) async throws -> Data {
         let tlsOptions = NWProtocolTLS.Options()
-        sec_protocol_options_set_tls_server_name(tlsOptions.securityProtocolOptions, host)
+        // Per RFC 6066, skip TLS SNI for literal IP addresses; set SNI for DNS hostnames.
+        var v4 = in_addr()
+        var v6 = in6_addr()
+        let isIPLiteral = inet_pton(AF_INET, host, &v4) == 1 || inet_pton(AF_INET6, host, &v6) == 1
+        if !isIPLiteral {
+            sec_protocol_options_set_tls_server_name(tlsOptions.securityProtocolOptions, host)
+        }
         let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
         params.preferNoProxies = true
         let conn = NWConnection(host: NWEndpoint.Host(ip), port: NWEndpoint.Port(rawValue: 443)!, using: params)
 
+        let hostHeader = host.contains(":") ? "[\(host)]" : host
         let requestString = "GET \(target) HTTP/1.1\r\n"
-            + "Host: \(host)\r\n"
+            + "Host: \(hostHeader)\r\n"
             + "Accept: image/png,image/jpeg,image/gif,image/webp,image/*;q=0.8\r\n"
             + "User-Agent: Clawban\r\n"
             + "Connection: close\r\n\r\n"
@@ -366,11 +402,7 @@ enum BoardIcons {
                     if isComplete {
                         finish(.success(state.buffer))
                     } else if let error {
-                        if !state.buffer.isEmpty {
-                            finish(.success(state.buffer))
-                        } else {
-                            finish(.failure(Failure("Downloading the image failed: \(error.localizedDescription)")))
-                        }
+                        finish(.failure(Failure("Downloading the image failed: \(error.localizedDescription)")))
                     } else {
                         receiveNext()
                     }

@@ -158,6 +158,20 @@ final class RexClient: @unchecked Sendable {
         isValidSessionID(id) || isValidWindowID(id) || isValidBlockID(id)
     }
 
+    /// Validates a session/window label passed before options to `rex new` / `rex window new`:
+    /// non-empty, cannot start with `-` (prevents CLI flag injection), and contains no C0/C1/DEL/NUL chars.
+    static func isSafeLabel(_ label: String) -> Bool {
+        guard !label.isEmpty, !label.hasPrefix("-") else { return false }
+        return label.unicodeScalars.allSatisfy { s in
+            let v = s.value
+            return v >= 0x20 && v != 0x7F && !(v >= 0x80 && v <= 0x9F)
+        }
+    }
+
+    static func isSafeAbsolutePath(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.utf8.contains(0)
+    }
+
     private static func isValidTypedID(_ id: String, prefix: String) -> Bool {
         guard id.hasPrefix(prefix) else { return false }
         let suffix = id.dropFirst(prefix.count)
@@ -349,10 +363,15 @@ final class RexClient: @unchecked Sendable {
             throw ClientError.malformedJSON("block call process did not return JSON object")
         }
         let exitCode: Int32?
-        if let code = obj["last_exit"] as? Int {
-            exitCode = Int32(code)
-        } else if let exitDict = obj["last_exit"] as? [String: Any], let code = exitDict["code"] as? Int {
-            exitCode = Int32(code)
+        if let rawExit = obj["last_exit"], !(rawExit is NSNull) {
+            if let code = rawExit as? Int {
+                exitCode = Int32(clamping: code)
+            } else if let exitDict = rawExit as? [String: Any], let code = exitDict["code"] as? Int {
+                exitCode = Int32(clamping: code)
+            } else {
+                // Non-null `last_exit` without numeric `code` (e.g. signal termination) still means exited.
+                exitCode = -1
+            }
         } else {
             exitCode = nil
         }
@@ -385,7 +404,16 @@ final class RexClient: @unchecked Sendable {
         env: [String: String],
         command: [String]
     ) async throws -> CreatedWindow {
-        guard !command.isEmpty, command[0].hasPrefix("/") else {
+        guard Self.isSafeLabel(label) else {
+            throw ClientError.commandFailed("Invalid Rex session label \"\(label)\".")
+        }
+        guard Self.isSafeLabel(windowLabel) else {
+            throw ClientError.commandFailed("Invalid Rex window label \"\(windowLabel)\".")
+        }
+        guard Self.isSafeAbsolutePath(cwd) else {
+            throw ClientError.commandFailed("Rex working directory must be an absolute path without NUL bytes.")
+        }
+        guard !command.isEmpty, Self.isSafeAbsolutePath(command[0]) else {
             throw ClientError.commandFailed("Command executable must be an absolute path.")
         }
         let envFlags = try buildEnvFlags(env)
@@ -406,7 +434,13 @@ final class RexClient: @unchecked Sendable {
         focus: Bool = false
     ) async throws -> CreatedWindow {
         guard Self.isValidSessionID(sessionID) else { throw ClientError.invalidRexID(sessionID) }
-        guard !command.isEmpty, command[0].hasPrefix("/") else {
+        guard Self.isSafeLabel(label) else {
+            throw ClientError.commandFailed("Invalid Rex window label \"\(label)\".")
+        }
+        guard Self.isSafeAbsolutePath(cwd) else {
+            throw ClientError.commandFailed("Rex working directory must be an absolute path without NUL bytes.")
+        }
+        guard !command.isEmpty, Self.isSafeAbsolutePath(command[0]) else {
             throw ClientError.commandFailed("Command executable must be an absolute path.")
         }
         let envFlags = try buildEnvFlags(env)

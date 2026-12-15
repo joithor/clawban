@@ -1565,8 +1565,9 @@ final class AgentMonitor {
                     continue
                 }
                 let toMate = board.mate?.threadID == watch.threadID
+                let isRexWatcher = rexCoordinator(for: watch.threadID) != nil
                 var lull = true
-                if toMate {
+                if toMate && !isRexWatcher {
                     if let cached = lullCache[watch.threadID] { lull = cached } else {
                         let thread = watch.threadID
                         let run = await Task.detached { read(thread) }.value
@@ -1579,20 +1580,41 @@ final class AgentMonitor {
                                                          PRWatches.line(watch, title: d.title, changes: changes, now: snap)))
             }
         }
-        guard !due.isEmpty, canMessageThreads() else { return }
+        guard !due.isEmpty else { return }
         let send = sendToThread
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         for (thread, items) in due.sorted(by: { $0.key < $1.key }) {
             let keys = items.map { thread + "|" + $0.watch.url }
             watchSending.formUnion(keys)
             let toMate = store.boards.contains { $0.mate?.threadID == thread }
             let message = PRWatches.message(lines: items.map(\.line), toMate: toMate, anyFinal: items.contains { $0.snapshot.isFinal })
             let ok: Bool
-            do {
-                try await send(thread, message)
-                ok = true
-            } catch {
-                Self.log.error("Couldn't tell \(thread, privacy: .public) about watched PRs: \(error.localizedDescription, privacy: .public)")
-                ok = false
+            if let rexLink = rexCoordinator(for: thread) {
+                if let rexRuntime {
+                    let nonce = PromptFraming.randomNonce()
+                    let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
+                    do {
+                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                        ok = true
+                    } catch {
+                        Self.log.error("Deferred/blocked Rex watched-PR update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        ok = false
+                    }
+                } else {
+                    ok = false
+                }
+            } else {
+                guard canMessageThreads() else {
+                    watchSending.subtract(keys)
+                    continue
+                }
+                do {
+                    try await send(thread, message)
+                    ok = true
+                } catch {
+                    Self.log.error("Couldn't tell \(thread, privacy: .public) about watched PRs: \(error.localizedDescription, privacy: .public)")
+                    ok = false
+                }
             }
             watchSending.subtract(keys)
             for (item, key) in zip(items, keys) {

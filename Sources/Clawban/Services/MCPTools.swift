@@ -111,6 +111,8 @@ final class ToolRouter {
     var rexInspectSession: ((_ sessionID: String) async throws -> RexClient.SessionInspection)?
     /// Audit log for denied authorization attempts.
     var auditLog: RexAuditLog = .shared
+    /// Whether Rex runtime is enabled for MCP operations (`D1` zero-spawn gate); replaced in tests.
+    var isRexEnabled: () -> Bool = { RuntimeRegistry.rexEnabled() }
 
     static let cardAllowedTools: Set<String> = [
         "clawban_get_board",
@@ -219,8 +221,7 @@ final class ToolRouter {
                                       agentID: card.agent?.rex?.agentID, blockID: rexBlock,
                                       enforcesStrictAllowlist: true)
             }
-            return ResolvedCaller(role: .interactive, boardID: nil, cardID: nil,
-                                  agentID: nil, blockID: rexBlock, enforcesStrictAllowlist: false)
+            // Untracked REX_BLOCK must NOT bypass T3 caller resolution (fall through to `t3ThreadID` below).
         }
         if let thread = context.t3ThreadID {
             if let board = store.data.boards.first(where: { $0.minion?.threadID == thread }) {
@@ -237,16 +238,27 @@ final class ToolRouter {
             }
         }
         return ResolvedCaller(role: .interactive, boardID: nil, cardID: nil,
-                              agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
+                              agentID: nil, blockID: context.rexBlockID, enforcesStrictAllowlist: false)
     }
 
-    private func authorize(tool: String, caller: ResolvedCaller) throws {
-        // `clawban_delete_board` is strictly interactive-only across all runtimes.
-        if tool == "clawban_delete_board", caller.role != .interactive {
+    private func authorize(tool: String, caller: ResolvedCaller, context: ToolContext) throws {
+        // REQ-11: When a scoped token is bound to a specific Rex blockID, reject sibling split panes presenting a different REX_BLOCK.
+        if let auth = context.authenticatedCaller,
+           let expectedBlock = auth.blockID,
+           let presentedBlock = context.rexBlockID,
+           presentedBlock != expectedBlock {
+            auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
+                            cardID: caller.cardID, agentID: caller.agentID, blockID: presentedBlock,
+                            tool: tool, reason: "rex_block_mismatch")
+            throw ToolError("Access denied: REX_BLOCK (\(presentedBlock)) does not match this token's bound block.")
+        }
+        // Interactive-only tools across all runtimes.
+        if (tool == "clawban_delete_board" || tool == "clawban_import_rex_session" || tool == "clawban_set_mate"),
+           caller.role != .interactive {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                             cardID: caller.cardID, agentID: caller.agentID, blockID: caller.blockID,
                             tool: tool, reason: "interactive_only")
-            throw ToolError("`clawban_delete_board` is restricted to interactive callers.")
+            throw ToolError("`\(tool)` is restricted to interactive callers.")
         }
         guard caller.enforcesStrictAllowlist else { return }
         let allowed: Bool
@@ -316,7 +328,7 @@ final class ToolRouter {
         let (name, arguments) = Self.renamedFromMaster(name, arguments)
         let caller = resolveCaller(context)
         do {
-            try authorize(tool: name, caller: caller)
+            try authorize(tool: name, caller: caller, context: context)
             switch name {
             case "clawban_list_boards": return listBoards()
             case "clawban_get_board": return try getBoard(arguments, caller: caller)
@@ -335,7 +347,7 @@ final class ToolRouter {
             case "clawban_start_agent": return try await startAgent(arguments, caller: caller)
             case "clawban_board_status": return try boardStatus(arguments, context: context, caller: caller)
             case "clawban_show_board": return try showBoard(arguments, context: context, caller: caller)
-            case "clawban_set_mate": return try setMate(arguments, context: context)
+            case "clawban_set_mate": return try await setMate(arguments, context: context)
             case "clawban_open": return try open(arguments, caller: caller)
             case "clawban_create_due_today_board": return try await createDueTodayBoard(arguments)
             case "clawban_notify_user": return try notifyUser(arguments, context: context, caller: caller)
@@ -570,12 +582,12 @@ final class ToolRouter {
                  + "`html_render`. A snapshot: call it again for a fresh one. To read the board yourself, use clawban_board_status.",
                  ["board": boardArg]),
             tool("clawban_set_mate",
-                 "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
-                 + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
-                 + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
-                 + "clawban_send_to_agent (never to answer an agent's question to the user) and read more with "
-                 + "clawban_read_agent.",
-                 ["board": boardArg, "thread_id": str("T3 thread id. Omit to use the calling thread."),
+                 "Set (or clear) the thread/pane that coordinates a board. Without thread_id on T3, the calling thread is used; "
+                 + "on Rex boards, spawns a Rex mate pane (optional cli and model). Interactive callers only.",
+                 ["board": boardArg,
+                  "thread_id": str("T3 thread id. Omit to use the calling thread."),
+                  "cli": enumStr(["claude", "codex", "agy"], "For Rex boards: CLI provider override."),
+                  "model": str("For Rex boards: optional allowlisted model slug."),
                   "clear": ["type": "boolean", "description": "Remove the board's mate instead."]],
                  required: ["board"]),
             tool("clawban_open",
@@ -831,7 +843,7 @@ final class ToolRouter {
 
     // MARK: Lookup
 
-    func resolveBoard(_ value: Any?) throws -> Board {
+    func resolveBoard(_ value: Any?, caller: ResolvedCaller? = nil) throws -> Board {
         guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
         }
@@ -842,12 +854,20 @@ final class ToolRouter {
             }
         }
         if let id = UUID(uuidString: raw), let b = store.board(id) { return b }
-        let boards = store.boards
+        let boards: [Board]
+        if let caller, caller.enforcesStrictAllowlist, let bid = caller.boardID {
+            boards = store.boards.filter { $0.id == bid }
+        } else {
+            boards = store.boards
+        }
         let exact = boards.filter { $0.name.compare(raw, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
         if exact.count == 1 { return exact[0] }
         if exact.count > 1 { throw ToolError("Several boards are named \"\(raw)\". Use the board id: \(exact.map(\.id.uuidString).joined(separator: ", "))") }
         let partial = boards.filter { $0.name.localizedCaseInsensitiveContains(raw) }
         if partial.count == 1 { return partial[0] }
+        if caller?.enforcesStrictAllowlist == true {
+            throw ToolError("Access denied or board \"\(raw)\" not found in caller's scope.")
+        }
         let names = boards.map { "\"\($0.name)\"" }.joined(separator: ", ")
         if partial.count > 1 { throw ToolError("\"\(raw)\" matches several boards: \(partial.map { "\"\($0.name)\"" }.joined(separator: ", ")). Be more specific.") }
         throw ToolError("No board \"\(raw)\". Boards: \(names.isEmpty ? "none" : names).")
@@ -1098,11 +1118,11 @@ final class ToolRouter {
     private func getBoard(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
         let b: Board
         if args["board"] != nil {
-            b = try resolveBoard(args["board"])
+            b = try resolveBoard(args["board"], caller: caller)
         } else if let bid = caller.boardID, let own = store.board(bid) {
             b = own
         } else {
-            b = try resolveBoard(args["board"])
+            b = try resolveBoard(args["board"], caller: caller)
         }
         try enforceBoardScope(b, caller: caller, tool: "clawban_get_board")
         var info = boardInfo(b)
@@ -1240,6 +1260,9 @@ final class ToolRouter {
         var t3: T3Link?
         var rex: RexWorkspaceLink?
         if isRex {
+            guard isRexEnabled() else {
+                throw ToolError("Rex runtime is not enabled. Enable Rex Runtime in Clawban Settings first.")
+            }
             guard let rawRepo = Self.nonEmpty(args["repo"]) else {
                 throw ToolError("`runtime: \"rex\"` requires `repo` (a registered local repository; see clawban_list_repos).")
             }
@@ -1328,11 +1351,19 @@ final class ToolRouter {
             }
         }
         if startMateFlag {
-            let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
-            let started = try await starter(board.id)
-            notes.append("Started mate (\(started.mate.threadID)).")
-            if let err = started.minionError {
-                notes.append("Minion didn't start: \(err.localizedDescription)")
+            if board.effectiveRuntime == .rex {
+                let started = try await startRexCoordinators(boardID: board.id)
+                notes.append("Started Rex mate (\(started.mate.threadID)).")
+                if let err = started.minionError {
+                    notes.append("Minion didn't start: \(err.localizedDescription)")
+                }
+            } else {
+                let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
+                let started = try await starter(board.id)
+                notes.append("Started mate (\(started.mate.threadID)).")
+                if let err = started.minionError {
+                    notes.append("Minion didn't start: \(err.localizedDescription)")
+                }
             }
         } else if makeMate {
             notes.append(mateID == nil
@@ -1346,7 +1377,7 @@ final class ToolRouter {
     }
 
     private func updateBoard(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
-        var b = try resolveBoard(args["board"])
+        var b = try resolveBoard(args["board"], caller: caller)
         try enforceBoardScope(b, caller: caller, tool: "clawban_update_board")
         var changed: [String] = []
         if let raw = args["name"] as? String {
@@ -1406,8 +1437,51 @@ final class ToolRouter {
                       boardInfo(now))
     }
 
+    private func startRexCoordinators(boardID: UUID) async throws -> (mate: MateLink, minionError: Error?) {
+        guard isRexEnabled(), let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime else {
+            throw ToolError("Rex runtime is not enabled.")
+        }
+        guard let board = store.board(boardID), board.rex != nil else {
+            throw ToolError("Board has no Rex workspace configured.")
+        }
+        var minionError: Error?
+        if board.minion == nil {
+            do {
+                let minion = try await rexRT.startCoordinator(
+                    role: .minion,
+                    board: board,
+                    prompt: MateSession.prompt(for: board, role: .minion)
+                )
+                store.setMinion(minion, for: boardID)
+            } catch {
+                minionError = error
+            }
+        }
+        let refreshed = store.board(boardID) ?? board
+        let mateRole: MateSession.Role = refreshed.minion == nil ? .mate : .mateWithMinion
+        let mate = try await rexRT.startCoordinator(
+            role: .mate,
+            board: refreshed,
+            prompt: MateSession.prompt(for: refreshed, role: mateRole)
+        )
+        store.setMate(mate, for: boardID)
+        return (mate, minionError)
+    }
+
     private func startMate(_ args: [String: Any]) async throws -> ToolResult {
         let b = try resolveBoard(args["board"])
+        if b.effectiveRuntime == .rex {
+            if let mate = b.mate, let minion = b.minion {
+                return result("Board \"\(b.name)\" already has a mate (\(mate.threadID)) and minion (\(minion.threadID)). "
+                              + DeepLink.mate(b.id).markdown, boardInfo(b))
+            }
+            let started = try await startRexCoordinators(boardID: b.id)
+            let now = store.board(b.id) ?? b
+            var msg = "Started Rex mate (\(started.mate.threadID)) on \"\(now.name)\"."
+            if let m = now.minion { msg += " Minion: \(m.threadID)." }
+            if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
+            return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
+        }
         guard b.t3 != nil else {
             throw ToolError("Board \"\(b.name)\" has no T3 project. Link one with clawban_update_board (t3_project) first.")
         }
@@ -1489,7 +1563,7 @@ final class ToolRouter {
         }
         let board: Board
         if args["board"] != nil {
-            board = try resolveBoard(args["board"])
+            board = try resolveBoard(args["board"], caller: caller)
         } else if let bid = caller.boardID, let b = store.board(bid) {
             board = b
         } else if let b = store.board(store.selectedBoardID) {
@@ -1585,6 +1659,9 @@ final class ToolRouter {
     }
 
     private func importRexSession(_ args: [String: Any]) async throws -> ToolResult {
+        guard isRexEnabled() else {
+            throw ToolError("Rex runtime is not enabled. Enable Rex Runtime in Clawban Settings first.")
+        }
         guard let sessionID = Self.nonEmpty(args["session_id"]), RexClient.isValidSessionID(sessionID) else {
             throw ToolError("Missing or invalid `session_id` (expected session:<hex>).")
         }
@@ -1680,7 +1757,7 @@ final class ToolRouter {
     }
 
     private func addCards(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
-        let board = try resolveBoard(args["board"])
+        let board = try resolveBoard(args["board"], caller: caller)
         try enforceBoardScope(board, caller: caller, tool: "clawban_add_cards")
         guard let specs = args["cards"] as? [[String: Any]], !specs.isEmpty else {
             throw ToolError("`cards` must be a non-empty array of {title, notes?, priority?, column?, labels?, due_date?}.")
@@ -1738,9 +1815,23 @@ final class ToolRouter {
                         + "Leave it alone and tell the user if it needs attention. \(DeepLink.card(card.id).markdown)")
     }
 
+    private func scopedBoardForCardLookup(_ args: [String: Any], caller: ResolvedCaller, tool: String) throws -> Board? {
+        if let rawBoard = args["board"] as? String {
+            let b = try resolveBoard(rawBoard, caller: caller)
+            try enforceBoardScope(b, caller: caller, tool: tool)
+            return b
+        }
+        if caller.enforcesStrictAllowlist, let bid = caller.boardID {
+            guard let own = store.board(bid) else {
+                throw ToolError("Caller's board no longer exists.")
+            }
+            return own
+        }
+        return nil
+    }
+
     private func updateCard(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
-        let scope = try (args["board"] as? String).map { try resolveBoard($0) }
-        if let scope { try enforceBoardScope(scope, caller: caller, tool: "clawban_update_card") }
+        let scope = try scopedBoardForCardLookup(args, caller: caller, tool: "clawban_update_card")
         var card = try resolveCard(args["card"], board: scope)
         try enforceCardScope(card, caller: caller, tool: "clawban_update_card")
         if caller.role == .card && caller.enforcesStrictAllowlist && args["auto_move"] != nil {
@@ -1820,8 +1911,7 @@ final class ToolRouter {
     }
 
     private func startAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
-        let scope = try (args["board"] as? String).map { try resolveBoard($0) }
-        if let scope { try enforceBoardScope(scope, caller: caller, tool: "clawban_start_agent") }
+        let scope = try scopedBoardForCardLookup(args, caller: caller, tool: "clawban_start_agent")
         var card = try resolveCard(args["card"], board: scope)
         try enforceCardScope(card, caller: caller, tool: "clawban_start_agent")
         try refuseHandsOff(card, tool: "clawban_start_agent")
@@ -1907,11 +1997,11 @@ final class ToolRouter {
         let resolved = caller ?? resolveCaller(context)
         let b: Board
         if args["board"] != nil {
-            b = try resolveBoard(args["board"])
+            b = try resolveBoard(args["board"], caller: resolved)
         } else if let bid = resolved.boardID, let own = store.board(bid) {
             b = own
         } else {
-            b = try resolveBoard(args["board"])
+            b = try resolveBoard(args["board"], caller: resolved)
         }
         try enforceBoardScope(b, caller: resolved, tool: "clawban_board_status")
         let allCards = store.cards(in: b.id)
@@ -2018,11 +2108,36 @@ final class ToolRouter {
         return ""
     }
 
-    private func setMate(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+    private func setMate(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
         let b = try resolveBoard(args["board"])
         if args["clear"] as? Bool == true {
+            if let oldMate = b.mate, oldMate.effectiveRuntime == .rex,
+               let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime {
+                rexRT.revokeCoordinator(oldMate)
+            }
             store.setMate(nil, for: b.id)
             return result("Removed the mate from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        }
+        if b.effectiveRuntime == .rex {
+            guard isRexEnabled(), let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime else {
+                throw ToolError("Rex runtime is not enabled. Enable Rex Runtime in Clawban Settings first.")
+            }
+            let cli = try Self.parseRexCLI(args["cli"])
+            let model = try Self.parseRexModel(args["model"])
+            let role: MateSession.Role = b.minion == nil ? .mate : .mateWithMinion
+            let mate = try await rexRT.startCoordinator(
+                role: .mate,
+                board: b,
+                prompt: MateSession.prompt(for: b, role: role),
+                cli: cli,
+                model: model
+            )
+            if let oldMate = b.mate, oldMate.effectiveRuntime == .rex {
+                rexRT.revokeCoordinator(oldMate)
+            }
+            store.setMate(mate, for: b.id)
+            return result("Started Rex mate (\(mate.threadID)) for \"\(b.name)\". \(DeepLink.mate(b.id).markdown)",
+                          boardInfo(store.board(b.id) ?? b))
         }
         let given = (args["thread_id"] as? String)?.trimmingCharacters(in: .whitespaces)
         guard let id = (given?.isEmpty == false ? given : nil) ?? context.t3ThreadID else {
@@ -2043,6 +2158,16 @@ final class ToolRouter {
         let cards = store.cards(in: b.id)
         if let busy = cards.first(where: { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }) {
             throw ToolError("An agent is still working on \"\(busy.title)\". Stop it before deleting the board.")
+        }
+        // Revoke scoped tokens and delete prompt files for any Rex agents/coordinators on this board.
+        if let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime {
+            if let mate = b.mate { rexRT.revokeCoordinator(mate) }
+            if let minion = b.minion { rexRT.revokeCoordinator(minion) }
+            for card in cards {
+                if let agent = card.agent, agent.effectiveRuntime == .rex {
+                    rexRT.detachCleanup(agent: agent)
+                }
+            }
         }
         store.deleteBoard(b.id)
         return ToolResult(text: "Deleted board \"\(b.name)\" and its \(cards.count) card(s).",
@@ -2089,7 +2214,7 @@ final class ToolRouter {
     }
 
     private func setBoardIcon(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
-        let b = try resolveBoard(args["board"] ?? args["board_id"])
+        let b = try resolveBoard(args["board"] ?? args["board_id"], caller: caller)
         try enforceBoardScope(b, caller: caller, tool: "clawban_set_board_icon")
         let emoji = Self.nonEmpty(args["emoji"])
         let url = Self.nonEmpty(args["image_url"])
@@ -2139,7 +2264,7 @@ final class ToolRouter {
     }
 
     private func setPRLabels(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
-        let b = try resolveBoard(args["board"])
+        let b = try resolveBoard(args["board"], caller: caller)
         try enforceBoardScope(b, caller: caller, tool: "clawban_set_pr_labels")
         guard let labels = try Self.labels(args["labels"]) else {
             throw ToolError("Missing `labels`. Pass an array of label names, or [] to turn labelling off.")
@@ -2158,14 +2283,17 @@ final class ToolRouter {
     private func callerBoard(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller? = nil, tool: String = "") throws -> Board {
         let resolved = caller ?? resolveCaller(context)
         if let named = args["board"] as? String, !named.trimmingCharacters(in: .whitespaces).isEmpty {
-            let b = try resolveBoard(named)
+            let b = try resolveBoard(named, caller: resolved)
             try enforceBoardScope(b, caller: resolved, tool: tool)
             return b
         }
-        if let bid = resolved.boardID, let b = store.board(bid) {
+        if let bid = resolved.boardID {
+            guard let b = store.board(bid) else {
+                throw ToolError("Caller's board no longer exists.")
+            }
             return b
         }
-        if let thread = context.t3ThreadID {
+        if !resolved.enforcesStrictAllowlist, let thread = context.t3ThreadID {
             if let card = store.data.cards.first(where: { $0.agent?.threadID == thread }), let b = store.board(card.boardID) { return b }
             if let b = store.boards.first(where: { $0.isCoordinator(thread) }) { return b }
         }
@@ -2376,8 +2504,7 @@ final class ToolRouter {
 
     /// The card named by `card` (optionally within `board`) and its agent, or an error if it has none.
     private func agentCard(_ args: [String: Any], tool: String, caller: ResolvedCaller) throws -> (Card, CardAgent) {
-        let scope = try (args["board"] as? String).map { try resolveBoard($0) }
-        if let scope { try enforceBoardScope(scope, caller: caller, tool: tool) }
+        let scope = try scopedBoardForCardLookup(args, caller: caller, tool: tool)
         let card = try resolveCard(args["card"], board: scope)
         try enforceCardScope(card, caller: caller, tool: tool)
         try refuseHandsOff(card, tool: tool)
@@ -2473,7 +2600,7 @@ final class ToolRouter {
             throw ToolError("\"\(b.name)\" has no minion: clawban_tell_mate is for a board's minion.")
         }
         let isBoardMinion = (caller.role == .minion && caller.boardID == b.id)
-            || (context.t3ThreadID != nil && context.t3ThreadID == minion.threadID)
+            || (!caller.enforcesStrictAllowlist && context.t3ThreadID != nil && context.t3ThreadID == minion.threadID)
         guard isBoardMinion else {
             throw ToolError("clawban_tell_mate is for the board's minion; the mate talks with the user directly.")
         }
@@ -2550,8 +2677,8 @@ final class ToolRouter {
         }
         // Distinguish minion via authenticated `caller.role` (never only `t3ThreadID`), so a Rex minion
         // can ONLY withdraw its own items and can NEVER approve as `by: .user` / `by: .mate` or `hold`.
-        if caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID) {
-            if (args["hold"] as? Bool) == true || (args["by"] as? String) == "user" || (args["by"] as? String) == "mate" {
+        if caller.role == .minion || (!caller.enforcesStrictAllowlist && context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID) {
+            if (args["hold"] as? Bool) == true || (args["by"] != nil && !(args["by"] is NSNull)) {
                 auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                                 agentID: caller.agentID, blockID: caller.blockID,
                                 tool: "clawban_inbox_resolve", reason: "minion_cannot_approve_or_hold")
@@ -2886,10 +3013,11 @@ final class ToolRouter {
         }
         var board: Board?
         if let name = args["board"] as? String, !name.isEmpty {
-            board = try resolveBoard(name)
+            board = try resolveBoard(name, caller: caller)
             if let b = board { try enforceBoardScope(b, caller: caller, tool: "clawban_notify_user") }
         }
-        let card = args["card"] == nil ? nil : try resolveCard(args["card"], board: board)
+        let cardScope: Board? = board ?? (caller.enforcesStrictAllowlist ? caller.boardID.flatMap { store.board($0) } : nil)
+        let card = args["card"] == nil ? nil : try resolveCard(args["card"], board: cardScope)
         if let card { try enforceCardScope(card, caller: caller, tool: "clawban_notify_user") }
         if board == nil, let card { board = store.board(card.boardID) }
         if board == nil, let bid = caller.boardID { board = store.board(bid) }
@@ -2921,13 +3049,12 @@ final class ToolRouter {
     private func open(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
         let link: DeepLink
         if args["card"] != nil {
-            let scope = try (args["board"] as? String).map { try resolveBoard($0) }
-            if let scope { try enforceBoardScope(scope, caller: caller, tool: "clawban_open") }
+            let scope = try scopedBoardForCardLookup(args, caller: caller, tool: "clawban_open")
             let card = try resolveCard(args["card"], board: scope)
             try enforceCardScope(card, caller: caller, tool: "clawban_open")
             link = .card(card.id)
         } else if args["board"] != nil {
-            let board = try resolveBoard(args["board"])
+            let board = try resolveBoard(args["board"], caller: caller)
             try enforceBoardScope(board, caller: caller, tool: "clawban_open")
             link = .board(board.id)
         } else if let cid = caller.cardID {

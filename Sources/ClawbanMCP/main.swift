@@ -5,6 +5,7 @@
 // ~/Library/Application Support/Clawban/mcp.json, which the app writes when it starts. If the app
 // isn't running, the bridge launches it and waits for it.
 
+import Darwin
 import Foundation
 
 let serverVersion = "0.1.0"
@@ -64,31 +65,52 @@ let configURL: URL = {
         .appendingPathComponent("Library/Application Support/Clawban/mcp.json")
 }()
 
-/// When `CLAWBAN_TOKEN_FILE` is set (Rex scoped agents/mates/minions), read ONLY `port` from `mcp.json`
-/// and NEVER fall back to `mcp.json`'s master token.
+/// Returns true whenever `CLAWBAN_TOKEN_FILE` is present in the environment (even empty/whitespace),
+/// ensuring scoped Rex callers ALWAYS fail closed and NEVER fall back to `mcp.json`'s master token.
+func hasScopedTokenEnv() -> Bool {
+    ProcessInfo.processInfo.environment.keys.contains("CLAWBAN_TOKEN_FILE")
+}
+
 func scopedTokenFilePath() -> String? {
     guard let raw = ProcessInfo.processInfo.environment["CLAWBAN_TOKEN_FILE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
           !raw.isEmpty else { return nil }
     return raw
 }
 
-func readConfigResult() -> Result<AppConfig, BridgeError>? {
-    guard let data = try? Data(contentsOf: configURL),
-          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let port = obj["port"] as? Int, port > 0 else { return nil }
+/// Reads a scoped token file safely (`O_NOFOLLOW | O_NONBLOCK`, regular file `<= 4096` bytes).
+func readRegularPrivateFile(_ path: String, maxBytes: Int = 4096) -> Data? {
+    let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0,
+          (st.st_mode & S_IFMT) == S_IFREG,
+          st.st_size > 0, st.st_size <= maxBytes else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+    return handle.readData(ofLength: maxBytes)
+}
 
-    if let tokenPath = scopedTokenFilePath() {
-        let tokenURL = URL(fileURLWithPath: tokenPath)
-        guard let tokenData = try? Data(contentsOf: tokenURL) else {
-            return .failure(.scopedTokenUnavailable("Scoped token file missing or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
+func readConfigResult() -> Result<AppConfig, BridgeError>? {
+    if hasScopedTokenEnv() {
+        guard let tokenPath = scopedTokenFilePath() else {
+            return .failure(.scopedTokenUnavailable("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json."))
+        }
+        guard let tokenData = readRegularPrivateFile(tokenPath) else {
+            return .failure(.scopedTokenUnavailable("Scoped token file missing, non-regular, or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
         }
         let scoped = String(decoding: tokenData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !scoped.isEmpty else {
             return .failure(.scopedTokenUnavailable("Scoped token file is empty (\(tokenPath)); refusing fallback to mcp.json."))
         }
+        guard let data = try? Data(contentsOf: configURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let port = obj["port"] as? Int, port > 0 && port <= 65535 else { return nil }
         return .success(AppConfig(port: port, token: scoped, isScopedToken: true))
     }
 
+    guard let data = try? Data(contentsOf: configURL),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let port = obj["port"] as? Int, port > 0 && port <= 65535 else { return nil }
     guard let token = obj["token"] as? String, !token.isEmpty else { return nil }
     return .success(AppConfig(port: port, token: token, isScopedToken: false))
 }
@@ -192,7 +214,7 @@ func run(_ path: String, _ args: [String]) -> Int32 {
 /// A config whose app answers /health, launching Clawban if needed.
 /// When `CLAWBAN_TOKEN_FILE` is set, fails closed on missing token or 401, and retries briefly on 503 (`pending` bind race).
 func connect() -> Result<AppConfig, BridgeError> {
-    let isScoped = scopedTokenFilePath() != nil
+    let isScoped = hasScopedTokenEnv()
 
     if let res = readConfigResult() {
         switch res {
@@ -211,9 +233,11 @@ func connect() -> Result<AppConfig, BridgeError> {
             }
         }
     } else if isScoped {
-        // Check token file upfront so ENOENT fails closed immediately without launching or falling back.
-        if let tokenPath = scopedTokenFilePath(), !FileManager.default.isReadableFile(atPath: tokenPath) {
-            return .failure(.scopedTokenUnavailable("Scoped token file missing or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
+        guard let tokenPath = scopedTokenFilePath() else {
+            return .failure(.scopedTokenUnavailable("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json."))
+        }
+        if readRegularPrivateFile(tokenPath) == nil {
+            return .failure(.scopedTokenUnavailable("Scoped token file missing, non-regular, or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
         }
     }
 
@@ -270,7 +294,7 @@ var cachedConfig: AppConfig?
 /// Calls the app, reconnecting once if it restarted (new port or token) or went away.
 /// Scoped callers fail closed on 401 and perform a bounded short retry on HTTP 503.
 func callApp(method: String, path: String, body: [String: Any]? = nil, timeout: TimeInterval = 280) -> Result<Any, BridgeError> {
-    let isScoped = scopedTokenFilePath() != nil
+    let isScoped = hasScopedTokenEnv()
     let pendingBackoff: [TimeInterval] = [0.15, 0.2, 0.3, 0.4, 0.5]
 
     for attempt in 0..<2 {

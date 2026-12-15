@@ -104,7 +104,9 @@ enum CLIModelCatalog {
         case .codex:
             if t == "--dangerously-bypass-approvals-and-sandbox"
                 || t == "--approve-for-me"
-                || t == "--dangerously-bypass-hook-trust" {
+                || t == "--dangerously-bypass-hook-trust"
+                || t == "-sdanger-full-access"
+                || t == "-anever" {
                 return (true, false)
             }
             if t == "-s=danger-full-access" || t == "--sandbox=danger-full-access"
@@ -120,24 +122,26 @@ enum CLIModelCatalog {
             return (false, false)
 
         case .agy:
-            if t == "--dangerously-skip-permissions" || t == "--mode=auto" {
+            let tl = t.lowercased()
+            let nl = n?.lowercased()
+            if t == "--dangerously-skip-permissions" || tl == "--mode=auto" {
                 return (true, false)
             }
-            if t == "--mode", n == "auto" {
+            if tl == "--mode", nl == "auto" {
                 return (true, true)
             }
             return (false, false)
         }
     }
 
-    /// Strips any never-auto-injected dangerous flags from an argv array unless explicitly opted-in via Settings.
+    /// Strips any never-auto-injected dangerous flags and bare `--` separators from an argv array unless explicitly opted-in via Settings.
     static func filterArgs(_ args: [String], for cli: RexCLIProvider, allowBlocked: Bool = false) -> [String] {
         var out: [String] = []
         var i = 0
         while i < args.count {
             let token = args[i]
-            // Reject control characters or empty tokens.
-            if token.isEmpty || token.utf8.contains(where: { $0 == 0 || $0 == 0x0A || $0 == 0x0D }) {
+            // Reject control characters, empty tokens, or bare `--` (which would break `-- <prompt>` / `--prompt-interactive=`).
+            if token.isEmpty || token == "--" || token.utf8.contains(where: { $0 == 0 || $0 == 0x0A || $0 == 0x0D }) {
                 i += 1
                 continue
             }

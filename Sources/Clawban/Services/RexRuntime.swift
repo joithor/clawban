@@ -177,15 +177,63 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         self.worktreeDirtyChecker = worktreeDirtyChecker
     }
 
+    /// Serializes session lookup + creation per board so concurrent starts never spawn duplicate `clawban-<slug>` sessions.
+    private actor BoardSessionSerializer {
+        private var inFlight: [UUID: Task<Void, Never>] = [:]
+
+        func run<T: Sendable>(boardID: UUID, operation: @escaping @Sendable () async throws -> T) async throws -> T {
+            while let existing = inFlight[boardID] {
+                await existing.value
+            }
+            var result: Result<T, Error>?
+            let task = Task<Void, Never> {
+                do {
+                    result = .success(try await operation())
+                } catch {
+                    result = .failure(error)
+                }
+            }
+            inFlight[boardID] = task
+            await task.value
+            if inFlight[boardID] == task { inFlight[boardID] = nil }
+            return try result!.get()
+        }
+    }
+
+    private let sessionSerializer = BoardSessionSerializer()
+
     var isInstalled: Bool { rexClient.isInstalled }
 
     static func generateAgentID() -> String {
         "cb_" + SecureFileIO.randomHex(byteCount: 16)
     }
 
+    /// Sanitizes any user/card string into a safe Rex label (no control chars, never leading `-`).
+    static func sanitizeLabel(_ raw: String, fallback: String, maxLength: Int = 48) -> String {
+        var scalars = String.UnicodeScalarView()
+        for s in raw.unicodeScalars {
+            let v = s.value
+            if v == 0x09 || v == 0x0A || v == 0x0D {
+                scalars.append(" ")
+            } else if v >= 0x20 && v != 0x7F && !(v >= 0x80 && v <= 0x9F) {
+                scalars.append(s)
+            }
+        }
+        var cleaned = String(scalars)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix("-") {
+            cleaned.removeFirst()
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if cleaned.isEmpty { return fallback }
+        return String(cleaned.prefix(maxLength))
+    }
+
     static func boardSessionLabel(boardName: String, boardID: UUID, override: String? = nil) -> String {
         if let raw = override?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return raw
+            let safe = sanitizeLabel(raw, fallback: "", maxLength: 64)
+            if !safe.isEmpty { return safe }
         }
         let slug = boardName.lowercased()
             .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
@@ -195,10 +243,47 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     }
 
     static func windowLabel(for title: String?, fallback: String) -> String {
-        let raw = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleaned = raw.replacingOccurrences(of: #"[\r\n\t]+"#, with: " ", options: .regularExpression)
-        if cleaned.isEmpty { return fallback }
-        return String(cleaned.prefix(48))
+        sanitizeLabel(title ?? "", fallback: fallback, maxLength: 48)
+    }
+
+    /// Resolves the true main repository root for a Clove clone or git worktree (never returns `wtPath` itself).
+    static func mainRepoRoot(
+        forWorktree wtPath: String,
+        kind: WorktreeKind,
+        gitPath: String? = TrustedBinaryLocator.locateGit(),
+        runner: ProcessRunner.Handler = { exe, args, cwd, env, stdin, timeout in
+            await ProcessRunner.run(exe, arguments: args, cwd: cwd, environment: env, stdinData: stdin, timeout: timeout)
+        }
+    ) async -> String? {
+        let canonicalWT = TrustedBinaryLocator.canonicalPath(wtPath) ?? URL(fileURLWithPath: wtPath).standardizedFileURL.path
+        // Clove clones live under `<repo>.clove/<clone-name>`.
+        if kind == .clove {
+            let parent = URL(fileURLWithPath: canonicalWT).deletingLastPathComponent().path
+            if parent.hasSuffix(".clove") {
+                let candidate = String(parent.dropLast(".clove".count))
+                if let canon = TrustedBinaryLocator.canonicalPath(candidate), canon != canonicalWT {
+                    return canon
+                }
+            }
+        }
+        // Git worktrees share `--git-common-dir` pointing to `<main-repo>/.git`.
+        if let gitPath {
+            let out = await runner(gitPath, ["-C", canonicalWT, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                   nil, nil, nil, 5)
+            if out.status == 0, !out.timedOut {
+                let common = out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !common.isEmpty {
+                    let commonURL = URL(fileURLWithPath: common)
+                    let candidate = commonURL.lastPathComponent == ".git"
+                        ? commonURL.deletingLastPathComponent().path
+                        : commonURL.path
+                    if let canon = TrustedBinaryLocator.canonicalPath(candidate), canon != canonicalWT {
+                        return canon
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - AgentRuntime
@@ -247,10 +332,13 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
                 agentID: agentID,
                 promptsDirectory: promptsDirectory,
                 userArgs: userArgs,
-                allowBlockedUserArgs: !userArgs.isEmpty
+                allowBlockedUserArgs: false
             )
         } catch {
             tokenStore.revokeToken(agentID: agentID)
+            if let wt = worktreePath, worktreeKind != .none {
+                try? await worktreeRemover(workspace.repoPath, wt, worktreeKind, workspace.approvesCloveSteps, true)
+            }
             throw error
         }
 
@@ -267,29 +355,37 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
         let created: RexClient.CreatedWindow
         do {
-            let existingSession = (try? await rexClient.listSessions())?.first { $0.label == sessionLabel }
-            if let existingSession {
-                created = try await rexClient.createWindow(
-                    sessionID: existingSession.sessionID,
-                    label: winLabel,
-                    cwd: workingDir,
-                    env: env,
-                    command: launch.fullArgv,
-                    focus: false
-                )
-            } else {
-                created = try await rexClient.createSession(
-                    label: sessionLabel,
-                    windowLabel: winLabel,
-                    cwd: workingDir,
-                    env: env,
-                    command: launch.fullArgv
-                )
+            let rexClient = self.rexClient
+            let cwdCopy = workingDir
+            let argvCopy = launch.fullArgv
+            created = try await sessionSerializer.run(boardID: request.boardID) {
+                let existingSession = (try? await rexClient.listSessions())?.first { $0.label == sessionLabel }
+                if let existingSession {
+                    return try await rexClient.createWindow(
+                        sessionID: existingSession.sessionID,
+                        label: winLabel,
+                        cwd: cwdCopy,
+                        env: env,
+                        command: argvCopy,
+                        focus: false
+                    )
+                } else {
+                    return try await rexClient.createSession(
+                        label: sessionLabel,
+                        windowLabel: winLabel,
+                        cwd: cwdCopy,
+                        env: env,
+                        command: argvCopy
+                    )
+                }
             }
             try tokenStore.activateToken(agentID: agentID, blockID: created.blockID)
         } catch {
             tokenStore.revokeToken(agentID: agentID)
             CLIModelCatalog.deletePromptFile(agentID: agentID, promptsDirectory: promptsDirectory)
+            if let wt = worktreePath, worktreeKind != .none {
+                try? await worktreeRemover(workspace.repoPath, wt, worktreeKind, workspace.approvesCloveSteps, true)
+            }
             throw error
         }
 
@@ -354,7 +450,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
                 agentID: agentID,
                 promptsDirectory: promptsDirectory,
                 userArgs: userArgs,
-                allowBlockedUserArgs: !userArgs.isEmpty
+                allowBlockedUserArgs: false
             )
         } catch {
             tokenStore.revokeToken(agentID: agentID)
@@ -373,24 +469,29 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
         let created: RexClient.CreatedWindow
         do {
-            let existingSession = (try? await rexClient.listSessions())?.first { $0.label == sessionLabel }
-            if let existingSession {
-                created = try await rexClient.createWindow(
-                    sessionID: existingSession.sessionID,
-                    label: winLabel,
-                    cwd: workspace.repoPath,
-                    env: env,
-                    command: launch.fullArgv,
-                    focus: false
-                )
-            } else {
-                created = try await rexClient.createSession(
-                    label: sessionLabel,
-                    windowLabel: winLabel,
-                    cwd: workspace.repoPath,
-                    env: env,
-                    command: launch.fullArgv
-                )
+            let rexClient = self.rexClient
+            let cwdCopy = workspace.repoPath
+            let argvCopy = launch.fullArgv
+            created = try await sessionSerializer.run(boardID: board.id) {
+                let existingSession = (try? await rexClient.listSessions())?.first { $0.label == sessionLabel }
+                if let existingSession {
+                    return try await rexClient.createWindow(
+                        sessionID: existingSession.sessionID,
+                        label: winLabel,
+                        cwd: cwdCopy,
+                        env: env,
+                        command: argvCopy,
+                        focus: false
+                    )
+                } else {
+                    return try await rexClient.createSession(
+                        label: sessionLabel,
+                        windowLabel: winLabel,
+                        cwd: cwdCopy,
+                        env: env,
+                        command: argvCopy
+                    )
+                }
             }
             try tokenStore.activateToken(agentID: agentID, blockID: created.blockID)
         } catch {
@@ -530,22 +631,41 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool) async throws {
         guard settled else { throw RuntimeError.unsettleUnsupported }
         guard let rex = agent.rex else { throw RuntimeError.missingRexRef }
-        if (rex.paneCount ?? 1) > 1 {
-            throw RuntimeError.multiPaneWindow(rex.paneCount ?? 2)
-        }
-        // Close the pane in Rex if it still exists.
-        try? await rexClient.closeBlock(sessionID: rex.sessionID, blockID: rex.blockID)
-        tokenStore.revokeToken(agentID: rex.agentID)
-        CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
 
+        // Check live pane count first (falling back to cached paneCount if Rex is unreachable) BEFORE closing anything.
+        let livePaneCount: Int
+        if let inspection = try? await rexClient.inspectSession(sessionID: rex.sessionID),
+           let window = inspection.window(containing: rex.blockID) {
+            livePaneCount = window.blocks.count
+        } else {
+            livePaneCount = rex.paneCount ?? 1
+        }
+        if livePaneCount > 1 {
+            throw RuntimeError.multiPaneWindow(livePaneCount)
+        }
+
+        // Validate clean worktree + true main repo root BEFORE closing the pane or revoking its token.
+        var resolvedRepoRoot: String?
         if removeWorktree, let wtPath = agent.worktreePath, !wtPath.isEmpty, rex.worktreeKind != .none {
             let dirty = await worktreeDirtyChecker(wtPath)
             if dirty {
                 throw RuntimeError.dirtyWorktree(wtPath)
             }
-            let repoRoot = LocalRepoDefaults.gitTopLevel(for: wtPath) ?? URL(fileURLWithPath: wtPath).deletingLastPathComponent().path
-            try await worktreeRemover(repoRoot, wtPath, rex.worktreeKind, false, true)
+            guard let mainRoot = await Self.mainRepoRoot(forWorktree: wtPath, kind: rex.worktreeKind) else {
+                throw WorktreeManager.WorktreeError.invalidRepo(wtPath)
+            }
+            resolvedRepoRoot = mainRoot
         }
+
+        // Remove worktree first when requested (if Clove refuses forks, pane stays alive and card stays open for recovery).
+        if let mainRoot = resolvedRepoRoot, let wtPath = agent.worktreePath {
+            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, false, false)
+        }
+
+        // Close the pane in Rex if it still exists and revoke credentials/prompt file.
+        try? await rexClient.closeBlock(sessionID: rex.sessionID, blockID: rex.blockID)
+        tokenStore.revokeToken(agentID: rex.agentID)
+        CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
 
         auditLog.record(
             event: "settle",
@@ -554,6 +674,14 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             blockID: rex.blockID,
             cli: rex.cli.rawValue
         )
+    }
+
+    func revokeCoordinator(_ link: MateLink) {
+        guard link.effectiveRuntime == .rex, let rex = link.rex else { return }
+        tokenStore.revokeToken(agentID: rex.agentID)
+        CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+        auditLog.record(event: "detach", role: "coordinator", agentID: rex.agentID,
+                        sessionID: rex.sessionID, blockID: rex.blockID, cli: rex.cli.rawValue)
     }
 
     func detachCleanup(agent: CardAgent) {

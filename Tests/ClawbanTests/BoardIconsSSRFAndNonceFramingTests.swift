@@ -54,6 +54,9 @@ final class BoardIconsSSRFAndNonceFramingTests: XCTestCase {
             "fe80::1%en0",
             "ff02::1",
             "2001:db8::1",
+            "2001::1",
+            "2002:7f00:0001::1",
+            "::ffff:0:127.0.0.1",
         ]
         for addr in blocked {
             XCTAssertFalse(BoardIcons.isPublicIP(addr), "Must block reserved IP \(addr)")
@@ -107,6 +110,20 @@ final class BoardIconsSSRFAndNonceFramingTests: XCTestCase {
 
         let chunked = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n".utf8)
         XCTAssertEqual(try? BoardIcons.parseHTTPResponse(chunked), Data("hello".utf8))
+
+        // Overflowing chunk length must throw cleanly, never trap on signed Int overflow.
+        let overflowChunked = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n7fffffffffffffff\r\n".utf8)
+        XCTAssertThrowsError(try BoardIcons.parseHTTPResponse(overflowChunked))
+
+        // Missing terminating 0-chunk must fail.
+        let truncatedChunked = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n".utf8)
+        XCTAssertThrowsError(try BoardIcons.parseHTTPResponse(truncatedChunked))
+
+        // Negative Content-Length and truncated body must fail.
+        let negCL = Data("HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\n".utf8)
+        XCTAssertThrowsError(try BoardIcons.parseHTTPResponse(negCL))
+        let shortBody = Data("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort".utf8)
+        XCTAssertThrowsError(try BoardIcons.parseHTTPResponse(shortBody))
     }
 
     // MARK: - Random-nonce framing & allowSlashPassthrough

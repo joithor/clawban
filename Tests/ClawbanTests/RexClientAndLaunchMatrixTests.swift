@@ -142,8 +142,11 @@ final class RexClientAndLaunchMatrixTests: XCTestCase {
             "--dangerously-bypass-approvals-and-sandbox",
             "--approve-for-me",
             "-s", "danger-full-access",
+            "-sdanger-full-access",
             "-a", "never",
+            "-anever",
             "--dangerously-bypass-hook-trust",
+            "--",
             "--profile", "dev",
         ], for: .codex, allowBlocked: false)
         XCTAssertEqual(codexFiltered, ["--profile", "dev"])
@@ -151,10 +154,17 @@ final class RexClientAndLaunchMatrixTests: XCTestCase {
         let agyFiltered = CLIModelCatalog.filterArgs([
             "--dangerously-skip-permissions",
             "--mode", "auto",
-            "--mode=auto",
+            "--mode=AUTO",
+            "--",
             "--effort", "high",
         ], for: .agy, allowBlocked: false)
         XCTAssertEqual(agyFiltered, ["--effort", "high"])
+
+        // Option injection via card title / session label is stripped and rejected by RexClient.
+        XCTAssertEqual(RexRuntime.windowLabel(for: "--shell=/bin/sh", fallback: "card"), "shell=/bin/sh")
+        XCTAssertFalse(RexClient.isSafeLabel("--keep-open"))
+        XCTAssertFalse(RexClient.isSafeLabel("bad\u{0000}label"))
+        XCTAssertTrue(RexClient.isSafeLabel("ENG-42 fix login"))
 
         // Model slug regex rejects flags/newlines/spaces.
         XCTAssertTrue(CLIModelCatalog.isValidModelSlug("claude-opus-5-5"))
@@ -162,6 +172,49 @@ final class RexClientAndLaunchMatrixTests: XCTestCase {
         XCTAssertFalse(CLIModelCatalog.isValidModelSlug("--dangerously-skip-permissions"))
         XCTAssertFalse(CLIModelCatalog.isValidModelSlug("model\n--evil"))
         XCTAssertFalse(CLIModelCatalog.isValidModelSlug("model with spaces"))
+    }
+
+    func testSettleRefusesDirtyWorktreeBeforeClosingBlockOrRevokingToken() async throws {
+        let tokensDir = tempDir.appendingPathComponent("tokens", isDirectory: true)
+        let promptsDir = tempDir.appendingPathComponent("prompts", isDirectory: true)
+        let tokenStore = ScopedTokenStore(directory: tokensDir)
+        let agentID = "cb_0123456789abcdef0123456789abcdef"
+        let bid = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42"
+        let sid = "session:01a2726e-b61e-7e66-9b31-597c4e9d9d77"
+        let wid = "window:01a2726e-b62f-72e9-a4b5-76d02c01e3ab"
+        let tokURL = try tokenStore.issuePendingToken(role: .card, boardID: UUID(), cardID: UUID(), agentID: agentID)
+        try tokenStore.activateToken(agentID: agentID, blockID: bid)
+
+        let runner = StubRunner { inv in
+            if inv.arguments.contains("inspect") {
+                let json = """
+                {"session_id":"\(sid)","label":"clawban-a","windows":[{"window_id":"\(wid)","label":"w","layers":[{"blocks":[{"block_id":"\(bid)"}]}]}]}
+                """
+                return ProcessOutput(status: 0, stdout: json, stderr: "", timedOut: false)
+            }
+            return ProcessOutput(status: 0, stdout: "", stderr: "", timedOut: false)
+        }
+        let client = RexClient(runner: runner.processHandler, rexBinaryResolver: { "/usr/local/bin/rex" })
+        let rt = RexRuntime(
+            rexClient: client,
+            tokenStore: tokenStore,
+            auditLog: RexAuditLog(logURL: tempDir.appendingPathComponent("audit.log")),
+            promptsDirectory: promptsDir,
+            worktreeDirtyChecker: { _ in true }
+        )
+        let ref = RexAgentRef(agentID: agentID, sessionID: sid, windowID: wid, blockID: bid,
+                              cli: .claude, worktreeKind: .clove, paneCount: 1)
+        let agent = CardAgent(threadID: "rex:\(bid)", status: .completed, worktreePath: "/tmp/repo.clove/branch",
+                              runtime: .rex, rex: ref)
+        do {
+            try await rt.settle(agent: agent, settled: true, removeWorktree: true)
+            XCTFail("Expected dirtyWorktree error")
+        } catch let e as RexRuntime.RuntimeError {
+            if case .dirtyWorktree = e {} else { XCTFail("Unexpected error: \(e)") }
+        }
+        // Pane was NOT closed and token was NOT revoked!
+        XCTAssertFalse(runner.invocations.contains { $0.arguments.contains("close") })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tokURL.path))
     }
 
     // MARK: - RexClient argv, PATH expansion, focus & env scrubbing
