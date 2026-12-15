@@ -120,7 +120,9 @@ enum MateTranscript {
     static func pathMarker(for url: URL) -> String { pathMarkerPrefix + url.path + "]" }
 
     /// Splits Clawban's path markers out of a message: the remaining text, and the images they name.
+    /// Also drops the inbox note Clawban appends to the user's messages (`InboxActions.busyNote`).
     static func extractPathImages(_ text: String) -> (text: String, images: [TranscriptImage]) {
+        let text = stripInboxNote(text)
         guard text.contains(pathMarkerPrefix) else { return (text, []) }
         var kept: [Substring] = []
         var images: [TranscriptImage] = []
@@ -135,6 +137,15 @@ enum MateTranscript {
             }
         }
         return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), images)
+    }
+
+    /// `text` without the inbox note Clawban appended (it's for the mate, not the user's bubble).
+    static func stripInboxNote(_ text: String) -> String {
+        guard let r = text.range(of: "\n\n" + InboxActions.busyNoteMarker) else { return text }
+        let kept = String(text[..<r.lowerBound])
+        // Image markers go before the note; keep any that follow it.
+        let after = text[r.upperBound...].split(separator: "\n").filter { $0.hasPrefix(pathMarkerPrefix) }
+        return ([kept] + after.map(String.init)).joined(separator: "\n")
     }
 
     // MARK: Parsing

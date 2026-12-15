@@ -151,10 +151,22 @@ enum MateSession {
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
         default and carry on. Clawban itself notifies the user when an agent needs their input and when a PR is green \
-        and ready for review, so don't send those either. Routine progress goes on the canvas, not in the Inbox.
+        and ready for review, so don't send those either. Routine progress goes on the canvas, not in the Inbox. \
+        \(minionSkipsWhatMateHandles)
 
         \(inboxWriting)
         """
+
+    /// The mate keeps the minion from raising what it's already handling with the user. `MateUpdates` v14.
+    static let mateSaysWhatItHandles = "When you act on a card yourself (steer its agent, or take a decision about it "
+        + "to the user), tell the minion in one line with `clawban_tell_minion` so it doesn't raise the same thing in the "
+        + "Inbox. New Inbox items can also arrive at the end of the user's message, after a `[Clawban] Also new in the "
+        + "Inbox` line: answer the user first, then triage them as usual."
+
+    /// The minion doesn't file what the mate is already handling. `MateUpdates` v14.
+    static let minionSkipsWhatMateHandles = "Before you file an item, check that the mate isn't already on it: if a "
+        + "`[Mate]` message says it's handling that card or question with the user, don't file it; act on what the mate "
+        + "said, and only file something new that comes up."
 
     /// How a user-facing mate asks for a decision: a picker in its chat, not a typed reply. `MateUpdates` v11.
     static let askWithOptions = """
@@ -215,7 +227,8 @@ enum MateSession {
         + "Inbox:** when new items come in and it's quiet, Clawban sends you a `[Clawban] Inbox triage` message listing "
         + "them. \(inboxTriage(inboxLink: "the inbox link in that message")) `[Inbox]` messages are the user bringing an "
         + "item to you to talk through: help them decide, then call `clawban_inbox_resolve` {item, answer} with their "
-        + "answer, and Clawban passes it to the minion. `clawban_inbox` {board, include_resolved?} lists the items."
+        + "answer, and Clawban passes it to the minion. `clawban_inbox` {board, include_resolved?} lists the items. "
+        + mateSaysWhatItHandles
 
     private static func startLine(_ role: Role) -> String {
         switch role {

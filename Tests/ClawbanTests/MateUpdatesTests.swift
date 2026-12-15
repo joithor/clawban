@@ -94,8 +94,8 @@ final class MateUpdatesTests: XCTestCase {
         board.minion = MateLink(threadID: "n")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mateWithMinion)
         XCTAssertEqual(MateUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 14)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 12, "v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 15, "… plus v14 inbox sooner, no doubles")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 13, "v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs")
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: board, role: .mate).isEmpty)
         XCTAssertNil(MateUpdates.message(since: MateUpdates.currentVersion, board: board, role: .mate))
     }

@@ -112,7 +112,7 @@ final class AgentMonitor {
     @ObservationIgnored private var lastDigestCheck: Date?
     /// When each board's mate last got (or was sent and failed to get) an inbox digest.
     @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
-    nonisolated static let digestCheckInterval: TimeInterval = 60
+    nonisolated static let digestCheckInterval: TimeInterval = 15
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let mateTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")

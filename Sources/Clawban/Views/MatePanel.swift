@@ -163,9 +163,10 @@ final class MateChat {
     /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
     /// Returns false when T3 refused it, so the caller can put the text back in the composer.
     @discardableResult
-    func send(_ text: String, images: [ComposerImage]) async -> Bool {
-        let message = MateAttachments.messageText(text, images: images)
-        guard !message.isEmpty else { return false }
+    func send(_ text: String, images: [ComposerImage], note: String = "") async -> Bool {
+        let typed = MateAttachments.messageText(text, images: images)
+        guard !typed.isEmpty else { return false }
+        let message = typed + note
         let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
         queue.append(entry)
@@ -1013,9 +1014,17 @@ struct MateConversation: View {
         chat.draft = ""
         chat.draftImages = []
         setPinned(true)
+        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute.
+        let boardID = board.id
+        let pending = who == "mate" && board.minion != nil && board.mate?.threadID == chat.threadID
+            ? (store.board(boardID)?.openInbox ?? []).filter { $0.digestedAt == nil } : []
+        let note = InboxActions.busyNote(pending, boardID: boardID, cards: store.cards(in: boardID))
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            if await chat.send(text, images: imgs) == false, chat.draft.isEmpty, chat.draftImages.isEmpty {
+            let ok = await chat.send(text, images: imgs, note: note)
+            if ok, !pending.isEmpty {
+                store.markInboxDigested(Set(pending.map(\.id)), boardID: boardID)
+            } else if !ok, chat.draft.isEmpty, chat.draftImages.isEmpty {
                 chat.draft = text
                 chat.draftImages = imgs
             }
