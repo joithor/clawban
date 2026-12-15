@@ -279,12 +279,7 @@ struct CardDetailView: View {
     private func statusPicker(_ card: Card, _ board: Board) -> some View {
         let col = board.columns.first { $0.id == card.columnID }
         return Button {
-            MenuChoice.popUp(board.columns.map { c in
-                MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
-                           checked: c.id == card.columnID) {
-                    if c.id != card.columnID { store.moveCard(cardID, toColumn: c.id, byUser: true) }
-                }
-            })
+            MenuChoice.popUp(MenuChoice.statuses(card, board) { store.moveCard(cardID, toColumn: $0, byUser: true) })
         } label: {
             HStack(spacing: 5) {
                 Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)

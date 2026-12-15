@@ -128,6 +128,43 @@ final class LocalOnlyCardTests: XCTestCase {
 
     // MARK: AppStore
 
+    func testRenameCardCleansTheTitleIgnoresNoOpsAndSyncs() throws {
+        let (store, _, board, pushes) = setUpLinear()
+        let todo = try XCTUnwrap(board.column(for: .todo)).id
+        let id = try XCTUnwrap(store.addCard(title: "Local", boardID: board.id, columnID: todo, localOnly: true)).id
+        store.renameCard(id, to: " \n ")
+        XCTAssertEqual(store.card(id)?.title, "Local", "An empty title is ignored")
+        store.renameCard(id, to: " New\ntitle ")
+        XCTAssertEqual(store.card(id)?.title, "New title")
+        XCTAssertEqual(pushes.n, 0)
+
+        let synced = try XCTUnwrap(store.addCard(title: "Synced", boardID: board.id, columnID: todo)).id
+        let before = pushes.n
+        store.renameCard(synced, to: "Synced")
+        XCTAssertEqual(pushes.n, before, "Unchanged: nothing to push")
+        store.renameCard(synced, to: "Renamed")
+        XCTAssertEqual(store.card(synced)?.dirty, true)
+        XCTAssertGreaterThan(pushes.n, before)
+    }
+
+    func testRenameBoardAndColumnStayLocalAndLinearColumnsKeepTheirNames() throws {
+        let (store, _, board, pushes) = setUpLinear()
+        store.renameBoard(board.id, to: "  ")
+        XCTAssertEqual(store.board(board.id)?.name, board.name, "An empty name is ignored")
+        store.renameBoard(board.id, to: " New name ")
+        XCTAssertEqual(store.board(board.id)?.name, "New name")
+        store.renameColumn(board.columns[0].id, boardID: board.id, to: "Mine")
+        XCTAssertEqual(store.board(board.id)?.columns, board.columns, "Linear names its own states")
+        XCTAssertEqual(pushes.n, 0)
+
+        let personal = Board(name: "Chores", columns: Board.personalColumns())
+        store.addBoard(personal)
+        store.renameColumn(personal.columns[0].id, boardID: personal.id, to: "Someday")
+        let renamed = try XCTUnwrap(store.board(personal.id)?.columns.first)
+        XCTAssertEqual(renamed.name, "Someday")
+        XCTAssertEqual(renamed.role, personal.columns[0].role)
+    }
+
     func testLocalOnlyCardIsNeverDirtyAndNeverRequestsAPush() throws {
         let (store, _, board, pushes) = setUpLinear()
         let todo = try XCTUnwrap(board.column(for: .todo)).id

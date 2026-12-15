@@ -40,6 +40,17 @@ struct MenuChoice {
     var checked = false
     var action: () -> Void
 
+    /// The board's columns as a card's statuses. `move` gets the picked column, unless the card is already in it.
+    @MainActor
+    static func statuses(_ card: Card, _ board: Board, move: @escaping (UUID) -> Void) -> [MenuChoice] {
+        board.columns.map { c in
+            MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
+                       checked: c.id == card.columnID) {
+                if c.id != card.columnID { move(c.id) }
+            }
+        }
+    }
+
     /// Pops the menu up under the pointer with the checked item aligned to it, like a popup button.
     @MainActor
     static func popUp(_ choices: [MenuChoice]) {

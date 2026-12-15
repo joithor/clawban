@@ -427,6 +427,8 @@ struct ColumnView: View {
 
     @State private var adding = false
     @State private var newTitle = ""
+    /// Non-nil while the column's name is edited: the store to save to (see `CardTitle.editing`).
+    @State private var renaming: AppStore?
     @FocusState private var fieldFocused: Bool
 
     private var accent: Color { Theme.accent(for: column) }
@@ -492,11 +494,24 @@ struct ColumnView: View {
     private var header: some View {
         HStack(spacing: 7) {
             Circle().fill(accent).frame(width: 7, height: 7)
-            Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            if let target = renaming {
+                InlineNameField(placeholder: "Column name", name: column.name) { name in
+                    renaming = nil
+                    if let name { target.renameColumn(column.id, boardID: board.id, to: name) }
+                }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                .padding(.vertical, -3)  // Same header height as the plain name.
+            } else {
+                Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            }
             Text("\(cardIDs.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
+            // A Linear board's columns are the team's workflow states: their names come from Linear.
+            if !board.isLinear, renaming == nil {
+                HoverPencil(help: "Rename column") { renaming = store }
+            }
             HeaderIconButton(symbol: "plus", help: "New or imported T3 session, card, or Linear import") {
                 MenuChoice.popUp([
                     MenuChoice(title: "New T3 Session…") { onNewSession(column.id) },
@@ -510,7 +525,7 @@ struct ColumnView: View {
         .padding(.horizontal, 12)
         .padding(.top, 13)
         .padding(.bottom, 10)
-        .contentShape(Rectangle())
+        .modifier(HoverScope())
         .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
         .gesture(columnDrag)
         .contextMenu { columnMenu }
@@ -520,6 +535,7 @@ struct ColumnView: View {
     private var columnDrag: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
             .onChanged { value in
+                guard renaming == nil else { return }  // Dragging inside the name field selects text.
                 drag.columnDragChanged(column.id, shown: shownColumnIDs, start: value.startLocation, location: value.location)
             }
             .onEnded { _ in
@@ -647,7 +663,7 @@ struct CardRowView: View {
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
                                         removal: .scale(scale: 0.94).combined(with: .opacity)))
-                .onTapGesture { store.selectedCardID = cardID }
+                .onTapGesture { if store.editingTitleCardID != cardID { store.selectedCardID = cardID } }
                 // The card's details open as a popover on the card itself; Esc or a click elsewhere closes it.
                 .popover(isPresented: floating ? .constant(false) : Binding(
                     get: { store.selectedCardID == cardID },
@@ -658,6 +674,8 @@ struct CardRowView: View {
                 .gesture(
                     DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
                         .onChanged { value in
+                            // Dragging inside the title field selects text.
+                            guard store.editingTitleCardID != cardID else { return }
                             if !drag.isDragging, let card = store.card(cardID) {
                                 drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
                             }
@@ -830,18 +848,7 @@ struct CardView: View, Equatable {
 
     private var titleRow: some View {
         HStack(alignment: .top, spacing: 6) {
-            Group {
-                if let l = card.linearIssue {
-                    Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
-                } else {
-                    Text(card.title)
-                }
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isDone ? Theme.textDim : Theme.text)
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            CardTitle(card: card, board: board, isDone: isDone)
             if card.isHandsOff {
                 Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
                     .help("Hands-off: you handle this card; the mate leaves it alone")
@@ -1008,6 +1015,7 @@ private struct CardChrome: ViewModifier {
     func body(content: Content) -> some View {
         let lift = hovering && !floating
         content
+            .environment(\.rowHovered, lift)
             .background {
                 RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
                     .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }

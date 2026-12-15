@@ -113,6 +113,8 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
+    /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
+    @ObservationIgnored var editingTitleCardID: UUID?
     /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
     /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
     private(set) var matePanels: [UUID: MatePanelState] = [:]
@@ -659,6 +661,30 @@ final class AppStore {
         save()
     }
 
+    /// A name typed in a one-line field: pasted line breaks become spaces. Nil if nothing is left.
+    private static func cleanName(_ raw: String) -> String? {
+        let name = raw.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    /// Renames a board in Clawban only: a linked Linear project or team keeps its name. An empty name is ignored.
+    func renameBoard(_ id: UUID, to name: String) {
+        guard let name = Self.cleanName(name), let i = live.boards.firstIndex(where: { $0.id == id }),
+              live.boards[i].name != name else { return }
+        live.boards[i].name = name
+        save()
+    }
+
+    /// Renames a column; its role (what agents and auto-move go by) stays. Not on a Linear board, whose columns are
+    /// the team's workflow states: the next sync would undo it.
+    func renameColumn(_ columnID: UUID, boardID: UUID, to name: String) {
+        guard let name = Self.cleanName(name), let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              !live.boards[i].isLinear, let c = live.boards[i].columns.firstIndex(where: { $0.id == columnID }),
+              live.boards[i].columns[c].name != name else { return }
+        live.boards[i].columns[c].name = name
+        save()
+    }
+
     /// Changes a board's watched PRs; saves only when they changed.
     func updatePRWatches(boardID: UUID, _ change: (inout [PRWatch]) -> Void) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
@@ -1149,6 +1175,13 @@ final class AppStore {
         }
         writeCard(at: i) { $0 = c }
         if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
+    }
+
+    /// Sets a card's title from a one-line field: pasted line breaks become spaces, and an empty title is ignored.
+    func renameCard(_ id: UUID, to title: String) {
+        guard let title = Self.cleanName(title), var c = card(id), c.title != title else { return }
+        c.title = title
+        updateCard(c)
     }
 
     /// Move a card to a column. A card entering a different column goes to its top (the latest arrival first),

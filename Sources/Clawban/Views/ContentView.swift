@@ -250,6 +250,7 @@ struct BoardRow: View {
     @Binding var confirmCompletion: Board?
     @State private var hovering = false
     @State private var dropTargeted = false
+    @State private var renaming = false
 
     private var isSelected: Bool { store.selectedBoardID == boardID }
 
@@ -257,18 +258,25 @@ struct BoardRow: View {
         if let board = store.board(boardID) { rowContent(board) }
     }
 
-    @ViewBuilder
-    private func rowContent(_ board: Board) -> some View {
+    /// The icon, name and badges; only the icon and a text field while renaming.
+    private func rowLabel(_ board: Board) -> some View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
         let waiting = summary.needingUserIDs.count
-        Button {
-            store.selectedBoardID = board.id
-        } label: {
-            HStack(spacing: 7) {
-                BoardIconView(board: board, size: 15)
-                    .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
-                    .frame(width: 16)
+        return HStack(spacing: 7) {
+            BoardIconView(board: board, size: 15)
+                .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
+                .frame(width: 16)
+            if renaming {
+                InlineNameField(placeholder: "Board name", name: board.name) { name in
+                    renaming = false
+                    if let name { store.renameBoard(board.id, to: name) }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.sidebarText)
+                .padding(.vertical, -3)  // Same row height as the plain name.
+                .padding(.leading, -5)
+            } else {
                 Text(board.name)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(Theme.sidebarText)
@@ -301,25 +309,45 @@ struct BoardRow: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Theme.ink.opacity(isSelected ? 0.12 : 0.06), in: Capsule())
+                        .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
-                        in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
-            .overlay(alignment: .top) {
-                if dropTargeted {
-                    Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
+                    in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7)
+            .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
+        .overlay(alignment: .top) {
+            if dropTargeted {
+                Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+    }
+
+    @ViewBuilder
+    private func rowContent(_ board: Board) -> some View {
+        Group {
+            if renaming {
+                rowLabel(board)
+            } else {
+                Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
+                    .buttonStyle(.plain)
+                    .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
+                    .overlay(alignment: .trailing) {
+                        if hovering {
+                            HeaderIconButton(symbol: "pencil", help: "Rename board") { renaming = true }
+                                .accessibilityLabel("Rename board")
+                                .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                                .padding(.trailing, 5)
+                        }
+                    }
+            }
+        }
         .onHover { hovering = $0 }
-        .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
         .dropDestination(for: String.self) { items, _ in
             dropTargeted = false
             guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag,
