@@ -5,8 +5,8 @@ the mockups so we can agree on it before writing code. The mockups are drawn on
 top of real screenshots of the app, so they use the real layout and colors.
 
 Watch the 80-second explainer: [missions-explainer.mp4](missions/missions-explainer.mp4).
-(It predates two decisions below: the mate starting missions, and missions as
-slices of the board.)
+(It predates three decisions below: the mate starting missions, missions as
+slices of the board, and missions living in the mate chat.)
 
 ## The problem
 
@@ -32,9 +32,11 @@ A mission has:
 - **Decisions**: a short list the mate reads first, every time ("squash-merge
   only", "ask before touching the sync server").
 - **Autonomy**: how much the mate may do without asking.
-- **A canvas**: the mission's page, which holds the goal, what it's waiting on,
-  the decisions, and an activity log. It is the memory a paused mission resumes
-  from.
+- **A thread in the mate chat**: where you talk to the mate about this mission,
+  and where its updates and questions show up.
+- **A canvas**: the stored state behind the thread (goal, waiting on, decisions,
+  activity log). You see it as the mission's header and its Details; the mate
+  resumes from it after a switch.
 
 ## Linear: milestones are missions
 
@@ -58,23 +60,50 @@ any of it, and **Not now** drops it.
 
 ![The mate proposes a mission](missions/mate-proposes.png)
 
-## Missions on the board
+## Missions live in the mate chat
 
-The board's missions list in the sidebar. Picking one filters the board to that
-mission's cards: the rest fade back, and the status row shows the mission and how
-many of its cards are done. "Show all cards" clears the filter. A mission waiting
-on you shows an "asks" badge, like the "Needs you" badge boards have today.
+The mate chat is where you spend most of your time, so that is where missions
+live. Each mission is a thread in the board's mate chat, next to the general
+"Board" thread. There is no separate mission page to go to.
 
-![The board filtered to one mission](missions/board-sidebar.png)
+A mission's thread has:
 
-## The mission canvas
+- **A pinned header**: the goal, the mission's cards as status chips, how many
+  are done, the Linear milestone and its owner, the autonomy setting, and Pause
+  and Details. Details opens the decisions and the full activity log.
+- **Updates as quiet rows**: a card moving column, a PR merging, an agent
+  failing. They come from the same polling Clawban already does.
+- **Questions as cards you answer in place**: a question names the card it
+  blocks and offers the likely answers as buttons, plus Reply. Your answer
+  unblocks the mate and is saved as a decision if it is one.
+- **A composer tied to the mission**, so whatever you type goes to that mission.
 
-![The mission canvas](missions/mission-canvas.png)
+### Full view
+
+The mate gets a full-window view (⌘B toggles back to the board):
+
+- **Left**: the mate's threads: Board chat, then each mission with its
+  progress, and an "asks" badge on any mission waiting on you. Finished missions
+  stay listed, greyed out.
+- **Middle**: the selected mission's thread.
+- **Right**: the mission's cards, drawn as the real board cards, grouped by
+  column. "Filter board" jumps to the board filtered to them.
+
+![Full view: the mate chat, with missions as threads](missions/mate-home.png)
+
+### Docked beside the board
+
+With the board open, the mate panel has a tab per mission at the top. Picking
+a mission's tab also filters the board to that mission's cards: the rest fade
+back, and the status row says how many of the mission's cards are done. The
+board's sidebar lists the same missions, and clicking one opens its tab.
+
+![Docked: a mission tab, with the board filtered to its cards](missions/mate-docked.png)
 
 ## Switching
 
-One mission is live per board, and the board's one mate works on it. Switching
-is a change of focus: the mate writes the live mission's state to its canvas,
+One mission is live per board, and the board's one mate works on it. Picking a
+mission's thread or tab is the switch, and the switch is a change of focus: the mate writes the live mission's state to its canvas,
 then picks up the next mission from that mission's canvas. Events a paused
 mission waits on are held and replayed when you switch back to it.
 
@@ -86,6 +115,9 @@ mission waits on are held and replayed when you switch back to it.
   Done when its cards are done.
 - **Linear milestones map to missions**, with their issues as the cards.
 - **The mate starts missions**, with a confirm card. No manual form.
+- **Missions live in the mate chat.** Each mission is a thread with a pinned
+  header, its questions answered in place. The board and the canvas are views
+  of the same mission, not separate places you have to go.
 - **One mate per board, clean switching.** One mission is live per board. No
   parallel threads.
 - **Ask first by default.** Merging and anything outward-facing is always the
@@ -93,8 +125,9 @@ mission waits on are held and replayed when you switch back to it.
 
 ## Inbox
 
-A mission's questions go to the inbox the app already has, with the mission
-named on each item. A finished mission files an item there too, with a link to
+A mission's questions appear in its thread first, and the thread gets an "asks"
+badge. They also go to the inbox the app already has, with the mission named on
+each item; answering in either place answers both. A finished mission files an item there too, with a link to
 its canvas.
 
 ## Wake-ups
@@ -120,10 +153,14 @@ does today.
 
 1. Mission model per board: goal, cards, waiting on, decisions, autonomy.
 2. `clawban_start_mission` and the confirm card in the mate chat.
-3. Sidebar list of missions, and filtering the board to one mission.
-4. The mission canvas, written by the mate, and the switch (pause, resume).
-5. Wake-ups when a mission's cards or PRs change.
-6. Linear milestone to mission mapping.
+3. Mission threads in the mate chat: tabs when docked, a pinned header,
+   updates as rows, and questions answered in place.
+4. The mate's full view (threads, chat, the mission's cards) and filtering the
+   board to one mission.
+5. The canvas behind each thread, written by the mate, and the switch (pause,
+   resume).
+6. Wake-ups when a mission's cards or PRs change.
+7. Linear milestone to mission mapping.
 
 Not in the first version: mission templates, mate-to-mate handoffs between
 boards, parallel live missions.
@@ -134,3 +171,5 @@ boards, parallel live missions.
 - When a Linear milestone gains an issue, does the card join the mission on its
   own, or does the mate ask?
 - What happens to a mission's cards when the mission is cancelled?
+- Should the full view be the default when you open a board that has missions,
+  or should the board stay the default?
