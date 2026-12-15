@@ -1024,6 +1024,11 @@ final class AgentMonitor {
             advance(card.id, to: .done, why: "all its PRs merged or closed")
         } else if new.hasOpenPR && (!old.hasOpenPR || released) {
             advance(card.id, to: .review, why: "its agent opened a PR")
+        } else if released, new.pullRequests.isEmpty, !new.needsInput,
+                  new.status == .completed || new.status == .idle,
+                  (store.t3(for: card)?.movesToReviewOnFinish == true
+                   || store.board(card.boardID)?.t3?.movesToReviewOnFinish == true) {
+            advance(card.id, to: .review, why: "its agent finished")
         }
     }
 

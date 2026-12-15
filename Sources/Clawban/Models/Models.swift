@@ -115,12 +115,16 @@ struct T3Link: Codable, Hashable {
     var baseBranch: String = "main"
     /// Move cards between columns as their agent thread progresses.
     var autoMoveCards: Bool = true
+    /// true: move cards to In Review when their agent finishes cleanly without opening a PR (for review, triage
+    /// or research boards). Optional so older store files decode; nil means false.
+    var moveToReviewOnFinish: Bool? = nil
     /// true: agents work in the project folder itself (T3's "root" workspace) instead of a new worktree each.
     /// Optional so older store files decode; nil means worktrees.
     var projectFolder: Bool? = nil
 
     /// Whether agents get a new worktree by default. A folder that isn't a git repo never does (see `AgentMonitor`).
     var usesWorktrees: Bool { projectFolder != true }
+    var movesToReviewOnFinish: Bool { moveToReviewOnFinish == true }
 
     /// A link to `project`. Same project as the board: keep the board's settings. Otherwise the repo's
     /// default branch (else "main") and auto-move on.

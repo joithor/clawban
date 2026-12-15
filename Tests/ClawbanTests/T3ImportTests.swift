@@ -313,4 +313,23 @@ final class T3ImportTests: XCTestCase {
         let missing = await r.call(name: "clawban_import_t3_thread", arguments: ["board": "plan"], context: ToolContext())
         XCTAssertTrue(missing.isError)
     }
+
+    func testMCPImportWithHandsOffFalseIsManagedByMate() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let board = projectBoard(store, name: "Misc")
+        let r = router(store, threads: [thread("mcp:job-1", title: "Slack job", status: .running)])
+        let res = await r.call(name: "clawban_import_t3_thread",
+                               arguments: ["thread": "mcp:job-1", "board": "Misc", "hands_off": false],
+                               context: ToolContext())
+        XCTAssertFalse(res.isError, res.text)
+        let card = try XCTUnwrap(store.cards(in: board.id).first)
+        XCTAssertFalse(card.isHandsOff)
+        XCTAssertNil(card.mateHandsOff)
+        XCTAssertTrue(res.text.contains("managed by the board's mate"), res.text)
+
+        let move = await r.call(name: "clawban_update_card",
+                                arguments: ["board": "Misc", "card": card.id.uuidString, "column": "In Review"],
+                                context: ToolContext())
+        XCTAssertFalse(move.isError, "Managed imported card can be updated by the mate: \(move.text)")
+    }
 }

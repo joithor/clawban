@@ -60,6 +60,7 @@ struct BoardSettingsSheet: View {
     @State private var t3ProjectID: String?
     @State private var baseBranch = "main"
     @State private var autoMove = true
+    @State private var moveToReviewOnFinish = false
     @State private var useWorktrees = true
     @State private var settleOnDone = true
     /// How the chosen repo's t3.json lays out worktrees, as last read.
@@ -388,6 +389,11 @@ struct BoardSettingsSheet: View {
                     Toggle("Move cards as agents progress", isOn: $autoMove)
                     Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if autoMove {
+                        Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
+                        Text("For review, triage and research boards whose agents don't open PRs.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Toggle("Settle T3 threads when cards move to Done", isOn: $settleOnDone)
@@ -631,6 +637,7 @@ struct BoardSettingsSheet: View {
                 t3ProjectID = t.projectID
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
+                moveToReviewOnFinish = t.movesToReviewOnFinish
                 useWorktrees = t.usesWorktrees
             }
             prLabelsText = PRLabelLogic.format(b.agentPRLabels)
@@ -643,6 +650,7 @@ struct BoardSettingsSheet: View {
                 t3ProjectID = t.projectID
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
+                moveToReviewOnFinish = t.movesToReviewOnFinish
             }
         }
         if isNew, let client = linear.client {
@@ -688,6 +696,7 @@ struct BoardSettingsSheet: View {
             ? t3Projects.first { $0.id == t3ProjectID }.map {
                 T3Link(projectID: $0.id, projectTitle: $0.title, workspaceRoot: $0.workspaceRoot,
                        baseBranch: baseBranch.trimmingCharacters(in: .whitespaces), autoMoveCards: autoMove,
+                       moveToReviewOnFinish: moveToReviewOnFinish ? true : nil,
                        projectFolder: useWorktrees ? nil : true)
             }
             : nil

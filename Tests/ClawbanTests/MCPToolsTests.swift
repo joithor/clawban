@@ -508,11 +508,15 @@ final class MCPToolsTests: XCTestCase {
         let now = try XCTUnwrap(store.card(card.id))
         XCTAssertEqual(now.title, "Mine")
         XCTAssertEqual(now.agent?.threadID, "t-h", "Not detached")
-        // Summary reads stay allowed, and the flag can't be set or cleared through update_card.
+        // Summary reads stay allowed, and the flag can't be set or cleared on an existing card through update_card
+        // (import_t3_thread only chooses initial ownership when creating a new card).
         let got = await call(r, "clawban_get_board", ["board": "Hands"])
         XCTAssertFalse(got.isError)
         XCTAssertFalse(got.text.contains("secret msg"))
-        XCTAssertFalse(ToolRouter.tools.contains { ($0["inputSchema"] as? [String: Any])?["properties"].map { "\($0)".contains("hands") } ?? false })
+        XCTAssertFalse(ToolRouter.tools.contains { tool in
+            (tool["name"] as? String) != "clawban_import_t3_thread"
+                && ((tool["inputSchema"] as? [String: Any])?["properties"].map { "\($0)".contains("hands") } ?? false)
+        })
     }
 
     func testHandsOffMarkedInBoardAndStatus() async throws {

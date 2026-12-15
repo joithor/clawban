@@ -274,6 +274,32 @@ final class AutoMoveTests: XCTestCase {
         XCTAssertEqual(store.cards(in: board.id, column: prog).map { $0.linear?.identifier }, ["ENG-1", "ENG-2", "ENG-3"])
         XCTAssertNil(store.card(one.id)?.autoMove, "Linear pulls aren't the user's moves")
     }
+
+    func testMoveToReviewOnFinishWithoutPR() async throws {
+        // Default off: finishing without a PR leaves the card in In Progress.
+        let off = try rig(column: .inProgress, agent: CardAgent(threadID: "t-1", status: .running))
+        off.thread.status = .completed
+        await off.monitor.refresh(cardID: off.card.id)
+        XCTAssertEqual(role(off), .inProgress)
+
+        // Opt-in on board: finishing cleanly without a PR advances In Progress -> In Review.
+        let on = try rig(column: .inProgress, agent: CardAgent(threadID: "t-2", status: .running))
+        var b = try XCTUnwrap(on.store.board(on.board.id))
+        b.t3?.moveToReviewOnFinish = true
+        on.store.updateBoard(b)
+        on.thread.status = .completed
+        await on.monitor.refresh(cardID: on.card.id)
+        XCTAssertEqual(role(on), .review)
+
+        // Failed runs stay in In Progress.
+        let failed = try rig(column: .inProgress, agent: CardAgent(threadID: "t-3", status: .running))
+        var fb = try XCTUnwrap(failed.store.board(failed.board.id))
+        fb.t3?.moveToReviewOnFinish = true
+        failed.store.updateBoard(fb)
+        failed.thread.status = .failed
+        await failed.monitor.refresh(cardID: failed.card.id)
+        XCTAssertEqual(role(failed), .inProgress)
+    }
 }
 
 private final class ThreadFake: @unchecked Sendable {

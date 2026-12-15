@@ -63,6 +63,10 @@ final class ToolRouter {
     var detectBranch: (String) -> String? = { Git.defaultBranch($0) }
     /// Fetches one Linear issue by identifier; replaced in tests. nil uses the Linear connection from Settings.
     var fetchLinearIssue: ((_ identifier: String) async throws -> LinearIssueDetail)?
+    /// Enabled T3 providers and their models; replaced in tests.
+    var t3Providers: () -> [T3Provider] = { T3Models.load() }
+    /// Starts a board's mate and minion; replaced in tests.
+    var startMateWithMinion: ((_ boardID: UUID) async throws -> (mate: MateLink, minionError: Error?))?
 
     init(store: AppStore, linear: LinearSync?, agents: AgentMonitor?) {
         self.store = store
@@ -96,6 +100,8 @@ final class ToolRouter {
             case "clawban_list_linear_projects": return try await listLinearProjects(arguments)
             case "clawban_list_t3_projects": return listT3Projects()
             case "clawban_create_board": return try await createBoard(arguments, context: context)
+            case "clawban_update_board": return try updateBoard(arguments)
+            case "clawban_start_mate": return try await startMate(arguments)
             case "clawban_add_cards": return try addCards(arguments)
             case "clawban_import_linear_issue": return try await importLinearIssue(arguments)
             case "clawban_import_t3_thread": return try await importT3Thread(arguments)
@@ -145,6 +151,13 @@ final class ToolRouter {
         let due = str("Due date as yyyy-mm-dd. An empty string clears it.")
         let labelsArg: [String: Any] = ["type": "array", "items": ["type": "string"],
                                         "description": "GitHub labels added to every PR the board's agents open. They must exist in the repo."]
+        let modelEntryDesc = "Model as \"provider/model\" (e.g. \"antigravity/gemini-4-neon\"), a model id/name, or {\"provider\", \"model\"}. Empty string clears back to Settings."
+        let modelsArg = obj([
+            "all": str("Set mate, minion and card agents to this model at once. " + modelEntryDesc),
+            "mate": str("Model for the board's mate. " + modelEntryDesc),
+            "minion": str("Model for the board's minion. " + modelEntryDesc),
+            "agent": str("Model for card agents on this board. " + modelEntryDesc),
+        ], required: [], "Per-role T3 models for this board (mate, minion, agent, or all).")
         return [
             tool("clawban_list_boards",
                  "List every Clawban board: id, name, kind (personal or linear), linked Linear team/project, linked T3 "
@@ -178,12 +191,39 @@ final class ToolRouter {
                                                  "For kind linear: create a new Linear project in the team and limit the board to it."),
                     "t3_project": str("T3 Code project id or repo path (see clawban_list_t3_projects)."),
                     "base_branch": str("Branch agent worktrees are cut from. Default main."),
-                    "make_me_mate": ["type": "boolean", "description": "Make the calling T3 thread the board's mate. Default true."],
+                    "auto_move_cards": ["type": "boolean", "description": "Move cards as their agents progress. Default true."],
+                    "move_to_review_on_finish": ["type": "boolean", "description":
+                        "Move cards to In Review when an agent finishes without opening a PR (for review, triage or research boards). Default false."],
+                    "models": modelsArg,
+                    "mate_instructions": str("Standing instructions for this board's mate and minion."),
+                    "start_mate": ["type": "boolean", "description":
+                        "Start a dedicated mate and minion on the new board (requires t3_project; sets make_me_mate to false). Default false."],
+                    "make_me_mate": ["type": "boolean", "description": "Make the calling T3 thread the board's mate. Default true (false when start_mate is true)."],
                     "mate_thread_id": str("T3 thread id to use as mate, if not the calling thread."),
                     "icon_emoji": str("Optional board icon: a single emoji character."),
                     "icon_image_url": str("Optional board icon: an https URL of a PNG, JPEG, GIF or WebP image (up to 5 MB)."),
                     "pr_labels": labelsArg,
                  ], required: ["name", "kind"]),
+            tool("clawban_update_board",
+                 "Update a board's settings: name, T3 project, base branch, auto-move toggles, per-role models, "
+                 + "mate instructions, mate notifications, or auto-settle on Done. Only the fields given change.",
+                 [
+                    "board": boardArg,
+                    "name": str("New board name."),
+                    "t3_project": str("T3 Code project id, title or repo path (see clawban_list_t3_projects)."),
+                    "base_branch": str("Branch agent worktrees are cut from."),
+                    "auto_move_cards": ["type": "boolean", "description": "Move cards as their agents progress."],
+                    "move_to_review_on_finish": ["type": "boolean", "description":
+                        "Move cards to In Review when an agent finishes cleanly without opening a PR."],
+                    "models": modelsArg,
+                    "mate_instructions": str("Standing instructions for this board's mate and minion. Empty string clears them."),
+                    "notify_mate": ["type": "boolean", "description": "Send agent updates to the board's mate/minion."],
+                    "auto_settle_on_done": ["type": "boolean", "description": "Settle a card's T3 thread when it moves to Done."],
+                 ], required: ["board"]),
+            tool("clawban_start_mate",
+                 "Start a dedicated mate and minion on a board linked to a T3 project, using the board's configured models "
+                 + "(else Settings). If the board already has both a mate and a minion, returns them unchanged.",
+                 ["board": boardArg], required: ["board"]),
             tool("clawban_add_cards",
                  "Add up to 50 cards to a board. On Linear boards each card becomes a Linear issue on the next sync "
                  + "(a few seconds). Cards go to the To Do column unless a column is given. " + CardBrief.guidance,
@@ -212,9 +252,10 @@ final class ToolRouter {
                     "column": str("Personal boards only: column name or role. Default To Do."),
                  ], required: ["issue"]),
             tool("clawban_import_t3_thread",
-                 "Import a T3 Code thread the user started themselves as a card that tracks it (status, PRs, title). "
-                 + "The card is hands-off (the user's own session: the mate must not act on it) and the thread is "
-                 + "not renamed or messaged. Refused for a board's mate thread and for threads already on a card. "
+                 "Import a T3 Code thread as a card that tracks it (status, PRs, title). By default the card is "
+                 + "hands-off (the user's own session: the mate must not act on it); pass `hands_off: false` to let "
+                 + "the board's mate and minion manage the card and receive its updates. The thread is not renamed or "
+                 + "messaged. Refused for a board's mate thread and for threads already on a card. "
                  + "Without `column` the card goes where the thread's state fits: running or needing input → In "
                  + "Progress, open PR → In Review, all PRs merged → Done, else To Do. On a Linear board the card "
                  + "becomes a Linear issue unless `create_linear_issue` is false (then it's local-only and never syncs).",
@@ -222,6 +263,8 @@ final class ToolRouter {
                     "thread": str("T3 thread id, or its app.t3.codes thread link."),
                     "board": str("Board id or name. Default: the board open in the app."),
                     "column": str("Column name or role. Default: by the thread's state."),
+                    "hands_off": ["type": "boolean", "description":
+                        "true (default): hands-off card (mate/minion leave it alone). false: mate/minion manage the card and hear its updates."],
                     "create_linear_issue": ["type": "boolean", "description":
                         "Linear boards only: create a Linear issue for the card. Default: the board's choice from the "
                         + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
@@ -699,8 +742,21 @@ final class ToolRouter {
             d["linear"] = ld
         }
         if let t = b.t3 {
-            d["t3_project"] = ["id": t.projectID, "title": t.projectTitle, "path": t.workspaceRoot, "base_branch": t.baseBranch]
+            var td: [String: Any] = [
+                "id": t.projectID, "title": t.projectTitle, "path": t.workspaceRoot,
+                "base_branch": t.baseBranch, "auto_move_cards": t.autoMoveCards,
+            ]
+            if t.movesToReviewOnFinish { td["move_to_review_on_finish"] = true }
+            d["t3_project"] = td
         }
+        if let models = b.models, !models.isEmpty {
+            var md: [String: Any] = [:]
+            if let m = models.mate { md["mate"] = m.stored }
+            if let m = models.minion { md["minion"] = m.stored }
+            if let m = models.agent { md["agent"] = m.stored }
+            d["models"] = md
+        }
+        if let instr = b.mateInstructions { d["mate_instructions"] = instr }
         if let m = b.mate {
             var md: [String: Any] = ["thread_id": m.threadID]
             if let link = m.link { md["t3_link"] = link }
@@ -826,12 +882,20 @@ final class ToolRouter {
         if iconEmoji != nil && iconURL != nil { throw ToolError("Pass icon_emoji or icon_image_url, not both.") }
         let icon = try await iconChoice(emoji: iconEmoji, imageURL: iconURL, imagePath: nil)
         let prLabels = try Self.labels(args["pr_labels"])
+        let boardModels = try Self.parseBoardModels(args["models"], existing: nil, providers: t3Providers())
+        let autoMoveCards = try Self.optionalBool(args["auto_move_cards"], name: "auto_move_cards")
+        let moveToReviewOnFinish = try Self.optionalBool(args["move_to_review_on_finish"], name: "move_to_review_on_finish")
+        let startMateFlag = try Self.optionalBool(args["start_mate"], name: "start_mate") ?? false
 
         var t3: T3Link?
         if let raw = args["t3_project"] as? String, !raw.trimmingCharacters(in: .whitespaces).isEmpty {
             let p = try resolveT3Project(raw)
             let base = (args["base_branch"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "main"
-            t3 = T3Link(projectID: p.id, projectTitle: p.title, workspaceRoot: p.workspaceRoot, baseBranch: base)
+            t3 = T3Link(projectID: p.id, projectTitle: p.title, workspaceRoot: p.workspaceRoot, baseBranch: base,
+                        autoMoveCards: autoMoveCards ?? true,
+                        moveToReviewOnFinish: moveToReviewOnFinish == true ? true : nil)
+        } else if startMateFlag {
+            throw ToolError("`start_mate: true` requires `t3_project`.")
         }
 
         var board: Board
@@ -861,10 +925,14 @@ final class ToolRouter {
             board = Board(name: name, symbol: "square.grid.3x1.below.line.grid.1x2", columns: Board.projectColumns(), t3: t3)
         }
 
-        let makeMate = args["make_me_mate"] as? Bool ?? true
+        let makeMate = startMateFlag ? false : (args["make_me_mate"] as? Bool ?? true)
         let mateID = (args["mate_thread_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? context.t3ThreadID
         if makeMate, let mateID {
             board.mate = MateLink(threadID: mateID, link: nil, startedAt: .now)
+        }
+        if let boardModels, !boardModels.isEmpty { board.models = boardModels }
+        if let rawInstr = args["mate_instructions"] as? String {
+            board.mateInstructions = MateInstructions.clean(rawInstr)
         }
         if case .emoji(let e)? = icon { board.icon = .emoji(e) }
         board.prLabels = prLabels?.isEmpty == false ? prLabels : nil
@@ -881,7 +949,14 @@ final class ToolRouter {
                 notes.append("The first Linear sync failed: \(err)")
             }
         }
-        if makeMate {
+        if startMateFlag {
+            let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
+            let started = try await starter(board.id)
+            notes.append("Started mate (\(started.mate.threadID)).")
+            if let err = started.minionError {
+                notes.append("Minion didn't start: \(err.localizedDescription)")
+            }
+        } else if makeMate {
             notes.append(mateID == nil
                          ? "No mate set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id."
                          : "Mate thread: \(mateID!).")
@@ -890,6 +965,140 @@ final class ToolRouter {
         let b = store.board(board.id) ?? board
         return result("Created board \"\(b.name)\" (\(b.isLinear ? "Linear" : "personal")). \(DeepLink.board(b.id).markdown)\n"
                       + notes.joined(separator: "\n"), boardInfo(b))
+    }
+
+    private func updateBoard(_ args: [String: Any]) throws -> ToolResult {
+        var b = try resolveBoard(args["board"])
+        var changed: [String] = []
+        if let raw = args["name"] as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw ToolError("`name` can't be empty.") }
+            b.name = trimmed
+            changed.append("name")
+        }
+        if let rawProject = args["t3_project"] as? String, !rawProject.trimmingCharacters(in: .whitespaces).isEmpty {
+            let p = try resolveT3Project(rawProject)
+            let base = (args["base_branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? b.t3?.baseBranch ?? detectBranch(p.workspaceRoot) ?? "main"
+            b.t3 = T3Link(projectID: p.id, projectTitle: p.title, workspaceRoot: p.workspaceRoot, baseBranch: base,
+                          autoMoveCards: b.t3?.autoMoveCards ?? true,
+                          moveToReviewOnFinish: b.t3?.moveToReviewOnFinish,
+                          projectFolder: b.t3?.projectFolder)
+            changed.append("t3_project")
+        } else if let base = Self.nonEmpty(args["base_branch"]) {
+            guard b.t3 != nil else { throw ToolError("Link a `t3_project` before setting `base_branch`.") }
+            b.t3?.baseBranch = base
+            changed.append("base_branch")
+        }
+        if let autoMove = try Self.optionalBool(args["auto_move_cards"], name: "auto_move_cards") {
+            guard b.t3 != nil else { throw ToolError("Link a `t3_project` before setting `auto_move_cards`.") }
+            b.t3?.autoMoveCards = autoMove
+            changed.append("auto_move_cards")
+        }
+        if let finishMove = try Self.optionalBool(args["move_to_review_on_finish"], name: "move_to_review_on_finish") {
+            guard b.t3 != nil else { throw ToolError("Link a `t3_project` before setting `move_to_review_on_finish`.") }
+            b.t3?.moveToReviewOnFinish = finishMove ? true : nil
+            changed.append("move_to_review_on_finish")
+        }
+        if args["models"] != nil {
+            let parsed = try Self.parseBoardModels(args["models"], existing: b.models, providers: t3Providers())
+            b.models = parsed?.isEmpty == false ? parsed : nil
+            changed.append("models")
+        }
+        if let rawInstr = args["mate_instructions"] as? String {
+            b.mateInstructions = MateInstructions.clean(rawInstr)
+            changed.append("mate_instructions")
+        } else if args["mate_instructions"] is NSNull {
+            b.mateInstructions = nil
+            changed.append("mate_instructions")
+        }
+        if let notify = try Self.optionalBool(args["notify_mate"], name: "notify_mate") {
+            b.notifyMate = notify ? nil : false
+            changed.append("notify_mate")
+        }
+        if let settle = try Self.optionalBool(args["auto_settle_on_done"], name: "auto_settle_on_done") {
+            b.autoSettleOnDone = settle ? nil : false
+            changed.append("auto_settle_on_done")
+        }
+        guard !changed.isEmpty else { throw ToolError("No fields to update.") }
+        store.updateBoard(b)
+        let now = store.board(b.id) ?? b
+        return result("Updated \"\(now.name)\" (\(changed.joined(separator: ", "))). \(DeepLink.board(now.id).markdown)",
+                      boardInfo(now))
+    }
+
+    private func startMate(_ args: [String: Any]) async throws -> ToolResult {
+        let b = try resolveBoard(args["board"])
+        guard b.t3 != nil else {
+            throw ToolError("Board \"\(b.name)\" has no T3 project. Link one with clawban_update_board (t3_project) first.")
+        }
+        if let mate = b.mate, let minion = b.minion {
+            return result("Board \"\(b.name)\" already has a mate (\(mate.threadID)) and minion (\(minion.threadID)). "
+                          + DeepLink.mate(b.id).markdown, boardInfo(b))
+        }
+        let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
+        let started = try await starter(b.id)
+        let now = store.board(b.id) ?? b
+        var msg = "Started mate (\(started.mate.threadID)) on \"\(now.name)\"."
+        if let m = now.minion { msg += " Minion: \(m.threadID)." }
+        if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
+        return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
+    }
+
+    static func optionalBool(_ value: Any?, name: String) throws -> Bool? {
+        switch value {
+        case nil, is NSNull: return nil
+        case let b as Bool: return b
+        default: throw ToolError("`\(name)` must be true or false.")
+        }
+    }
+
+    /// Parses a board's `models` MCP object (`mate`, `minion`, `agent`, and optional `all` shorthand).
+    static func parseBoardModels(_ value: Any?, existing: BoardModels?, providers: [T3Provider]) throws -> BoardModels? {
+        guard let value, !(value is NSNull) else { return nil }
+        guard let dict = value as? [String: Any] else {
+            throw ToolError("`models` must be an object with keys `mate`, `minion`, `agent` or `all`.")
+        }
+        let allowed: Set<String> = ["all", "mate", "minion", "agent"]
+        for k in dict.keys where !allowed.contains(k) {
+            throw ToolError("Unknown key \"\(k)\" in `models`. Use mate, minion, agent or all.")
+        }
+        func resolveEntry(_ raw: Any?, key: String) throws -> T3ModelChoice? {
+            if raw == nil || raw is NSNull { return nil }
+            if let s = raw as? String {
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { return nil }
+                if let choice = T3ModelChoice(stored: trimmed) {
+                    do { return try T3Models.resolve(model: choice.model, provider: choice.provider, in: providers) } catch {
+                        throw ToolError("models.\(key): \(error.localizedDescription)")
+                    }
+                }
+                do { return try T3Models.resolve(model: trimmed, provider: nil, in: providers) } catch {
+                    throw ToolError("models.\(key): \(error.localizedDescription)")
+                }
+            }
+            if let obj = raw as? [String: Any] {
+                guard let model = nonEmpty(obj["model"]) else {
+                    throw ToolError("models.\(key) object requires `model`.")
+                }
+                let provider = nonEmpty(obj["provider"])
+                do { return try T3Models.resolve(model: model, provider: provider, in: providers) } catch {
+                    throw ToolError("models.\(key): \(error.localizedDescription)")
+                }
+            }
+            throw ToolError("models.\(key) must be a string (\"provider/model\" or model name), {\"provider\", \"model\"}, or empty string.")
+        }
+        var out = existing ?? BoardModels()
+        if let allVal = dict["all"] {
+            let choice = try resolveEntry(allVal, key: "all")
+            out.mate = choice
+            out.minion = choice
+            out.agent = choice
+        }
+        for role in T3ThreadRole.allCases where dict.keys.contains(role.rawValue) {
+            out[role] = try resolveEntry(dict[role.rawValue], key: role.rawValue)
+        }
+        return out
     }
 
     private func importLinearIssue(_ args: [String: Any]) async throws -> ToolResult {
@@ -945,6 +1154,7 @@ final class ToolRouter {
             throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
         }
         let column = try Self.nonEmpty(args["column"]).map { try resolveColumn($0, board: board) }
+        let handsOff = try Self.optionalBool(args["hands_off"], name: "hands_off") ?? true
         let createIssue: Bool?
         switch args["create_linear_issue"] {
         case nil, is NSNull: createIssue = nil
@@ -976,7 +1186,7 @@ final class ToolRouter {
         let card: Card
         do {
             card = try store.importT3Thread(thread, t3: link, boardID: board.id, columnID: column?.id,
-                                            createLinearIssue: createIssue)
+                                            createLinearIssue: createIssue, handsOff: handsOff)
         } catch {
             throw ToolError(error.localizedDescription)
         }
@@ -986,8 +1196,10 @@ final class ToolRouter {
         info["thread_id"] = thread.id
         let linearNote = !board.isLinear ? "" : now.isLocalOnly ? " It's local-only: no Linear issue."
             : " It becomes a Linear issue on the next sync."
-        return result("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) as a hands-off card "
-                      + "(the thread wasn't renamed or messaged).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
+        let modeNote = handsOff
+            ? "as a hands-off card (the thread wasn't renamed or messaged)"
+            : "managed by the board's mate (hands-off off; the thread wasn't renamed or messaged)"
+        return result("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) \(modeNote).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
     }
 
     private func addCards(_ args: [String: Any]) throws -> ToolResult {
