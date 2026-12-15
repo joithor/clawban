@@ -261,10 +261,19 @@ enum MateTranscript {
     static func requestText(type: String, payload p: [String: Any]) -> String {
         switch type {
         case "user_input_request":
+            // Once answered, T3 keeps the answer on the item: `questionAnswer.answers`, question id to a string (or a
+            // list for multi-select). Picked options get a check; anything else is what the user typed.
+            let answers = (p["questionAnswer"] as? [String: Any])?["answers"] as? [String: Any] ?? [:]
             let qs = (p["questions"] as? [[String: Any]] ?? []).compactMap { q -> String? in
                 guard let text = q["question"] as? String else { return nil }
                 let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-                return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
+                let answer = (q["id"] as? String).flatMap { answers[$0] }
+                let given = ((answer as? [String]) ?? (answer as? String).map { [$0] } ?? [])
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                let typed = given.filter { !opts.contains($0) }
+                var lines = [text] + opts.map { (given.contains($0) ? "✓ " : "• ") + $0 }
+                lines += typed.map { "✎ You wrote: " + $0 }
+                return lines.joined(separator: "\n")
             }
             return qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")
         case "approval_request":

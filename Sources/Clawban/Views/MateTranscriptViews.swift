@@ -309,7 +309,7 @@ struct RequestRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(waiting ? Self.waitingLabel(kind) : Self.doneLabel(kind), systemImage: kind.symbol)
+            Label(waiting ? Self.waitingLabel(kind) : Self.doneLabel(kind, text: text), systemImage: kind.symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
             if waiting, let pending, pending.canAnswerHere {
@@ -338,10 +338,12 @@ struct RequestRow: View {
         }
     }
 
-    static func doneLabel(_ kind: T3RequestKind) -> String {
+    static func doneLabel(_ kind: T3RequestKind, text: String = "") -> String {
         switch kind {
         case .approval: return "Asked for approval"
-        case .question: return "Asked"
+        case .question:
+            let answered = text.split(separator: "\n").contains { $0.hasPrefix("✓ ") || $0.hasPrefix("✎ ") }
+            return answered ? "Asked · answered" : "Asked"
         case .secret: return "Asked for a secret"
         case .link: return "Asked to link"
         }
