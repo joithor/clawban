@@ -289,10 +289,18 @@ struct ThemePalette: Equatable, Sendable {
     var appearance: ThemeAppearance
 
     var canvasColor: ThemeColor
+    var toolbarColor: ThemeColor
+    var toolbarBorderColor: ThemeColor
     var sidebarColor: ThemeColor
+    var sidebarTextColor: ThemeColor
+    var sidebarMutedColor: ThemeColor
+    var sidebarRowHoverColor: ThemeColor
+    var sidebarRowSelectedColor: ThemeColor
+    var sidebarBorderColor: ThemeColor
     var columnColor: ThemeColor
     var cardColor: ThemeColor
     var cardHoverColor: ThemeColor
+    var cardBorderColor: ThemeColor
     var hairlineColor: ThemeColor
     var hairlineStrongColor: ThemeColor
     var textColor: ThemeColor
@@ -315,10 +323,18 @@ struct ThemePalette: Equatable, Sendable {
     var colorScheme: ColorScheme { appearance.colorScheme }
 
     var canvas: Color { canvasColor.color }
+    var toolbar: Color { toolbarColor.color }
+    var toolbarBorder: Color { toolbarBorderColor.color }
     var sidebar: Color { sidebarColor.color }
+    var sidebarText: Color { sidebarTextColor.color }
+    var sidebarMuted: Color { sidebarMutedColor.color }
+    var sidebarRowHover: Color { sidebarRowHoverColor.color }
+    var sidebarRowSelected: Color { sidebarRowSelectedColor.color }
+    var sidebarBorder: Color { sidebarBorderColor.color }
     var column: Color { columnColor.color }
     var card: Color { cardColor.color }
     var cardHover: Color { cardHoverColor.color }
+    var cardBorder: Color { cardBorderColor.color }
     var hairline: Color { hairlineColor.color }
     var hairlineStrong: Color { hairlineStrongColor.color }
     var text: Color { textColor.color }
@@ -345,10 +361,18 @@ struct ThemePalette: Equatable, Sendable {
         name: "Clawban Classic",
         appearance: .dark,
         canvasColor: ThemeColor(r: 0.031, g: 0.031, blue: 0.039),
+        toolbarColor: ThemeColor(r: 0.031, g: 0.031, blue: 0.039),
+        toolbarBorderColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.07),
         sidebarColor: ThemeColor(r: 0.043, g: 0.043, blue: 0.051),
+        sidebarTextColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.92),
+        sidebarMutedColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.52),
+        sidebarRowHoverColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.06),
+        sidebarRowSelectedColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.11),
+        sidebarBorderColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.08),
         columnColor: ThemeColor(r: 0.059, g: 0.059, blue: 0.071),
         cardColor: ThemeColor(r: 0.090, g: 0.090, blue: 0.106),
         cardHoverColor: ThemeColor(r: 0.114, g: 0.114, blue: 0.133),
+        cardBorderColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.09),
         hairlineColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.07),
         hairlineStrongColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.14),
         textColor: ThemeColor(r: 1, g: 1, b: 1, a: 0.92),
@@ -367,55 +391,67 @@ struct ThemePalette: Equatable, Sendable {
         cyanColor: ThemeColor(r: 0.25, g: 0.78, blue: 0.88)
     )
 
-    /// Builds a balanced Clawban palette from a T3 Code theme's color role map (`canvas`, `sidebar`, `muted`,
-    /// `secondary`, `surface`, `surfaceRaised`, `accentSurface`, `border`, `input`, `text`, `textMuted`, `accent`, …).
-    /// Handles both full 60-token T3 themes and minimal custom themes that only set `canvas` and `accent`.
+    /// Builds a balanced Clawban palette from a T3 Code theme's color role map (`canvas`, `toolbar`, `sidebar`,
+    /// `sidebarRowSelected`, `muted`, `secondary`, `surfaceRaised`, `accentSurface`, `border`, `input`, `text`,
+    /// `textMuted`, `accent`, …). Handles both full 60-token T3 themes and minimal custom themes.
     static func fromT3Colors(id: String, name: String, appearance: ThemeAppearance, colors: [String: String]) -> ThemePalette {
         func c(_ key: String) -> ThemeColor? { ThemeColor.parse(colors[key]) }
         let isDark = appearance == .dark
 
         let canvas = c("canvas") ?? c("surface") ?? (isDark ? ThemeColor(r: 0.04, g: 0.04, blue: 0.05) : ThemeColor(r: 0.98, g: 0.98, blue: 0.99))
-        let sidebar = c("sidebar") ?? (isDark ? canvas.blended(with: .white, by: 0.03) : canvas.blended(with: .black, by: 0.04))
+        let toolbar = c("toolbar") ?? c("chrome") ?? canvas
+        let sidebar = c("sidebar") ?? (isDark ? canvas.blended(with: .white, by: 0.04) : canvas.blended(with: .black, by: 0.04))
 
         let column: ThemeColor
         let card: ThemeColor
         let cardHover: ThemeColor
+        let cardBorder: ThemeColor
         let hairline: ThemeColor
         let hairlineStrong: ThemeColor
 
         if isDark {
-            let rawCol = c("muted") ?? c("surface") ?? canvas
-            column = rawCol.distance(to: canvas) < 0.024 ? canvas.blended(with: .white, by: 0.04) : rawCol
+            // Keep columns deep and calm (only subtly lifted from canvas), so cards clearly pop on top.
+            let mutedTarget = c("muted") ?? c("surface") ?? canvas.blended(with: .white, by: 0.05)
+            let blendedCol = canvas.blended(with: mutedTarget, by: 0.32)
+            column = blendedCol.distance(to: canvas) < 0.022 ? canvas.blended(with: .white, by: 0.032) : blendedCol
 
-            let rawCard = c("secondary") ?? c("surfaceRaised") ?? column
-            card = rawCard.distance(to: column) < 0.024 ? column.blended(with: .white, by: 0.048) : rawCard
+            let cardTarget = c("secondary") ?? c("surfaceRaised") ?? column.blended(with: .white, by: 0.08)
+            if cardTarget.distance(to: column) < 0.06 {
+                card = column.blended(with: .white, by: 0.075)
+            } else {
+                card = cardTarget
+            }
 
-            let rawHover = c("accentSurface") ?? c("surfaceOverlay") ?? card
-            cardHover = rawHover.distance(to: card) < 0.022 ? card.blended(with: .white, by: 0.045) : rawHover
+            let hoverTarget = c("accentSurface") ?? c("surfaceOverlay") ?? card.blended(with: .white, by: 0.06)
+            cardHover = hoverTarget.distance(to: card) < 0.035 ? card.blended(with: .white, by: 0.055) : hoverTarget
 
             if let border = c("border") {
-                hairline = border.distance(to: card) < 0.06
-                    ? ThemeColor(r: 1, g: 1, b: 1, a: 0.09)
-                    : border.withAlpha(0.60)
+                hairline = border.distance(to: column) < 0.06
+                    ? ThemeColor(r: 1, g: 1, b: 1, a: 0.08)
+                    : border.withAlpha(0.38)
+                cardBorder = border.distance(to: card) < 0.06
+                    ? ThemeColor(r: 1, g: 1, b: 1, a: 0.13)
+                    : border.withAlpha(0.62)
                 let strongBase = c("input") ?? border
                 hairlineStrong = strongBase.distance(to: card) < 0.09
-                    ? ThemeColor(r: 1, g: 1, b: 1, a: 0.17)
-                    : strongBase.withAlpha(0.85)
+                    ? ThemeColor(r: 1, g: 1, b: 1, a: 0.20)
+                    : strongBase.withAlpha(0.88)
             } else {
-                hairline = ThemeColor(r: 1, g: 1, b: 1, a: 0.08)
-                hairlineStrong = ThemeColor(r: 1, g: 1, b: 1, a: 0.16)
+                hairline = ThemeColor(r: 1, g: 1, b: 1, a: 0.07)
+                cardBorder = ThemeColor(r: 1, g: 1, b: 1, a: 0.12)
+                hairlineStrong = ThemeColor(r: 1, g: 1, b: 1, a: 0.18)
             }
         } else {
             let rawCol = c("muted") ?? c("secondary") ?? canvas.blended(with: .black, by: 0.04)
-            // Keep columns subtly recessed below crisp light cards.
             column = rawCol.relativeLuminance > 0.94 ? rawCol.blended(with: c("border") ?? .black, by: 0.25) : rawCol
-            // Cards float cleanly above columns while preserving a hint of the theme tint.
-            card = ThemeColor.white.blended(with: canvas, by: 0.12)
+            card = ThemeColor.white.blended(with: canvas, by: 0.10)
             let hoverTarget = c("accentSurface") ?? column
-            cardHover = card.blended(with: hoverTarget, by: 0.45)
+            cardHover = card.blended(with: hoverTarget, by: 0.42)
 
-            hairline = c("border") ?? ThemeColor(r: 0, g: 0, b: 0, a: 0.10)
-            hairlineStrong = c("input") ?? hairline.blended(with: .black, by: 0.14)
+            let baseBorder = c("border") ?? ThemeColor(r: 0, g: 0, b: 0, a: 0.10)
+            hairline = baseBorder.withAlpha(0.75)
+            cardBorder = baseBorder
+            hairlineStrong = c("input") ?? baseBorder.blended(with: .black, by: 0.14)
         }
 
         let rawText = c("text") ?? (isDark ? ThemeColor(r: 0.96, g: 0.96, blue: 0.98) : ThemeColor(r: 0.15, g: 0.15, blue: 0.17))
@@ -423,12 +459,27 @@ struct ThemePalette: Equatable, Sendable {
 
         let rawDim = c("textMuted") ?? text.blended(with: card, by: 0.38)
         let textDim = rawDim.ensuringContrast(against: card, minRatio: 4.5, toward: text)
-
-        let textFaint = textDim.blended(with: card, by: isDark ? 0.36 : 0.32)
+        let textFaint = textDim.blended(with: card, by: isDark ? 0.34 : 0.30)
 
         let accent = c("accent") ?? c("focus") ?? (isDark ? ThemeColor(r: 0.20, g: 0.42, blue: 0.95) : ThemeColor(r: 0.11, g: 0.31, blue: 0.85))
         let rawAccentFg = c("accentForeground") ?? accent.contrastingForeground()
         let accentForeground = rawAccentFg.contrastRatio(against: accent) >= 3.5 ? rawAccentFg : accent.contrastingForeground()
+
+        // Sidebar tokens from T3 (used for custom themed sidebar rows, eliminating macOS system-blue selection).
+        let rawSidebarSelected = c("sidebarRowSelected") ?? c("accentSurface") ?? (isDark ? sidebar.blended(with: accent, by: 0.22) : sidebar.blended(with: accent, by: 0.16))
+        let sidebarRowSelected = rawSidebarSelected.distance(to: sidebar) < 0.04
+            ? sidebar.blended(with: accent, by: isDark ? 0.24 : 0.18)
+            : rawSidebarSelected
+        let rawSidebarHover = c("sidebarRowHover") ?? sidebar.blended(with: sidebarRowSelected, by: 0.55)
+        let sidebarRowHover = rawSidebarHover.distance(to: sidebar) < 0.025
+            ? sidebar.blended(with: isDark ? .white : .black, by: 0.055)
+            : rawSidebarHover
+        let rawSidebarText = c("sidebarForeground") ?? text
+        let sidebarText = rawSidebarText.ensuringContrast(against: sidebarRowSelected, minRatio: 5.5, toward: isDark ? .white : .black)
+        let rawSidebarMuted = c("sidebarMutedForeground") ?? textDim
+        let sidebarMuted = rawSidebarMuted.ensuringContrast(against: sidebar, minRatio: 4.0, toward: sidebarText)
+        let sidebarBorder = (c("sidebarBorder") ?? c("border") ?? hairline).withAlpha(isDark ? 0.35 : 0.70)
+        let toolbarBorder = (c("toolbarBorder") ?? c("border") ?? hairline).withAlpha(isDark ? 0.38 : 0.75)
 
         let rawCodeBg = c("codeBackground") ?? (isDark ? canvas.blended(with: .black, by: 0.20) : column)
         let codeBackground = rawCodeBg.distance(to: card) < 0.025
@@ -452,10 +503,18 @@ struct ThemePalette: Equatable, Sendable {
             name: name,
             appearance: appearance,
             canvasColor: canvas,
+            toolbarColor: toolbar,
+            toolbarBorderColor: toolbarBorder,
             sidebarColor: sidebar,
+            sidebarTextColor: sidebarText,
+            sidebarMutedColor: sidebarMuted,
+            sidebarRowHoverColor: sidebarRowHover,
+            sidebarRowSelectedColor: sidebarRowSelected,
+            sidebarBorderColor: sidebarBorder,
             columnColor: column,
             cardColor: card,
             cardHoverColor: cardHover,
+            cardBorderColor: cardBorder,
             hairlineColor: hairline,
             hairlineStrongColor: hairlineStrong,
             textColor: text,
@@ -590,7 +649,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "#fcfcfc",
+            "toolbar": "#fcfcfc",
+            "toolbarBorder": "#e4e4e7",
             "sidebar": "#fafafa",
+            "sidebarForeground": "#27272a",
+            "sidebarMutedForeground": "#71717b",
+            "sidebarRowHover": "#f4f4f5",
+            "sidebarRowSelected": "#e8e8ec",
+            "sidebarBorder": "#e4e4e7",
             "surface": "#ffffff",
             "surfaceRaised": "#fcfcfc",
             "surfaceOverlay": "#ffffff",
@@ -611,7 +677,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "#0a0a0a",
+            "toolbar": "#0a0a0a",
+            "toolbarBorder": "#191919",
             "sidebar": "#000000",
+            "sidebarForeground": "#f1f3f7",
+            "sidebarMutedForeground": "#a3a3a3",
+            "sidebarRowHover": "#131313",
+            "sidebarRowSelected": "#1a1b1f",
+            "sidebarBorder": "#191919",
             "surface": "#111111",
             "surfaceRaised": "#161618",
             "surfaceOverlay": "#1c1c1f",
@@ -638,7 +711,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "oklch(0.976531 0.003855 303.226)",
+            "toolbar": "oklch(0.976531 0.003855 303.226)",
+            "toolbarBorder": "oklch(0.914882 0.022965 299.986)",
             "sidebar": "oklch(0.941387 0.014687 300.474)",
+            "sidebarForeground": "oklch(0.222003 0.03479 328.979)",
+            "sidebarMutedForeground": "oklch(0.518417 0.023683 320.681)",
+            "sidebarRowHover": "oklch(0.892522 0.030022 299.704)",
+            "sidebarRowSelected": "oklch(0.843236 0.045818 299.198)",
+            "sidebarBorder": "oklch(0.864805 0.015938 305.371)",
             "surface": "oklch(0.976531 0.003855 303.226)",
             "surfaceRaised": "oklch(0.953326 0.004536 307.676)",
             "surfaceOverlay": "oklch(0.936665 0.005041 310.132)",
@@ -659,7 +739,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "oklch(0.225975 0.031062 293.741)",
+            "toolbar": "oklch(0.225975 0.031062 293.741)",
+            "toolbarBorder": "oklch(0.395417 0.085554 294.182)",
             "sidebar": "oklch(0.266743 0.044689 294.138)",
+            "sidebarForeground": "oklch(0.990339 0.008411 325.64)",
+            "sidebarMutedForeground": "oklch(0.668773 0.021522 302.949)",
+            "sidebarRowHover": "oklch(0.320808 0.062152 294.23)",
+            "sidebarRowSelected": "oklch(0.372806 0.078525 294.203)",
+            "sidebarBorder": "oklch(0.545895 0.027522 299.871)",
             "surface": "oklch(0.225975 0.031062 293.741)",
             "surfaceRaised": "oklch(0.335291 0.026008 296.394)",
             "surfaceOverlay": "oklch(0.386739 0.024023 297.509)",
@@ -686,7 +773,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "oklch(0.982446 0.010114 325.653)",
+            "toolbar": "oklch(0.982446 0.010114 325.653)",
+            "toolbarBorder": "oklch(0.922883 0.021163 328.257)",
             "sidebar": "oklch(0.927848 0.032275 325.847)",
+            "sidebarForeground": "oklch(0.325698 0.116116 325.037)",
+            "sidebarMutedForeground": "oklch(0.494754 0.190937 354.544)",
+            "sidebarRowHover": "oklch(0.89 0.045 326)",
+            "sidebarRowSelected": "oklch(0.85 0.065 328)",
+            "sidebarBorder": "oklch(0.86 0.05 328)",
             "surface": "oklch(0.971835 0.012884 321.894)",
             "surfaceRaised": "oklch(0.988235 0.005049 325.615)",
             "surfaceOverlay": "oklch(1 0 0)",
@@ -707,7 +801,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "oklch(0.229954 0.01913 308.151)",
+            "toolbar": "oklch(0.229954 0.01913 308.151)",
+            "toolbarBorder": "oklch(0.31 0.03 313)",
             "sidebar": "oklch(0.184688 0.01993 324.478)",
+            "sidebarForeground": "oklch(0.980333 0.005618 308.431)",
+            "sidebarMutedForeground": "oklch(0.80 0.025 330)",
+            "sidebarRowHover": "oklch(0.26 0.03 315)",
+            "sidebarRowSelected": "oklch(0.33 0.05 320)",
+            "sidebarBorder": "oklch(0.31 0.03 315)",
             "surface": "oklch(0.26468 0.020969 313.385)",
             "surfaceRaised": "oklch(0.278462 0.023232 311.682)",
             "surfaceOverlay": "oklch(0.153864 0.01564 333.249)",
@@ -734,7 +835,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "oklch(0.971849 0.006739 156.925)",
+            "toolbar": "oklch(0.971849 0.006739 156.925)",
+            "toolbarBorder": "oklch(0.901483 0.025792 162.893)",
             "sidebar": "oklch(0.931731 0.017633 161.269)",
+            "sidebarForeground": "oklch(0.222003 0.03479 328.979)",
+            "sidebarMutedForeground": "oklch(0.51 0.018 162)",
+            "sidebarRowHover": "oklch(0.89 0.028 162)",
+            "sidebarRowSelected": "oklch(0.84 0.04 161)",
+            "sidebarBorder": "oklch(0.861731 0.01564 166.088)",
             "surface": "oklch(0.971849 0.006739 156.925)",
             "surfaceRaised": "oklch(0.947748 0.004628 159.403)",
             "surfaceOverlay": "oklch(0.930656 0.003382 159.754)",
@@ -755,7 +863,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "oklch(0.260865 0.02152 162.75)",
+            "toolbar": "oklch(0.260865 0.02152 162.75)",
+            "toolbarBorder": "oklch(0.464636 0.066083 158.72)",
             "sidebar": "oklch(0.309925 0.032827 160.944)",
+            "sidebarForeground": "oklch(0.990339 0.008411 325.64)",
+            "sidebarMutedForeground": "oklch(0.711387 0.007643 175.89)",
+            "sidebarRowHover": "oklch(0.374959 0.047124 159.686)",
+            "sidebarRowSelected": "oklch(0.437466 0.060406 158.958)",
+            "sidebarBorder": "oklch(0.569253 0.015933 167.062)",
             "surface": "oklch(0.260865 0.02152 162.75)",
             "surfaceRaised": "oklch(0.363192 0.016572 165.32)",
             "surfaceOverlay": "oklch(0.411828 0.014378 166.627)",
@@ -782,7 +897,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "oklch(0.974199 0.002856 241.597)",
+            "toolbar": "oklch(0.974199 0.002856 241.597)",
+            "toolbarBorder": "oklch(0.91295 0.018827 241.836)",
             "sidebar": "oklch(0.939254 0.01193 241.729)",
+            "sidebarForeground": "oklch(0.222003 0.03479 328.979)",
+            "sidebarMutedForeground": "oklch(0.52 0.02 250)",
+            "sidebarRowHover": "oklch(0.89 0.025 242)",
+            "sidebarRowSelected": "oklch(0.84 0.038 242)",
+            "sidebarBorder": "oklch(0.867646 0.013482 252.362)",
             "surface": "oklch(0.974199 0.002856 241.597)",
             "surfaceRaised": "oklch(0.951058 0.002962 258.339)",
             "surfaceOverlay": "oklch(0.934442 0.003181 269.1)",
@@ -803,7 +925,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "oklch(0.244324 0.025279 248.13)",
+            "toolbar": "oklch(0.244324 0.025279 248.13)",
+            "toolbarBorder": "oklch(0.438411 0.048436 248.463)",
             "sidebar": "oklch(0.292338 0.036922 246.512)",
+            "sidebarForeground": "oklch(0.990339 0.008411 325.64)",
+            "sidebarMutedForeground": "oklch(0.68 0.015 265)",
+            "sidebarRowHover": "oklch(0.35 0.05 245)",
+            "sidebarRowSelected": "oklch(0.411457 0.06378 245.059)",
+            "sidebarBorder": "oklch(0.52 0.025 252)",
             "surface": "oklch(0.244324 0.025279 248.13)",
             "surfaceRaised": "oklch(0.351283 0.020967 253.719)",
             "surfaceOverlay": "oklch(0.401763 0.018864 257.338)",
@@ -830,7 +959,14 @@ enum T3BuiltInThemes {
         defaultAppearance: .dark,
         lightColors: [
             "canvas": "oklch(0.976548 0.004651 56.345)",
+            "toolbar": "oklch(0.976548 0.004651 56.345)",
+            "toolbarBorder": "oklch(0.916455 0.019184 46.161)",
             "sidebar": "oklch(0.942254 0.012798 48.033)",
+            "sidebarForeground": "oklch(0.222003 0.03479 328.979)",
+            "sidebarMutedForeground": "oklch(0.53 0.016 40)",
+            "sidebarRowHover": "oklch(0.89 0.025 46)",
+            "sidebarRowSelected": "oklch(0.84 0.04 45)",
+            "sidebarBorder": "oklch(0.873828 0.014933 43.39)",
             "surface": "oklch(0.976548 0.004651 56.345)",
             "surfaceRaised": "oklch(0.954082 0.003386 38.807)",
             "surfaceOverlay": "oklch(0.937828 0.002976 17.277)",
@@ -851,7 +987,14 @@ enum T3BuiltInThemes {
         ],
         darkColors: [
             "canvas": "oklch(0.254791 0.018181 36.124)",
+            "toolbar": "oklch(0.254791 0.018181 36.124)",
+            "toolbarBorder": "oklch(0.449439 0.044575 43.479)",
             "sidebar": "oklch(0.302927 0.029855 43.249)",
+            "sidebarForeground": "oklch(0.990339 0.008411 325.64)",
+            "sidebarMutedForeground": "oklch(0.70 0.012 35)",
+            "sidebarRowHover": "oklch(0.36 0.045 45)",
+            "sidebarRowSelected": "oklch(0.428286 0.060812 48.554)",
+            "sidebarBorder": "oklch(0.52 0.025 44)",
             "surface": "oklch(0.254791 0.018181 36.124)",
             "surfaceRaised": "oklch(0.354032 0.01564 26.809)",
             "surfaceOverlay": "oklch(0.402193 0.014658 19.653)",

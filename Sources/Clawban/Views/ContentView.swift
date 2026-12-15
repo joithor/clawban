@@ -24,6 +24,8 @@ struct ContentView: View {
             if let board = store.board(store.selectedBoardID) {
                 // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.
                 BoardView(board: board, editingBoard: $editingBoard)
+                    .toolbarBackground(Theme.toolbar, for: .windowToolbar)
+                    .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
             } else {
                 ContentUnavailableView {
                     Label("No board", systemImage: "rectangle.3.group")
@@ -32,10 +34,16 @@ struct ContentView: View {
                 } actions: {
                     Button("New Board…") { showingNewBoard = true }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.canvas)
+                .toolbarBackground(Theme.toolbar, for: .windowToolbar)
+                .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
             }
         }
         .containerBackground(Theme.canvas, for: .window)
-        .toolbarBackground(Theme.canvas, for: .windowToolbar)
+        .toolbarBackground(Theme.toolbar, for: .windowToolbar)
+        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .background { WindowThemeBridge(palette: Theme.palette) }
         // The card panel lives in BoardView, over the board's trailing edge.
         .background { CloseCardPanelShortcut() }
         .sheet(isPresented: $showingNewBoard) {
@@ -117,6 +125,7 @@ struct AgentRow: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var cardID: UUID
+    @State private var hovering = false
 
     var body: some View {
         if let card = store.card(cardID) { rowContent(card) }
@@ -128,18 +137,23 @@ struct AgentRow: View {
         HStack(spacing: 4) {
             Button { Self.open(card, store: store) } label: {
                 let yourTurn = store.awaitsUser(card)
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
-                        Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? .secondary, size: 10, lineWidth: 1.5)
-                            .frame(width: 14)
+                        Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted, size: 10, lineWidth: 1.5)
+                            .frame(width: 15)
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                            .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+                            .font(.system(size: 12))
+                            .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted)
+                            .frame(width: 15)
                     }
-                    Text(card.title).lineLimit(1)
+                    Text(card.title)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.sidebarText)
+                        .lineLimit(1)
                     if store.agentGroup(card) == .recentlyFinished {
                         Spacer(minLength: 2)
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
                             .help("Finished since you last opened it in T3")
                     }
                     if let status = reviewStatus(card) {
@@ -157,8 +171,10 @@ struct AgentRow: View {
                 PRReviewButton(pullRequests: prs, style: .compact)
             }
         }
-        // Agent rows aren't list selections: the list's selection is the board, and a card's id there means "No board".
-        .selectionDisabled()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .onHover { hovering = $0 }
         .contextMenu {
             if let link = card.agent?.link {
                 Button("Open in T3 Code") { T3Client.open(link: link) }
@@ -208,9 +224,15 @@ struct BoardRow: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     var boardID: UUID
+    var sectionID: UUID?
     @Binding var editingBoard: Board?
     @Binding var confirmDelete: Board?
     @Binding var confirmCompletion: Board?
+    @State private var hovering = false
+    @State private var dropTargeted = false
+
+    private var isSelected: Bool { store.selectedBoardID == boardID }
+
     var body: some View {
         if let board = store.board(boardID) { rowContent(board) }
     }
@@ -220,16 +242,25 @@ struct BoardRow: View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
         let waiting = summary.needingUserIDs.count
-        Label {
-            HStack {
-                Text(board.name).lineLimit(1).opacity(board.isCompleted ? 0.6 : 1)
-                Spacer()
+        Button {
+            store.selectedBoardID = board.id
+        } label: {
+            HStack(spacing: 7) {
+                BoardIconView(board: board, size: 15)
+                    .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
+                    .frame(width: 16)
+                Text(board.name)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(Theme.sidebarText)
+                    .lineLimit(1)
+                    .opacity(board.isCompleted ? 0.6 : 1)
+                Spacer(minLength: 4)
                 if board.mate != nil {
                     Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
                         .help("This board has a mate T3 thread")
                 }
                 if board.linear?.lastSyncError != nil {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
                 if board.openInboxCount > 0 {
@@ -240,16 +271,42 @@ struct BoardRow: View {
                         .help("\(board.openInboxCount) inbox item(s) from the minion")
                 }
                 if waiting > 0 {
-                    Image(systemName: "questionmark.bubble.fill").foregroundStyle(.orange)
+                    Image(systemName: "questionmark.bubble.fill").font(.caption2).foregroundStyle(.orange)
                         .help("\(waiting) card(s) need you: an agent needs input or finished without a PR")
                 }
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? Theme.sidebarText.opacity(0.88) : Theme.sidebarMuted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Theme.ink.opacity(isSelected ? 0.12 : 0.06), in: Capsule())
+                }
             }
-        } icon: {
-            BoardIconView(board: board, size: 16)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
+            .overlay(alignment: .top) {
+                if dropTargeted {
+                    Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .badge(count)
-        .tag(board.id)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
+        .dropDestination(for: String.self) { items, _ in
+            dropTargeted = false
+            guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag,
+                  moving != board.id else { return false }
+            store.moveBoard(moving, toSection: sectionID, before: board.id)
+            return true
+        } isTargeted: { dropTargeted = $0 }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
             Menu("Move to Section") {
@@ -287,65 +344,72 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        @Bindable var store = store
-        List(selection: $store.selectedBoardID) {
-            let personal = store.boardIDs(linked: false)
-            let linked = store.boardIDs(linked: true)
-            Section {
-                ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
-                    .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: personal, at: index) }
-            } header: {
+        ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                let personal = store.boardIDs(linked: false)
+                let linked = store.boardIDs(linked: true)
+
                 dropHeader("Boards", section: nil)
-            }
-            if !linked.isEmpty {
-                Section {
-                    ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
-                        .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: linked, at: index) }
-                } header: {
-                    dropHeader("Linear", section: nil)
+                ForEach(personal, id: \.self) { id in
+                    BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                             confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
                 }
-            }
-            ForEach(store.sections) { section in
-                let ids = store.boardIDs(inSection: section.id)
-                Section {
-                    ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
-                        .dropDestination(for: String.self) { items, index in dropBoards(items, into: section.id, ids: ids, at: index) }
-                } header: {
+
+                if !linked.isEmpty {
+                    dropHeader("Linear", section: nil).padding(.top, 10)
+                    ForEach(linked, id: \.self) { id in
+                        BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                                 confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+                    }
+                }
+
+                ForEach(store.sections) { section in
+                    let ids = store.boardIDs(inSection: section.id)
                     dropHeader(section.name, section: section.id)
+                        .padding(.top, 10)
                         .draggable(SidebarDrag.section(section.id)) { DragChip(text: section.name) }
                         .contextMenu {
                             Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
                             Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
                         }
+                    ForEach(ids, id: \.self) { id in
+                        BoardRow(boardID: id, sectionID: section.id, editingBoard: $editingBoard,
+                                 confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+                    }
                 }
-            }
-            ForEach(store.agentGroups) { entry in
-                Section {
-                    ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
-                } header: {
+
+                ForEach(store.agentGroups) { entry in
                     HStack {
                         Text("\(entry.group.title) · \(entry.ids.count)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.sidebarMuted)
+                        Spacer()
                         if entry.group == .recentlyFinished {
-                            Spacer()
                             Button("Clear All") { store.markAllFinishesRead() }
                                 .buttonStyle(.plain)
-                                .foregroundStyle(Theme.textDim)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.sidebarMuted)
                                 .help("Mark every finished run as seen")
                         }
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 12)
+                    .padding(.bottom, 3)
+
+                    ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
                 }
             }
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
         }
-        .listStyle(.sidebar)
-        // Backstop: if a click still selects an agent row (its id isn't a board), undo that and treat it as the click.
-        .onChange(of: store.selectedBoardID) { old, new in
-            guard let new, store.board(new) == nil, let card = store.card(new) else { return }
-            store.selectedBoardID = old
-            AgentRow.open(card, store: store)
-        }
+        .scrollIndicators(.automatic)
         .scrollContentBackground(.hidden)
-        .background(Theme.sidebar)
-        .safeAreaInset(edge: .bottom) { statusFooter }
+        .background(Theme.sidebar.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusFooter }
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(Theme.sidebarBorder).frame(width: 1).ignoresSafeArea()
+        }
         .toolbar {
             ToolbarItem {
                 Menu {
@@ -395,13 +459,6 @@ struct SidebarView: View {
         }
     }
 
-    /// A board dropped between rows of a list (`ids`, in order): into that list's section, before the row at `index`.
-    /// The List draws the insertion line itself and clears it when the drag ends, however it ends.
-    private func dropBoards(_ items: [String], into section: UUID?, ids: [UUID], at index: Int) {
-        guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag else { return }
-        store.moveBoard(moving, toSection: section, before: index < ids.count ? ids[index] : nil)
-    }
-
     /// A section header that takes dropped boards (into the section) and, for custom sections, dropped sections
     /// (reordering them before this one).
     private func dropHeader(_ title: String, section: UUID?) -> some View {
@@ -417,9 +474,12 @@ private struct DropHeader: View {
 
     var body: some View {
         Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.sidebarMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-            .background(targeted ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(targeted ? Theme.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { items, _ in
                 targeted = false
@@ -447,31 +507,35 @@ private struct DragChip: View {
 
 extension SidebarView {
     private var statusFooter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Circle().fill(t3Color).frame(width: 7, height: 7)
-                Text(t3Text).font(.caption).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 6) {
-                if linear.isSyncing {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Circle().fill(linear.lastError == nil ? (linear.isConfigured ? .green : .gray) : .yellow)
-                        .frame(width: 7, height: 7)
+        VStack(alignment: .leading, spacing: 5) {
+            Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Circle().fill(t3Color).frame(width: 7, height: 7)
+                    Text(t3Text).font(.caption).foregroundStyle(Theme.sidebarMuted)
                 }
-                Text(linearText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .help(linear.lastError ?? "")
+                HStack(spacing: 6) {
+                    if linear.isSyncing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Circle().fill(linear.lastError == nil ? (linear.isConfigured ? Theme.green : Theme.sidebarMuted.opacity(0.6)) : Theme.amber)
+                            .frame(width: 7, height: 7)
+                    }
+                    Text(linearText).font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                        .help(linear.lastError ?? "")
+                }
             }
+            .padding(10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .background(Theme.sidebar)
     }
 
     private var t3Color: Color {
         switch agents.t3Reachable {
-        case true?: .green
-        case false?: .red
-        case nil: T3Client.isInstalled ? .gray : .red
+        case true?: Theme.green
+        case false?: Theme.red
+        case nil: T3Client.isInstalled ? Theme.sidebarMuted.opacity(0.6) : Theme.red
         }
     }
 
@@ -493,6 +557,44 @@ extension SidebarView {
     }
 }
 
+
+/// Syncs the hosting NSWindow's background color, appearance, and titlebar chrome with the active theme so
+/// the titlebar and window edges match the canvas instead of showing macOS's default grey chrome.
+private struct WindowThemeBridge: NSViewRepresentable {
+    var palette: ThemePalette
+
+    func makeNSView(context: Context) -> BridgeView {
+        let v = BridgeView()
+        v.palette = palette
+        return v
+    }
+
+    func updateNSView(_ view: BridgeView, context: Context) {
+        view.palette = palette
+        view.apply()
+    }
+
+    final class BridgeView: NSView {
+        var palette: ThemePalette = .classic
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            guard let window else { return }
+            let bg = palette.toolbarColor.nsColor
+            if window.backgroundColor != bg { window.backgroundColor = bg }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
+            let target: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
+            if window.appearance?.name != target {
+                window.appearance = NSAppearance(named: target)
+            }
+        }
+    }
+}
 
 /// What a sidebar drag carries: a board or a section, as text.
 enum SidebarDrag {

@@ -35,14 +35,18 @@ final class T3ThemeTests: XCTestCase {
             for appearance in ThemeAppearance.allCases {
                 let p = preset.palette(for: appearance)
                 XCTAssertEqual(p.appearance, appearance)
-                XCTAssertGreaterThan(p.columnColor.distance(to: p.cardColor), 0.015,
-                                     "\(preset.id) \(appearance) card should separate from column")
-                XCTAssertGreaterThan(p.cardColor.distance(to: p.cardHoverColor), 0.01,
+                XCTAssertGreaterThan(p.columnColor.distance(to: p.cardColor), 0.035,
+                                     "\(preset.id) \(appearance) card should clearly separate from column")
+                XCTAssertGreaterThan(p.cardColor.distance(to: p.cardHoverColor), 0.015,
                                      "\(preset.id) \(appearance) hover should separate from card")
+                XCTAssertGreaterThan(p.sidebarColor.distance(to: p.sidebarRowSelectedColor), 0.035,
+                                     "\(preset.id) \(appearance) selected sidebar row should separate from sidebar")
                 XCTAssertGreaterThanOrEqual(p.textColor.contrastRatio(against: p.cardColor), 6.9,
                                             "\(preset.id) \(appearance) text contrast")
                 XCTAssertGreaterThanOrEqual(p.textDimColor.contrastRatio(against: p.cardColor), 4.4,
                                             "\(preset.id) \(appearance) dim text contrast")
+                XCTAssertGreaterThanOrEqual(p.sidebarTextColor.contrastRatio(against: p.sidebarRowSelectedColor), 5.4,
+                                            "\(preset.id) \(appearance) sidebar selected text contrast")
                 XCTAssertGreaterThanOrEqual(p.accentForegroundColor.contrastRatio(against: p.accentColor), 3.4,
                                             "\(preset.id) \(appearance) accent button foreground contrast")
             }

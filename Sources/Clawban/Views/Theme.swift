@@ -8,10 +8,18 @@ enum Theme {
     @MainActor static var revision: Int { ThemeStore.shared.revision }
 
     @MainActor static var canvas: Color { palette.canvas }
+    @MainActor static var toolbar: Color { palette.toolbar }
+    @MainActor static var toolbarBorder: Color { palette.toolbarBorder }
     @MainActor static var sidebar: Color { palette.sidebar }
+    @MainActor static var sidebarText: Color { palette.sidebarText }
+    @MainActor static var sidebarMuted: Color { palette.sidebarMuted }
+    @MainActor static var sidebarRowHover: Color { palette.sidebarRowHover }
+    @MainActor static var sidebarRowSelected: Color { palette.sidebarRowSelected }
+    @MainActor static var sidebarBorder: Color { palette.sidebarBorder }
     @MainActor static var column: Color { palette.column }
     @MainActor static var card: Color { palette.card }
     @MainActor static var cardHover: Color { palette.cardHover }
+    @MainActor static var cardBorder: Color { palette.cardBorder }
     @MainActor static var hairline: Color { palette.hairline }
     @MainActor static var hairlineStrong: Color { palette.hairlineStrong }
     @MainActor static var text: Color { palette.text }

@@ -122,12 +122,17 @@ struct ClawbanApp: App {
                 .environment(api)
                 .environment(dueToday)
                 .environment(themes)
+                .preferredColorScheme(themes.colorScheme)
+                .tint(themes.palette.accent)
         }
 
         MenuBarExtra {
             MenuBarView()
                 .environment(store)
                 .environment(agents)
+                .environment(themes)
+                .preferredColorScheme(themes.colorScheme)
+                .tint(themes.palette.accent)
         } label: {
             let waiting = store.needingUserCount
             Image(systemName: waiting > 0 ? "rectangle.3.group.bubble.fill" : "rectangle.3.group")

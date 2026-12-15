@@ -4,6 +4,7 @@ struct BoardView: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @Environment(ThemeStore.self) private var themes
     /// The selected board. The chrome (toolbar, sheets, panels) acts on it; canvases of recent boards stay alive behind it.
     var board: Board
     @Binding var editingBoard: Board?
@@ -209,7 +210,10 @@ struct BoardView: View {
                             .equatable()
                             .environment(store)
                             .environment(agents)
-                            .environment(linear))
+                            .environment(linear)
+                            .environment(themes)
+                            .preferredColorScheme(themes.colorScheme)
+                            .tint(themes.palette.accent))
                     // Outside the hosting view, so the canvas takes its new size in the same layout pass as
                     // the panel, not whenever the hosted graph next updates.
                     .padding(.trailing, active ? mateInset : 0)
@@ -287,6 +291,7 @@ struct BoardStatsBar: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @Environment(ThemeStore.self) private var themes
     var board: Board
     /// Opens the board's PR panel.
     var openPRs: () -> Void = {}
@@ -383,8 +388,8 @@ struct BoardStatsBar: View {
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             ZStack {
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                if linear.isSyncing && board.isLinear { LoadingBar(color: Theme.indigo) }
+                Rectangle().fill(Theme.toolbarBorder).frame(height: 1)
+                if linear.isSyncing && board.isLinear { LoadingBar(color: Theme.accent) }
             }
         }
         .animation(Theme.springy, value: running)
@@ -977,12 +982,12 @@ private struct CardChrome: ViewModifier {
             .background {
                 RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
                     .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
-                    .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.35 : 0.18)), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
+                    .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
             }
             .overlay {
                 if let special { special } else {
                     RoundedRectangle(cornerRadius: 9)
-                        .strokeBorder(isSelected ? Theme.accent : (hovering ? Theme.hairlineStrong : Theme.hairline),
+                        .strokeBorder(isSelected ? Theme.accent : (hovering ? Theme.hairlineStrong : Theme.cardBorder),
                                       lineWidth: isSelected ? 1.5 : 1)
                 }
             }
