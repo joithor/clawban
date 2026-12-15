@@ -319,10 +319,10 @@ struct BoardRow: View {
         .dropDestination(for: String.self) { items, _ in
             dropTargeted = false
             guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag,
-                  moving != board.id else { return false }
+                  moving != board.id, !board.isCompleted else { return false }
             store.moveBoard(moving, toSection: sectionID, before: board.id)
             return true
-        } isTargeted: { dropTargeted = $0 }
+        } isTargeted: { dropTargeted = $0 && !board.isCompleted }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
             Menu("Move to Section") {
@@ -350,6 +350,10 @@ struct SidebarView: View {
     @Binding var editingBoard: Board?
     @Binding var prefillBoard: BoardPrefill?
     @AppStorage(SuggestedMates.collapsedKey) private var suggestionsCollapsed = false
+    @AppStorage(BoardCompletion.collapsedKey) private var completedCollapsed = true
+    /// The natural height of the pinned sections' content.
+    @State private var pinnedHeight: CGFloat = 0
+    private static let pinnedMaxHeight: CGFloat = 240
     @State private var confirmDelete: Board?
     /// The board whose Complete Board… or Reopen Board… waits for confirmation.
     @State private var confirmCompletion: Board?
@@ -374,7 +378,12 @@ struct SidebarView: View {
         .scrollIndicators(.automatic)
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { IntegrationsFooter() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                pinnedSections
+                IntegrationsFooter()
+            }
+        }
         // Rows scroll out of sight below the window buttons, not behind them.
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)
@@ -439,7 +448,7 @@ struct SidebarView: View {
         }
     }
 
-    /// The sidebar's rows: boards, Linear boards, the user's sections, agents, then suggestions. Apart from `body`,
+    /// The sidebar's rows: boards, Linear boards, the user's sections, then agents. Apart from `body`,
     /// which is too slow to type-check with them inline.
     @ViewBuilder
     private var listContent: some View {
@@ -495,38 +504,45 @@ struct SidebarView: View {
 
             ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
         }
-
-        suggestedSection
     }
 
-    /// Linear projects the user is on that have no board yet.
+    /// Pinned under the scrolling rows: completed boards, then Linear projects the user is on that have no board yet.
+    /// Both fold up. Expanded, they scroll past `pinnedMaxHeight` so they never crowd out the open boards.
     @ViewBuilder
-    private var suggestedSection: some View {
+    private var pinnedSections: some View {
+        let completed = store.completedBoardIDs
         let suggestions = suggested.visible(linkedProjectIDs: store.linkedLinearProjectIDs)
-        if !suggestions.isEmpty {
-            Button {
-                withAnimation(Theme.springy) { suggestionsCollapsed.toggle() }
-            } label: {
-                HStack(spacing: 5) {
-                    Text("Suggested Mates · \(suggestions.count)")
-                        .font(.system(size: 11, weight: .semibold))
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .rotationEffect(.degrees(suggestionsCollapsed ? 0 : 90))
-                    Spacer(minLength: 0)
+        if !completed.isEmpty || !suggestions.isEmpty {
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !completed.isEmpty {
+                            FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
+                                       help: "Boards you completed. Right-click one to reopen it.")
+                            if !completedCollapsed {
+                                ForEach(completed, id: \.self) { id in
+                                    BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                                             confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+                                }
+                            }
+                        }
+                        if !suggestions.isEmpty {
+                            FoldHeader(title: "Suggested Mates · \(suggestions.count)", collapsed: $suggestionsCollapsed,
+                                       help: "Linear projects you're on that have no board yet.")
+                            if !suggestionsCollapsed {
+                                ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pinnedHeight = $0 }
                 }
-                .foregroundStyle(Theme.sidebarMuted)
-                .contentShape(Rectangle())
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(pinnedHeight, Self.pinnedMaxHeight))
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 3)
-            .help("Linear projects you're on that have no board yet. Click to \(suggestionsCollapsed ? "show" : "hide") them.")
-            .accessibilityValue(suggestionsCollapsed ? "Collapsed" : "Expanded")
-            if !suggestionsCollapsed {
-                ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
-            }
+            .background(Theme.sidebar)
         }
     }
 
@@ -534,6 +550,34 @@ struct SidebarView: View {
     /// (reordering them before this one).
     private func dropHeader(_ title: String, section: UUID?) -> some View {
         DropHeader(title: title, section: section)
+    }
+}
+
+/// The header of a section that folds up when clicked.
+private struct FoldHeader: View {
+    let title: String
+    @Binding var collapsed: Bool
+    let help: String
+
+    var body: some View {
+        Button {
+            withAnimation(Theme.springy) { collapsed.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.sidebarMuted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(help) Click to \(collapsed ? "show" : "hide") them.")
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
     }
 }
 

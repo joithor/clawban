@@ -192,7 +192,8 @@ extension AppStore {
         }
         func listKey(_ d: AppData) -> [BoardListEntry] {
             d.boards.sorted { $0.sortOrder < $1.sortOrder }
-                .map { BoardListEntry(id: $0.id, isLinear: $0.isLinear, sectionID: $0.sectionID) }
+                .map { BoardListEntry(id: $0.id, isLinear: $0.isLinear, sectionID: $0.sectionID,
+                                      completedAt: $0.completedAt) }
         }
         if listKey(old) != listKey(new) || (old.sections ?? []) != (new.sections ?? []) { boardListSignal.bump() }
 
@@ -219,6 +220,7 @@ extension AppStore {
         let id: UUID
         let isLinear: Bool
         let sectionID: UUID?
+        let completedAt: Date?
     }
 
     /// The sidebar's agent groups and the menu bar's waiting list, from the cards as they are now.

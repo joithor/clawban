@@ -260,12 +260,24 @@ final class AppStore {
         return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
     }
 
-    /// The board in order, personal then linked, as ids: tracks only membership/order changes.
+    /// The open boards outside any section, in order, personal or linked, as ids: tracks only membership/order changes.
     func boardIDs(linked: Bool) -> [UUID] {
         boardListSignal.track()
         let sections = Set((storage.sections ?? []).map(\.id))
         return storage.boards.sorted { $0.sortOrder < $1.sortOrder }
-            .filter { $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+            .filter { !$0.isCompleted && $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+    }
+
+    /// Completed boards from every section, the latest completed first.
+    var completedBoardIDs: [UUID] {
+        boardListSignal.track()
+        return storage.boards.filter(\.isCompleted)
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }.map(\.id)
+    }
+
+    var hasLinearBoards: Bool {
+        boardListSignal.track()
+        return storage.boards.contains(where: \.isLinear)
     }
 
     /// The Linear projects boards mirror. A board's project is set when it's made, so this tracks only board membership.
@@ -280,9 +292,10 @@ final class AppStore {
         return (storage.sections ?? []).sorted { $0.sortOrder < $1.sortOrder }
     }
 
+    /// The section's open boards; completed ones are in `completedBoardIDs`.
     func boardIDs(inSection id: UUID) -> [UUID] {
         boardListSignal.track()
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { $0.sectionID == id }.map(\.id)
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { !$0.isCompleted && $0.sectionID == id }.map(\.id)
     }
 
     @discardableResult

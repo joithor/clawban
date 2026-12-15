@@ -12,7 +12,7 @@ struct IntegrationsFooter: View {
 
     private var statuses: [IntegrationStatus] {
         [.t3(installed: T3Client.isInstalled, reachable: agents.t3Reachable, control: agents.t3Control),
-         .linear(configured: linear.isConfigured, needed: !store.boardIDs(linked: true).isEmpty,
+         .linear(configured: linear.isConfigured, needed: store.hasLinearBoards,
                  syncing: linear.isSyncing, error: linear.lastError, syncedAt: linear.lastSyncedAt),
          .grafana(grafana)]
     }

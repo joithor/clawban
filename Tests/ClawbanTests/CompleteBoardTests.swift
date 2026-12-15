@@ -209,6 +209,28 @@ final class CompleteBoardTests: XCTestCase {
         XCTAssertNil(BoardCompletion.sidebarIcon(for: board))
     }
 
+    func testCompletedBoardsLeaveTheirSidebarGroup() {
+        let store = AppStore(fileURL: fileURL)
+        let a = store.addBoard(Board(name: "A", columns: Board.personalColumns()))
+        let b = store.addBoard(Board(name: "B", columns: Board.personalColumns()))
+        let section = store.addSection(name: "Work")
+        store.setSection(section.id, forBoard: b.id)
+        XCTAssertEqual(store.completedBoardIDs, [])
+
+        let changed = expectation(description: "The sidebar hears about the completion")
+        withObservationTracking { _ = store.boardIDs(linked: false) } onChange: { changed.fulfill() }
+        store.setCompleted(true, boardID: a.id)
+        wait(for: [changed], timeout: 1)
+        store.setCompleted(true, boardID: b.id)
+        XCTAssertFalse(store.boardIDs(linked: false).contains(a.id))
+        XCTAssertEqual(store.boardIDs(inSection: section.id), [])
+        XCTAssertEqual(store.completedBoardIDs, [b.id, a.id], "Latest completed first")
+
+        store.setCompleted(false, boardID: b.id)
+        XCTAssertEqual(store.boardIDs(inSection: section.id), [b.id], "Back in its section once reopened")
+        XCTAssertEqual(store.completedBoardIDs, [a.id])
+    }
+
     func testMCPBoardInfoShowsCompleted() throws {
         let store = AppStore(fileURL: fileURL)
         let b = store.addBoard(Board(name: "Eng", columns: Board.personalColumns()))
