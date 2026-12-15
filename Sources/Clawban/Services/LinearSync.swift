@@ -13,7 +13,8 @@ final class LinearSync {
     private(set) var isSyncing = false
     private(set) var lastError: String?
     private(set) var lastSyncedAt: Date?
-    /// The Linear key, saved by `saveKey` (see `Secrets`) and deleted only by `removeKey` (the user's "Remove Key").
+    /// The Linear API key, if the user pasted one instead of signing in. Saved by `saveKey` (see `Secrets`) and deleted
+    /// only by `removeKey` (the user's "Remove Key").
     private(set) var apiKey: String?
 
     func saveKey(_ key: String) {
@@ -26,6 +27,31 @@ final class LinearSync {
         Secrets.remove("linear-api-key")
     }
 
+    /// Signed in through Linear's MCP server (no API key needed). Used over the API key when both are set.
+    private(set) var oauth: LinearOAuthSession?
+    var isSignedIn: Bool { oauth != nil }
+
+    /// Opens Linear's consent page in the browser and keeps the tokens it hands back. Returns the user's name.
+    @discardableResult
+    func signIn() async throws -> String {
+        let tokens = try await LinearOAuth.signIn()
+        let session = LinearOAuthSession(tokens: tokens)
+        let name = try await LinearClient(auth: .oauth(session)).viewerName()
+        LinearOAuthSession.store(tokens)
+        oauth = session
+        return name
+    }
+
+    func signOut() {
+        oauth = nil
+        Secrets.remove(LinearOAuthSession.secretsAccount)
+    }
+
+    /// Tests only: sign in with made-up tokens, never touching the secrets file.
+    func useOAuthForTesting(_ tokens: LinearOAuthTokens) {
+        oauth = LinearOAuthSession(tokens: tokens, save: { _ in })
+    }
+
     @ObservationIgnored private let store: AppStore
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var debounce: Task<Void, Never>?
@@ -36,6 +62,7 @@ final class LinearSync {
     init(store: AppStore) {
         self.store = store
         self.apiKey = Secrets.get("linear-api-key")
+        if let tokens = LinearOAuthSession.load() { self.oauth = LinearOAuthSession(tokens: tokens) }
         store.onLocalLinearChange = { [weak self] in self?.scheduleSoon() }
         store.onReferencedIssueMoved = { [weak self] issue, role, name in
             Task { [weak self] in await self?.followMove(issue: issue, role: role, columnName: name) }
@@ -61,9 +88,10 @@ final class LinearSync {
         }
     }
 
-    var isConfigured: Bool { !(apiKey ?? "").isEmpty }
+    var isConfigured: Bool { client != nil }
 
     var client: LinearClient? {
+        if let oauth { return LinearClient(auth: .oauth(oauth)) }
         guard let apiKey, !apiKey.isEmpty else { return nil }
         return LinearClient(apiKey: apiKey)
     }
@@ -183,7 +211,7 @@ final class LinearSync {
                 var c = col
                 c.name = s.name
                 c.role = ColumnRole(linearType: s.type, name: s.name)
-                c.colorHex = s.color
+                c.colorHex = s.color ?? c.colorHex  // the MCP server sends no colors: keep the last known one
                 return c
             }
             for (k, s) in states.enumerated() where !columns.contains(where: { $0.linearStateID == s.id }) {

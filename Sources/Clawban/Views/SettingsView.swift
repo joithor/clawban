@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var checkResult: String?
     @State private var checkOK = false
+    @State private var signingIn = false
+    @State private var signInTask: Task<Void, Never>?
+    @State private var showKey = false
     @State private var t3ProjectCount = 0
     @AppStorage("t3Provider") private var t3Provider = ""
     @AppStorage("t3Model") private var t3Model = ""
@@ -31,19 +34,43 @@ struct SettingsView: View {
             AppearanceSettingsSection()
 
             Section {
-                SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
                 HStack {
-                    Button("Save & Test") { Task { await saveAndTest() } }
-                        .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
-                    if linear.isConfigured {
-                        Button("Remove Key", role: .destructive) {
-                            linear.removeKey()
-                            keyDraft = ""
+                    if linear.isSignedIn {
+                        Label("Signed in with Linear", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Spacer()
+                        Button("Sign Out", role: .destructive) {
+                            signInTask?.cancel()
+                            linear.signOut()
                             checkResult = nil
                         }
+                    } else {
+                        Button(signingIn ? "Waiting for Linear in your browser…" : "Sign in with Linear") {
+                            signInTask = Task { await signIn() }
+                        }
+                        .disabled(signingIn)
+                        if signingIn {
+                            Button("Cancel") { signInTask?.cancel() }
+                        }
+                        Spacer()
                     }
-                    Spacer()
-                    if checking { ProgressView().controlSize(.small) }
+                    if checking || signingIn { ProgressView().controlSize(.small) }
+                }
+                DisclosureGroup("Use a personal API key instead", isExpanded: $showKey) {
+                    SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
+                    HStack {
+                        Button("Save & Test") { Task { await saveAndTest() } }
+                            .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+                        if linear.apiKey != nil {
+                            Button("Remove Key", role: .destructive) {
+                                linear.removeKey()
+                                keyDraft = ""
+                                checkResult = nil
+                            }
+                        }
+                        Spacer()
+                    }
+                    Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
+                        .font(.caption)
                 }
                 if let checkResult {
                     Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
@@ -52,10 +79,9 @@ struct SettingsView: View {
             } header: {
                 Text("Linear")
             } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Create a personal API key in Linear → Settings → Security & access. It is saved on this Mac in a file only you can read, so updates keep it.")
-                    Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
-                }
+                Text("Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
+                     + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
+                     + "The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -189,6 +215,7 @@ struct SettingsView: View {
         .frame(width: 520, height: 600)
         .onAppear {
             keyDraft = linear.apiKey ?? ""
+            showKey = linear.apiKey != nil
             t3ProjectCount = T3Client.projects().count
         }
         .task { await checkT3() }
@@ -279,6 +306,22 @@ struct SettingsView: View {
             let steps = await Task.detached { MCPSetup.register(bridge: bridge) }.value
             registerSteps = steps
             registering = false
+        }
+    }
+
+    private func signIn() async {
+        signingIn = true
+        defer { signingIn = false; signInTask = nil }
+        do {
+            let name = try await linear.signIn()
+            checkOK = true
+            checkResult = "Connected as \(name)"
+            await linear.syncAll()
+        } catch is CancellationError {
+            checkResult = nil
+        } catch {
+            checkOK = false
+            checkResult = error.localizedDescription
         }
     }
 

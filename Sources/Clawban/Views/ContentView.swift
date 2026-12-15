@@ -549,7 +549,7 @@ extension SidebarView {
     }
 
     private var linearText: String {
-        if !linear.isConfigured { return "Linear: add API key in Settings" }
+        if !linear.isConfigured { return "Linear: connect in Settings" }
         if linear.isSyncing { return "Syncing with Linear…" }
         if linear.lastError != nil { return "Linear sync error" }
         if let t = linear.lastSyncedAt { return "Linear synced \(t.formatted(.relative(presentation: .named)))" }

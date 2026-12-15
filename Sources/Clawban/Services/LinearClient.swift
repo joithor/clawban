@@ -101,17 +101,42 @@ struct LinearIssueHit: Decodable, Identifiable, Hashable {
     var project: Ref?
 }
 
-/// Minimal GraphQL client for Linear's public API, authenticated with a personal API key.
+/// How the app talks to Linear: a personal API key (GraphQL API), or the tokens from signing in through Linear's MCP
+/// server (its tools, see `LinearMCPClient`).
+enum LinearAuth {
+    case apiKey(String)
+    case oauth(LinearOAuthSession)
+}
+
+/// Minimal client for Linear: GraphQL with an API key, the MCP server's tools with a sign-in.
 struct LinearClient {
-    var apiKey: String
+    var auth: LinearAuth
     var session: URLSession = .shared
     static let endpoint = URL(string: "https://api.linear.app/graphql")!
 
+    init(auth: LinearAuth, session: URLSession = .shared) {
+        self.auth = auth
+        self.session = session
+    }
+
+    init(apiKey: String, session: URLSession = .shared) {
+        self.init(auth: .apiKey(apiKey), session: session)
+    }
+
+    /// Set when signed in through Linear's MCP server: its tokens only work there, so every call goes through its tools.
+    var mcp: LinearMCPClient? {
+        if case .oauth(let s) = auth { return LinearMCPClient(auth: s, session: session) }
+        return nil
+    }
+
     func query<T: Decodable>(_ query: String, variables: [String: Any] = [:], as: T.Type) async throws -> T {
+        guard case .apiKey(let key) = auth else {
+            throw LinearError(message: "Linear's GraphQL API needs an API key; a sign-in goes through the MCP server.")
+        }
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(apiKey, forHTTPHeaderField: "Authorization")
+        request.setValue(key, forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         request.timeoutInterval = 30
 
@@ -137,17 +162,20 @@ struct LinearClient {
     // MARK: Reads
 
     func viewerName() async throws -> String {
+        if let mcp { return try await mcp.viewerName() }
         struct R: Decodable { struct V: Decodable { var name: String; var email: String? }; var viewer: V }
         return try await query("query { viewer { name email } }", as: R.self).viewer.name
     }
 
     func teams() async throws -> [LinearTeam] {
+        if let mcp { return try await mcp.teams() }
         struct R: Decodable { struct C: Decodable { var nodes: [LinearTeam] }; var teams: C }
         return try await query("query { teams(first: 100) { nodes { id key name } } }", as: R.self)
             .teams.nodes.sorted { $0.name < $1.name }
     }
 
     func projects(teamID: String) async throws -> [LinearProject] {
+        if let mcp { return try await mcp.projects(teamID: teamID) }
         struct R: Decodable {
             struct T: Decodable { struct C: Decodable { var nodes: [LinearProject] }; var projects: C }
             var team: T
@@ -159,6 +187,7 @@ struct LinearClient {
     }
 
     func states(teamID: String) async throws -> [LinearState] {
+        if let mcp { return try await mcp.states(teamID: teamID) }
         struct R: Decodable {
             struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
             var team: T
@@ -172,6 +201,7 @@ struct LinearClient {
 
     /// All non-archived issues of a team, optionally limited to one project.
     func issues(teamID: String, projectID: String?) async throws -> [LinearIssue] {
+        if let mcp { return try await mcp.issues(teamID: teamID, projectID: projectID) }
         struct R: Decodable {
             struct C: Decodable {
                 struct P: Decodable { var hasNextPage: Bool; var endCursor: String? }
@@ -207,9 +237,10 @@ struct LinearClient {
         return all
     }
 
-    /// Open issues assigned to the API key's user that are due on `day` ("yyyy-MM-dd"), or on or before it with
+    /// Open issues assigned to the signed-in user that are due on `day` ("yyyy-MM-dd"), or on or before it with
     /// `includeOverdue`. Completed and canceled issues are left out.
     func dueIssues(day: String, includeOverdue: Bool) async throws -> [LinearIssueDetail] {
+        if let mcp { return try await mcp.dueIssues(day: day, includeOverdue: includeOverdue) }
         struct R: Decodable {
             struct C: Decodable {
                 struct P: Decodable { var hasNextPage: Bool; var endCursor: String? }
@@ -249,6 +280,7 @@ struct LinearClient {
 
     /// One issue by id or identifier (Linear's `issue(id:)` takes either). With `comments`, its comments too.
     func issue(idOrIdentifier: String, comments: Bool = false) async throws -> LinearIssueDetail {
+        if let mcp { return try await mcp.issue(idOrIdentifier: idOrIdentifier, comments: comments) }
         struct R: Decodable { var issue: LinearIssueDetail? }
         let q = """
         query($id: String!, $withComments: Boolean!) {
@@ -267,6 +299,7 @@ struct LinearClient {
 
     /// Full-text issue search, best matches first.
     func searchIssues(_ term: String, first: Int = 10) async throws -> [LinearIssueHit] {
+        if let mcp { return try await mcp.searchIssues(term, first: first) }
         struct R: Decodable { struct C: Decodable { var nodes: [LinearIssueHit] }; var searchIssues: C }
         let q = """
         query($term: String!, $first: Int) { searchIssues(term: $term, first: $first) { nodes { id identifier title state { name } team { id } project { id } } } }
@@ -285,6 +318,10 @@ struct LinearClient {
 
     func createIssue(teamID: String, projectID: String?, stateID: String?, title: String,
                      description: String, priority: Int, dueDate: String?) async throws -> IssueResult {
+        if let mcp {
+            return try await mcp.createIssue(teamID: teamID, projectID: projectID, stateID: stateID, title: title,
+                                             description: description, priority: priority, dueDate: dueDate)
+        }
         struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueCreate: P }
         var input: [String: Any] = ["teamId": teamID, "title": title, "priority": priority]
         if !description.isEmpty { input["description"] = description }
@@ -301,6 +338,10 @@ struct LinearClient {
 
     func updateIssue(id: String, stateID: String?, title: String, description: String,
                      priority: Int, dueDate: String?) async throws -> IssueResult {
+        if let mcp {
+            return try await mcp.updateIssue(id: id, stateID: stateID, title: title, description: description,
+                                             priority: priority, dueDate: dueDate)
+        }
         struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueUpdate: P }
         var input: [String: Any] = ["title": title, "description": description, "priority": priority,
                                     "dueDate": dueDate ?? NSNull()]
@@ -315,6 +356,7 @@ struct LinearClient {
 
     /// The workflow states of the team that owns `issueID`, in board order.
     func issueTeamStates(issueID: String) async throws -> [LinearState] {
+        if let mcp { return try await mcp.issueTeamStates(issueID: issueID) }
         struct R: Decodable {
             struct I: Decodable {
                 struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
@@ -331,6 +373,7 @@ struct LinearClient {
 
     /// The workflow states of each of the given teams, in the team's order.
     func teamStates(teamIDs: [String]) async throws -> [String: [LinearState]] {
+        if let mcp { return try await mcp.teamStates(teamIDs: teamIDs) }
         struct R: Decodable {
             struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
             var team: T
@@ -347,6 +390,7 @@ struct LinearClient {
 
     /// Only change the workflow state of an issue.
     func setIssueState(id: String, stateID: String) async throws {
+        if let mcp { return try await mcp.setIssueState(id: id, stateID: stateID) }
         struct R: Decodable { struct P: Decodable { var success: Bool }; var issueUpdate: P }
         let q = """
         mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }
@@ -362,6 +406,7 @@ struct LinearClient {
     }
 
     func createProject(name: String, description: String?, teamIDs: [String]) async throws -> ProjectResult {
+        if let mcp { return try await mcp.createProject(name: name, description: description, teamIDs: teamIDs) }
         struct R: Decodable { struct P: Decodable { var success: Bool; var project: ProjectResult? }; var projectCreate: P }
         var input: [String: Any] = ["name": name, "teamIds": teamIDs]
         if let description, !description.isEmpty { input["description"] = description }
@@ -374,6 +419,7 @@ struct LinearClient {
     }
 
     func archiveIssue(id: String) async throws {
+        if let mcp { return try await mcp.archiveIssue(id: id) }
         struct R: Decodable { struct P: Decodable { var success: Bool }; var issueArchive: P }
         let q = "mutation($id: String!) { issueArchive(id: $id) { success } }"
         _ = try await query(q, variables: ["id": id], as: R.self)

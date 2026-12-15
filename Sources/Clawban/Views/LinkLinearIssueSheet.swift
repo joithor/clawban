@@ -65,7 +65,7 @@ struct LinkLinearIssueSheet: View {
             }
             if linear.client == nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Add a Linear API key in Settings to link tickets.")
+                    Text("Connect Linear in Settings to link tickets.")
                         .font(.system(size: 12)).foregroundStyle(Theme.amber)
                     Button("Open Settings…") { openSettings() }.buttonStyle(CardButtonStyle())
                 }

@@ -263,7 +263,7 @@ struct BoardSettingsSheet: View {
         Section("Due tickets") {
             if !linear.isConfigured {
                 HStack {
-                    Text("Add a Linear API key first.")
+                    Text("Connect Linear in Settings first.")
                     Spacer()
                     Button("Open Settings…") { openSettings() }
                 }
@@ -290,7 +290,7 @@ struct BoardSettingsSheet: View {
         Section("Linear") {
             if !linear.isConfigured {
                 HStack {
-                    Text("Add a Linear API key first.")
+                    Text("Connect Linear in Settings first.")
                     Spacer()
                     Button("Open Settings…") { openSettings() }
                 }

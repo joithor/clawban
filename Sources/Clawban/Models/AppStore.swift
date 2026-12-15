@@ -216,7 +216,7 @@ final class AppStore {
         live.cards = [
             Card(boardID: chores.id, columnID: todo, title: "Drag me to Doing", sortOrder: 0),
             Card(boardID: chores.id, columnID: todo, title: "Make a Linear board from the + button",
-                 notes: "Add your Linear API key in Settings (⌘,) first.", sortOrder: 1),
+                 notes: "Connect Linear in Settings (⌘,) first.", sortOrder: 1),
         ]
         save()
     }

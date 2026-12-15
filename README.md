@@ -70,7 +70,7 @@ Screenshots use the demo board: `open Clawban.app --args -demo`.
 ## Setup
 
 1. `./scripts/install.sh` (needs Xcode and `brew install xcodegen`). Installs to `~/Applications` and registers the MCP bridge with Claude Code and T3.
-2. **Linear**: Settings (⌘,), paste a personal API key. It is saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so it survives updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
+2. **Linear**: Settings (⌘,) → **Sign in with Linear**. It signs in through Linear's MCP server (mcp.linear.app) in your browser, so there's no API key to create. Its tokens only work on the MCP server, so a signed-in Clawban talks to Linear through the server's tools. They have no archive tool, so deleting a card moves its issue to Canceled. States come without Linear's colors or exact order, so columns follow the state types (Triage → Backlog → Todo → started → Done → Canceled). A personal API key still works ("Use a personal API key instead") and uses the GraphQL API with none of those limits. Both are saved in `~/Library/Application Support/Clawban/secrets.json` (mode 0600), so they survive updates whatever they are signed with; a key saved in the Keychain by an older version is moved there on first use.
 3. **T3 Code**: keep it running. Clawban uses its CLI (`~/.t3/bin/t3`) and reads its state database read-only. To settle threads, connect in Settings → T3 Code (a limited loopback session; the token lives in `~/Library/Application Support/Clawban/t3-token`).
 
 Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come through Sparkle.

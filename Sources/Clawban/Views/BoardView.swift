@@ -238,7 +238,7 @@ struct BoardView: View {
     @ViewBuilder
     private var banners: some View {
         if board.isLinear && !linear.isConfigured {
-            Banner(text: "Add your Linear API key in Settings (⌘,) to sync this board.", symbol: "key.fill", tint: Theme.amber)
+            Banner(text: "Connect Linear in Settings (⌘,) to sync this board.", symbol: "key.fill", tint: Theme.amber)
         } else if let err = board.linear?.lastSyncError {
             Banner(text: err.contains("Linear refused") ? err : "Linear sync failed: \(err)", symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
         }

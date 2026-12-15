@@ -198,7 +198,7 @@ struct CardDetailView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(t3 == nil || (fromTicket && linear.client == nil))
                     .help(t3 == nil ? "Pick a T3 Code project first."
-                          : fromTicket && linear.client == nil ? "Add a Linear API key in Settings to fetch the ticket."
+                          : fromTicket && linear.client == nil ? "Connect Linear in Settings to fetch the ticket."
                           : fromTicket ? "Starts a thread with the Linear ticket as the prompt." : "Starts a thread with the card as the prompt.")
                     Button { showingStartOptions.toggle() } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -229,7 +229,7 @@ struct CardDetailView: View {
     /// Fetches the ticket (with comments) and starts the agent with it as the prompt. A failed fetch starts nothing.
     private func startFromTicket(_ cardID: UUID, _ ticket: CardLinear) {
         guard let client = linear.client else {
-            ticketError = "Add a Linear API key in Settings to fetch the ticket."
+            ticketError = "Connect Linear in Settings to fetch the ticket."
             return
         }
         let extra = extraInstructions

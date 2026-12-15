@@ -61,7 +61,7 @@ final class ToolRouter {
     var t3Threads: (_ projects: [T3Project]) async -> T3ThreadListing = { await T3Client.allThreads(projects: $0) }
     /// The base branch for a project's link when it isn't the board's project; replaced in tests.
     var detectBranch: (String) -> String? = { Git.defaultBranch($0) }
-    /// Fetches one Linear issue by identifier; replaced in tests. nil uses the Linear key from Settings.
+    /// Fetches one Linear issue by identifier; replaced in tests. nil uses the Linear connection from Settings.
     var fetchLinearIssue: ((_ identifier: String) async throws -> LinearIssueDetail)?
 
     init(store: AppStore, linear: LinearSync?, agents: AgentMonitor?) {
@@ -155,7 +155,7 @@ final class ToolRouter {
                  + "agent status, PRs), the mate thread, and deep links.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_list_linear_teams",
-                 "List the Linear teams the user's API key can see (id, key, name). Needs the Linear key in Clawban's Settings.",
+                 "List the Linear teams the user can see (id, key, name). Needs Linear connected in Clawban's Settings.",
                  [:]),
             tool("clawban_list_linear_projects",
                  "List the projects of a Linear team (id, name, state).",
@@ -280,7 +280,7 @@ final class ToolRouter {
                  "Build today's board from the open Linear tickets assigned to the user that are due today: a personal "
                  + "board (not tied to a Linear project) with a card per ticket, most urgent first. If today's board "
                  + "exists, adds any newly due tickets. Optionally gives its mate standing instructions (how to "
-                 + "triage and run the day) and starts the mate. Needs the Linear key set in Clawban's Settings.",
+                 + "triage and run the day) and starts the mate. Needs Linear connected in Clawban's Settings.",
                  ["include_overdue": ["type": "boolean", "description": "Also include open tickets due before today."],
                   "instructions": str("Standing instructions for this board's mate. Defaults to the user's saved "
                                       + "Due Today instructions."),
@@ -550,7 +550,7 @@ final class ToolRouter {
             if let c = board.column(for: .todo) ?? board.column(for: .backlog) ?? board.columns.first(where: { !$0.hidden }) {
                 return c
             }
-            throw ToolError("Board \"\(board.name)\" has no columns yet\(board.isLinear ? " (Linear sync hasn't run; check the Linear key in Settings)" : "").")
+            throw ToolError("Board \"\(board.name)\" has no columns yet\(board.isLinear ? " (Linear sync hasn't run; check the Linear connection in Settings)" : "").")
         }
         let n = Self.normalize(raw)
         if let id = UUID(uuidString: raw), let c = board.columns.first(where: { $0.id == id }) { return c }
@@ -746,7 +746,7 @@ final class ToolRouter {
 
     private func requireLinear() throws -> (LinearSync, LinearClient) {
         guard let linear, let client = linear.client else {
-            throw ToolError("Linear isn't connected. Ask the user to paste a Linear API key in Clawban → Settings (⌘,) → Linear.")
+            throw ToolError("Linear isn't connected. Ask the user to sign in with Linear (or paste an API key) in Clawban → Settings (⌘,) → Linear.")
         }
         return (linear, client)
     }

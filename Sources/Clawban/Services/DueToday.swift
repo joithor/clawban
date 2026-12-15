@@ -107,12 +107,12 @@ final class DueTodayAutomation {
     @ObservationIgnored private let linear: LinearSync
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Fetches the tickets; replaced in tests.
-    @ObservationIgnored var fetch: (_ key: String, _ day: String, _ overdue: Bool) async throws -> [LinearIssueDetail] = { key, day, overdue in
-        try await LinearClient(apiKey: key).dueIssues(day: day, includeOverdue: overdue)
+    @ObservationIgnored var fetch: (_ client: LinearClient, _ day: String, _ overdue: Bool) async throws -> [LinearIssueDetail] = { client, day, overdue in
+        try await client.dueIssues(day: day, includeOverdue: overdue)
     }
     /// The workflow states of the teams the tickets belong to (to copy as columns); replaced in tests.
-    @ObservationIgnored var fetchStates: (_ key: String, _ teamIDs: [String]) async throws -> [String: [LinearState]] = { key, ids in
-        try await LinearClient(apiKey: key).teamStates(teamIDs: ids)
+    @ObservationIgnored var fetchStates: (_ client: LinearClient, _ teamIDs: [String]) async throws -> [String: [LinearState]] = { client, ids in
+        try await client.teamStates(teamIDs: ids)
     }
     /// Starts a mate on a board; replaced in tests.
     @ObservationIgnored var startMate: ((_ boardID: UUID) async throws -> Void)?
@@ -148,13 +148,13 @@ final class DueTodayAutomation {
         isRunning = true
         defer { isRunning = false }
         do {
-            guard let key = linear.apiKey, !key.isEmpty else {
-                throw LinearError(message: "Add your Linear API key in Settings first.")
+            guard let client = linear.client else {
+                throw LinearError(message: "Connect Linear in Settings first.")
             }
             let day = requested ?? today()
             var board = store.dueTodayBoard(day: day)
             let includeOverdue = overdue ?? board?.dueToday?.includeOverdue ?? DueTodaySettings.includeOverdue
-            let issues = try await fetch(key, day, includeOverdue)
+            let issues = try await fetch(client, day, includeOverdue)
             let created = board == nil
             // Nothing due and no board yet: don't make an empty one.
             if board == nil, issues.isEmpty {
@@ -167,7 +167,7 @@ final class DueTodayAutomation {
                 var new = DueToday.newBoard(day: day, includeOverdue: includeOverdue, instructions: given, inheriting: inherit)
                 // Copy Linear's states as columns so cards sit where they are in Linear and moves can follow.
                 let teamIDs = Array(Set(issues.map(\.team.id))).sorted()
-                if !teamIDs.isEmpty, let states = try? await fetchStates(key, teamIDs) {
+                if !teamIDs.isEmpty, let states = try? await fetchStates(client, teamIDs) {
                     let cols = DueToday.columns(from: teamIDs.compactMap { states[$0] })
                     if !cols.isEmpty { new.columns = cols }
                 }
@@ -197,9 +197,9 @@ final class DueTodayAutomation {
 
     /// The tickets due on `boardID`'s day that aren't on it: new ones, and ones deleted from it earlier.
     func missingTickets(boardID: UUID) async throws -> [DueToday.Missing] {
-        guard let key = linear.apiKey, !key.isEmpty else { throw LinearError(message: "Add your Linear API key in Settings first.") }
+        guard let client = linear.client else { throw LinearError(message: "Connect Linear in Settings first.") }
         guard let board = store.board(boardID), let link = board.dueToday else { return [] }
-        let issues = try await fetch(key, link.day, link.includeOverdue)
+        let issues = try await fetch(client, link.day, link.includeOverdue)
         let have = Set(store.data.cards.filter { $0.boardID == boardID && !$0.pendingArchive }.compactMap { $0.linearIssue?.issueID })
         let removed = Set(link.dismissedIssueIDs ?? [])
         return issues.filter { !have.contains($0.id) }.map { DueToday.Missing(issue: $0, wasRemoved: removed.contains($0.id)) }
