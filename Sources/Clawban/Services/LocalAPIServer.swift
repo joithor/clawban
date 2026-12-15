@@ -1,7 +1,232 @@
+import CryptoKit
 import Foundation
 import Network
 import Observation
 import Security
+
+/// Authenticated MCP caller role.
+enum MCPCallerRole: String, Codable, Equatable, Sendable {
+    case interactive
+    case mate
+    case minion
+    case card
+}
+
+/// Verified caller identity attached by `LocalAPIServer` when authenticating a scoped Rex token.
+struct AuthenticatedCaller: Equatable, Sendable {
+    var role: MCPCallerRole
+    var boardID: UUID
+    var cardID: UUID?
+    var agentID: String
+    var blockID: String?
+}
+
+/// Persistent `0600` scoped-token registry (`tokens/registry.json`) for Rex agents, mates, and minions.
+/// Tokens survive `Clawban.app` restarts; only their SHA-256 hashes are stored in `registry.json`.
+final class ScopedTokenStore: @unchecked Sendable {
+    enum TokenStatus: String, Codable, Equatable, Sendable {
+        case pending
+        case active
+    }
+
+    struct Record: Codable, Equatable, Sendable {
+        var tokenHash: String
+        var role: MCPCallerRole
+        var boardID: UUID
+        var cardID: UUID?
+        var agentID: String
+        var blockID: String?
+        var status: TokenStatus
+        var createdAt: Date
+    }
+
+    enum AuthResult: Equatable, Sendable {
+        case master
+        case scoped(Record)
+        case pending
+        case unauthorized
+    }
+
+    enum StoreError: LocalizedError {
+        case invalidAgentID(String)
+        case invalidBlockID(String)
+        case unknownAgent(String)
+        case persistenceFailed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidAgentID(let id): "Invalid agentID \"\(id)\"."
+            case .invalidBlockID(let id): "Invalid blockID \"\(id)\"."
+            case .unknownAgent(let id): "No scoped token registered for agent \"\(id)\"."
+            case .persistenceFailed(let msg): "Couldn't persist scoped token registry: \(msg)"
+            }
+        }
+    }
+
+    static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Clawban", isDirectory: true)
+            .appendingPathComponent("tokens", isDirectory: true)
+    }
+
+    let directory: URL
+    var registryURL: URL { directory.appendingPathComponent("registry.json") }
+
+    private let lock = NSLock()
+    private var records: [String: Record] = [:] // keyed by agentID
+
+    init(directory: URL = ScopedTokenStore.defaultDirectory) {
+        self.directory = directory
+        reloadFromDisk()
+    }
+
+    static func sha256Hex(_ token: String) -> String {
+        let digest = SHA256.hash(data: Data(token.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func tokenFileURL(for agentID: String) -> URL {
+        directory.appendingPathComponent("\(agentID).token")
+    }
+
+    func reloadFromDisk() {
+        let fd = Darwin.open(registryURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0, st.st_size <= 4 * 1024 * 1024 else { return }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let data = handle.readDataToEndOfFile()
+        guard let decoded = try? JSONDecoder().decode([Record].self, from: data) else {
+            return
+        }
+        lock.withLock {
+            records = Dictionary(decoded.map { ($0.agentID, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+    }
+
+    var allRecords: [Record] {
+        lock.withLock { Array(records.values).sorted { $0.agentID < $1.agentID } }
+    }
+
+    /// Generates a 128-bit CSPRNG token in `0600` `tokens/<agentID>.token` and registers it as `.pending`.
+    func issuePendingToken(
+        role: MCPCallerRole,
+        boardID: UUID,
+        cardID: UUID? = nil,
+        agentID: String,
+        now: Date = .now
+    ) throws -> URL {
+        guard CLIModelCatalog.isValidAgentID(agentID) else { throw StoreError.invalidAgentID(agentID) }
+        guard role != .interactive else { throw StoreError.persistenceFailed("Scoped tokens cannot have role interactive.") }
+        let rawToken = SecureFileIO.randomHex(byteCount: 16)
+        let hash = Self.sha256Hex(rawToken)
+        let tokenURL = tokenFileURL(for: agentID)
+        do {
+            try SecureFileIO.writeAtomicPrivate(Data(rawToken.utf8), to: tokenURL, ensureDirMode: true)
+        } catch {
+            throw StoreError.persistenceFailed(error.localizedDescription)
+        }
+        let record = Record(tokenHash: hash, role: role, boardID: boardID, cardID: cardID,
+                            agentID: agentID, blockID: nil, status: .pending, createdAt: now)
+        do {
+            try lock.withLock {
+                records[agentID] = record
+                try persistLocked()
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tokenURL)
+            _ = lock.withLock { records.removeValue(forKey: agentID) }
+            throw StoreError.persistenceFailed(error.localizedDescription)
+        }
+        return tokenURL
+    }
+
+    /// Atomically binds `blockID` and transitions a `.pending` token to `.active`.
+    func activateToken(agentID: String, blockID: String) throws {
+        guard CLIModelCatalog.isValidAgentID(agentID) else { throw StoreError.invalidAgentID(agentID) }
+        guard RexClient.isValidBlockID(blockID) else { throw StoreError.invalidBlockID(blockID) }
+        try lock.withLock {
+            guard var record = records[agentID] else { throw StoreError.unknownAgent(agentID) }
+            record.blockID = blockID
+            record.status = .active
+            records[agentID] = record
+            try persistLocked()
+        }
+    }
+
+    /// Removes the token from `registry.json` and deletes `tokens/<agentID>.token`.
+    func revokeToken(agentID: String) {
+        guard CLIModelCatalog.isValidAgentID(agentID) else { return }
+        let tokenURL = tokenFileURL(for: agentID)
+        try? FileManager.default.removeItem(at: tokenURL)
+        lock.withLock {
+            if records.removeValue(forKey: agentID) != nil {
+                try? persistLocked()
+            }
+        }
+    }
+
+    /// Prunes orphaned `.pending` entries and, when `liveBlockIDs` is known, entries whose Rex block is dead.
+    @discardableResult
+    func pruneOnStartup(liveBlockIDs: Set<String>? = nil) -> Int {
+        var removedAgentIDs: [String] = []
+        lock.withLock {
+            for (agentID, rec) in records {
+                if rec.status == .pending {
+                    removedAgentIDs.append(agentID)
+                } else if let live = liveBlockIDs, let bid = rec.blockID, !live.contains(bid) {
+                    removedAgentIDs.append(agentID)
+                }
+            }
+            for agentID in removedAgentIDs {
+                records.removeValue(forKey: agentID)
+            }
+            if !removedAgentIDs.isEmpty {
+                try? persistLocked()
+            }
+        }
+        for agentID in removedAgentIDs {
+            try? FileManager.default.removeItem(at: tokenFileURL(for: agentID))
+        }
+        return removedAgentIDs.count
+    }
+
+    /// Authenticates an `Authorization: Bearer <token>` header in constant time against master + scoped tokens.
+    func authenticate(authorizationHeader: String?, masterToken: String) -> AuthResult {
+        guard let auth = authorizationHeader else { return .unauthorized }
+        let prefix = "Bearer "
+        guard auth.hasPrefix(prefix) else { return .unauthorized }
+        let presented = String(auth.dropFirst(prefix.count))
+        guard !presented.isEmpty else { return .unauthorized }
+        if SecureFileIO.constantTimeEquals(presented, masterToken) {
+            return .master
+        }
+        let hash = Self.sha256Hex(presented)
+        let snapshot = lock.withLock { Array(records.values) }
+        var matched: Record?
+        for rec in snapshot {
+            if SecureFileIO.constantTimeEquals(rec.tokenHash, hash) {
+                matched = rec
+            }
+        }
+        guard let matched else { return .unauthorized }
+        switch matched.status {
+        case .pending: return .pending
+        case .active: return .scoped(matched)
+        }
+    }
+
+    private func persistLocked() throws {
+        let sorted = Array(records.values).sorted { $0.agentID < $1.agentID }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(sorted)
+        try SecureFileIO.writeAtomicPrivate(data, to: registryURL, ensureDirMode: true)
+    }
+}
 
 /// A small HTTP/1.1 JSON API on 127.0.0.1 for the `clawban-mcp` bridge.
 ///
@@ -26,6 +251,7 @@ final class LocalAPIServer {
     private(set) var callCount = 0
 
     @ObservationIgnored private let router: ToolRouter
+    @ObservationIgnored let tokenStore: ScopedTokenStore
     @ObservationIgnored private let configURLOverride: URL?
     @ObservationIgnored private let preferredPort: UInt16
     @ObservationIgnored private let maxConcurrentConnections: Int
@@ -40,12 +266,14 @@ final class LocalAPIServer {
 
     init(
         router: ToolRouter,
+        tokenStore: ScopedTokenStore = ScopedTokenStore(),
         configURL: URL? = nil,
         preferredPort: UInt16 = LocalAPIServer.defaultPort,
         maxConcurrentConnections: Int = LocalAPIServer.defaultMaxConcurrentConnections,
         idleReadTimeout: TimeInterval = LocalAPIServer.defaultIdleReadTimeout
     ) {
         self.router = router
+        self.tokenStore = tokenStore
         self.configURLOverride = configURL
         self.preferredPort = preferredPort
         self.maxConcurrentConnections = maxConcurrentConnections
@@ -67,6 +295,10 @@ final class LocalAPIServer {
 
     func start() {
         guard listener == nil else { return }
+        // Rehydrate persistent scoped tokens, drop orphaned `.pending` entries, and prune stale >7d prompt files.
+        tokenStore.reloadFromDisk()
+        tokenStore.pruneOnStartup(liveBlockIDs: nil)
+        CLIModelCatalog.pruneStalePromptFiles()
         if !listen(on: preferredPort) { _ = listen(on: 0) }
     }
 
@@ -274,8 +506,23 @@ final class LocalAPIServer {
             Self.respond(conn, status: 403, json: ["error": "Invalid Host header."], onFinish: close)
             return
         }
-        guard let auth = req.headers["authorization"],
-              SecureFileIO.constantTimeEquals(auth, "Bearer \(token)") else {
+        let authResult = tokenStore.authenticate(authorizationHeader: req.headers["authorization"], masterToken: token)
+        let authenticatedCaller: AuthenticatedCaller?
+        switch authResult {
+        case .master:
+            authenticatedCaller = nil
+        case .scoped(let rec):
+            authenticatedCaller = AuthenticatedCaller(
+                role: rec.role,
+                boardID: rec.boardID,
+                cardID: rec.cardID,
+                agentID: rec.agentID,
+                blockID: rec.blockID
+            )
+        case .pending:
+            Self.respond(conn, status: 503, json: ["error": "Agent token activation pending; retry shortly."], onFinish: close)
+            return
+        case .unauthorized:
             Self.respond(conn, status: 401, json: ["error": "Missing or wrong bearer token. Read it from \(effectiveConfigURL.path)."], onFinish: close)
             return
         }
@@ -291,8 +538,11 @@ final class LocalAPIServer {
                 return
             }
             callCount += 1
-            let result = await router.call(name: name, arguments: body["arguments"] as? [String: Any] ?? [:],
-                                           context: ToolContext(json: body["context"] as? [String: Any]))
+            let result = await router.call(
+                name: name,
+                arguments: body["arguments"] as? [String: Any] ?? [:],
+                context: ToolContext(json: body["context"] as? [String: Any], authenticatedCaller: authenticatedCaller)
+            )
             Self.respond(conn, status: 200, json: result.mcpJSON, onFinish: close)
         default:
             Self.respond(conn, status: 404, json: ["error": "Unknown endpoint \(req.method) \(req.path)"], onFinish: close)

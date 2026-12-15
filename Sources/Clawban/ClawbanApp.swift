@@ -34,15 +34,24 @@ struct ClawbanApp: App {
         }
         _store = State(initialValue: store)
         let linear = LinearSync(store: store)
-        let agents = AgentMonitor(store: store)
+        let tokenStore = ScopedTokenStore()
+        let rexRuntime = RexRuntime(tokenStore: tokenStore)
+        let runtimes = RuntimeRegistry(runtimes: [T3Runtime(), rexRuntime], rexEnabledChecker: {
+            RuntimeRegistry.rexEnabled()
+        })
+        let agents = AgentMonitor(store: store, runtimes: runtimes)
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)
         _dueToday = State(initialValue: dueToday)
         let router = ToolRouter(store: store, linear: linear, agents: agents)
         router.dueToday = dueToday
-        let api = LocalAPIServer(router: router)
+        let api = LocalAPIServer(router: router, tokenStore: tokenStore)
         _api = State(initialValue: api)
+        AgentOpener.rexFocusHandler = { sessionID, blockID in
+            guard RuntimeRegistry.rexEnabled() else { return "Rex runtime is not enabled." }
+            return await rexRuntime.rexClient.focus(sessionID: sessionID, blockID: blockID)
+        }
         Navigator.store = store
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }

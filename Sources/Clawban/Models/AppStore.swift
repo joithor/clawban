@@ -1327,15 +1327,17 @@ final class AppStore {
     @discardableResult
     func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil,
                       createLinearIssue: Bool? = nil) -> Card? {
+        let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let b = board(boardID),
               let column = b.columns.first(where: { $0.id == columnID })
                 ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
               var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
-                                 notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 notes: trimmedNotes,
                                  localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
         card.t3 = t3
         card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
+        if trimmedNotes.hasPrefix("/") { card.allowSlashPassthrough = true }
         updateCard(card)
         if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = t3.projectID }
         save()

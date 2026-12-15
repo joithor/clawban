@@ -5,6 +5,7 @@
 // ~/Library/Application Support/Clawban/mcp.json, which the app writes when it starts. If the app
 // isn't running, the bridge launches it and waits for it.
 
+import Darwin
 import Foundation
 
 let serverVersion = "0.1.0"
@@ -37,30 +38,86 @@ func replyError(_ id: Any, code: Int, _ message: String) {
 struct AppConfig {
     var port: Int
     var token: String
+    var isScopedToken: Bool
 }
 
 enum BridgeError: Error, CustomStringConvertible {
     case appUnavailable(String)
+    case scopedTokenUnavailable(String)
     case http(Int, String)
     case transport(String)
 
     var description: String {
         switch self {
         case .appUnavailable(let s): s
+        case .scopedTokenUnavailable(let s): s
         case .http(let code, let s): "Clawban returned HTTP \(code): \(s)"
         case .transport(let s): s
         }
     }
 }
 
-let configURL = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/Clawban/mcp.json")
+let configURL: URL = {
+    if let override = ProcessInfo.processInfo.environment["CLAWBAN_MCP_CONFIG"], !override.isEmpty {
+        return URL(fileURLWithPath: override)
+    }
+    return FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Clawban/mcp.json")
+}()
 
-func readConfig() -> AppConfig? {
+/// Returns true whenever `CLAWBAN_TOKEN_FILE` is present in the environment (even empty/whitespace),
+/// ensuring scoped Rex callers ALWAYS fail closed and NEVER fall back to `mcp.json`'s master token.
+func hasScopedTokenEnv() -> Bool {
+    ProcessInfo.processInfo.environment.keys.contains("CLAWBAN_TOKEN_FILE")
+}
+
+func scopedTokenFilePath() -> String? {
+    guard let raw = ProcessInfo.processInfo.environment["CLAWBAN_TOKEN_FILE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty else { return nil }
+    return raw
+}
+
+/// Reads a scoped token file safely (`O_NOFOLLOW | O_NONBLOCK`, regular file `<= 4096` bytes).
+func readRegularPrivateFile(_ path: String, maxBytes: Int = 4096) -> Data? {
+    let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0,
+          (st.st_mode & S_IFMT) == S_IFREG,
+          st.st_size > 0, st.st_size <= maxBytes else { return nil }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+    return handle.readData(ofLength: maxBytes)
+}
+
+func readConfigResult() -> Result<AppConfig, BridgeError>? {
+    if hasScopedTokenEnv() {
+        guard let tokenPath = scopedTokenFilePath() else {
+            return .failure(.scopedTokenUnavailable("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json."))
+        }
+        guard let tokenData = readRegularPrivateFile(tokenPath) else {
+            return .failure(.scopedTokenUnavailable("Scoped token file missing, non-regular, or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
+        }
+        let scoped = String(decoding: tokenData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !scoped.isEmpty else {
+            return .failure(.scopedTokenUnavailable("Scoped token file is empty (\(tokenPath)); refusing fallback to mcp.json."))
+        }
+        guard let data = try? Data(contentsOf: configURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let port = obj["port"] as? Int, port > 0 && port <= 65535 else { return nil }
+        return .success(AppConfig(port: port, token: scoped, isScopedToken: true))
+    }
+
     guard let data = try? Data(contentsOf: configURL),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let port = obj["port"] as? Int, let token = obj["token"] as? String, !token.isEmpty else { return nil }
-    return AppConfig(port: port, token: token)
+          let port = obj["port"] as? Int, port > 0 && port <= 65535 else { return nil }
+    guard let token = obj["token"] as? String, !token.isEmpty else { return nil }
+    return .success(AppConfig(port: port, token: token, isScopedToken: false))
+}
+
+func readConfig() -> AppConfig? {
+    if case .success(let c)? = readConfigResult() { return c }
+    return nil
 }
 
 let session: URLSession = {
@@ -102,9 +159,28 @@ func request(_ config: AppConfig, method: String, path: String, body: [String: A
     return outcome
 }
 
+enum HealthStatus {
+    case healthy
+    case pendingActivation
+    case unauthorized
+    case unavailable
+}
+
+func checkHealth(_ config: AppConfig) -> HealthStatus {
+    switch request(config, method: "GET", path: "/health", timeout: 2) {
+    case .success:
+        return .healthy
+    case .failure(.http(503, _)):
+        return .pendingActivation
+    case .failure(.http(401, _)):
+        return .unauthorized
+    case .failure:
+        return .unavailable
+    }
+}
+
 func healthy(_ config: AppConfig) -> Bool {
-    if case .success = request(config, method: "GET", path: "/health", timeout: 2) { return true }
-    return false
+    checkHealth(config) == .healthy
 }
 
 /// The .app bundle this executable lives in (Clawban.app/Contents/MacOS/clawban-mcp), if any.
@@ -136,8 +212,34 @@ func run(_ path: String, _ args: [String]) -> Int32 {
 }
 
 /// A config whose app answers /health, launching Clawban if needed.
+/// When `CLAWBAN_TOKEN_FILE` is set, fails closed on missing token or 401, and retries briefly on 503 (`pending` bind race).
 func connect() -> Result<AppConfig, BridgeError> {
-    if let c = readConfig(), healthy(c) { return .success(c) }
+    let isScoped = hasScopedTokenEnv()
+
+    if let res = readConfigResult() {
+        switch res {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let c):
+            switch checkHealth(c) {
+            case .healthy:
+                return .success(c)
+            case .pendingActivation where isScoped:
+                return waitForPendingActivation(c)
+            case .unauthorized where isScoped:
+                return .failure(.http(401, "Scoped Clawban token was rejected; refusing fallback to mcp.json."))
+            case .unauthorized, .unavailable, .pendingActivation:
+                break
+            }
+        }
+    } else if isScoped {
+        guard let tokenPath = scopedTokenFilePath() else {
+            return .failure(.scopedTokenUnavailable("CLAWBAN_TOKEN_FILE is set but empty; refusing fallback to mcp.json."))
+        }
+        if readRegularPrivateFile(tokenPath) == nil {
+            return .failure(.scopedTokenUnavailable("Scoped token file missing, non-regular, or unreadable (\(tokenPath)); refusing fallback to mcp.json."))
+        }
+    }
 
     log("Clawban isn't running; launching it")
     var launched = run("/usr/bin/open", ["-g", "-b", bundleID]) == 0
@@ -151,16 +253,50 @@ func connect() -> Result<AppConfig, BridgeError> {
     let deadline = Date().addingTimeInterval(12)
     while Date() < deadline {
         Thread.sleep(forTimeInterval: 0.4)
-        if let c = readConfig(), healthy(c) { return .success(c) }
+        guard let res = readConfigResult() else { continue }
+        switch res {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let c):
+            switch checkHealth(c) {
+            case .healthy: return .success(c)
+            case .pendingActivation where isScoped: return waitForPendingActivation(c)
+            case .unauthorized where isScoped:
+                return .failure(.http(401, "Scoped Clawban token was rejected; refusing fallback to mcp.json."))
+            case .unauthorized, .unavailable, .pendingActivation:
+                continue
+            }
+        }
     }
     return .failure(.appUnavailable("Clawban was launched but its local server didn't come up within 12 s. "
                                     + "Open Clawban and check Settings → MCP."))
 }
 
+/// Bounded short retry for HTTP 503 during the sub-second Rex `pending` -> `active` token bind window.
+func waitForPendingActivation(_ config: AppConfig) -> Result<AppConfig, BridgeError> {
+    let delays: [TimeInterval] = [0.15, 0.2, 0.25, 0.3, 0.4, 0.5]
+    for delay in delays {
+        Thread.sleep(forTimeInterval: delay)
+        switch checkHealth(config) {
+        case .healthy: return .success(config)
+        case .pendingActivation: continue
+        case .unauthorized:
+            return .failure(.http(401, "Scoped Clawban token was rejected; refusing fallback to mcp.json."))
+        case .unavailable:
+            return .failure(.transport("Lost connection to Clawban while waiting for scoped token activation."))
+        }
+    }
+    return .failure(.http(503, "Scoped agent token stayed pending after bounded retry."))
+}
+
 var cachedConfig: AppConfig?
 
 /// Calls the app, reconnecting once if it restarted (new port or token) or went away.
+/// Scoped callers fail closed on 401 and perform a bounded short retry on HTTP 503.
 func callApp(method: String, path: String, body: [String: Any]? = nil, timeout: TimeInterval = 280) -> Result<Any, BridgeError> {
+    let isScoped = hasScopedTokenEnv()
+    let pendingBackoff: [TimeInterval] = [0.15, 0.2, 0.3, 0.4, 0.5]
+
     for attempt in 0..<2 {
         let config: AppConfig
         if attempt == 0, let c = cachedConfig {
@@ -172,11 +308,23 @@ func callApp(method: String, path: String, body: [String: Any]? = nil, timeout: 
             }
         }
         cachedConfig = config
-        let r = request(config, method: method, path: path, body: body, timeout: timeout)
+        var r = request(config, method: method, path: path, body: body, timeout: timeout)
+        if isScoped {
+            var retryIdx = 0
+            while case .failure(.http(503, _)) = r, retryIdx < pendingBackoff.count {
+                Thread.sleep(forTimeInterval: pendingBackoff[retryIdx])
+                retryIdx += 1
+                r = request(config, method: method, path: path, body: body, timeout: timeout)
+            }
+        }
         switch r {
         case .success: return r
         case .failure(.http(let code, _)) where code == 401:
-            cachedConfig = nil  // the app restarted with a new token
+            cachedConfig = nil
+            if isScoped {
+                // Fail closed: never fall back to `mcp.json` token when `CLAWBAN_TOKEN_FILE` is set.
+                return r
+            }
         case .failure(.transport):
             cachedConfig = nil
         case .failure:
@@ -208,7 +356,7 @@ func handle(_ msg: [String: Any]) {
             "capabilities": ["tools": [String: Any]()],
             "serverInfo": ["name": "clawban", "version": serverVersion],
             "instructions": "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, "
-                + "link Linear projects, start T3 Code agents on cards, and report progress. Include the "
+                + "link Linear projects, start coding agents (T3 Code or Rex) on cards, and report progress. Include the "
                 + "clawban:// links from tool results in replies so the user can open the board. "
                 + "Cards are handed to agents that see only the card, so write every card's notes as a complete, "
                 + "explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when "
@@ -230,8 +378,16 @@ func handle(_ msg: [String: Any]) {
             return
         }
         var context: [String: Any] = [:]
-        if let thread = ProcessInfo.processInfo.environment["T3CODE_THREAD_ID"], !thread.isEmpty {
+        // Forward T3CODE_THREAD_ID first (D1), plus Rex agent/block identifiers when present.
+        let env = ProcessInfo.processInfo.environment
+        if let thread = env["T3CODE_THREAD_ID"], !thread.isEmpty {
             context["t3ThreadId"] = thread
+        }
+        if let agentID = env["CLAWBAN_AGENT_ID"], !agentID.isEmpty {
+            context["clawbanAgentId"] = agentID
+        }
+        if let rexBlock = env["REX_BLOCK"], !rexBlock.isEmpty {
+            context["rexBlockId"] = rexBlock
         }
         let body: [String: Any] = ["name": name, "arguments": params["arguments"] as? [String: Any] ?? [:], "context": context]
         switch callApp(method: "POST", path: "/call", body: body) {
