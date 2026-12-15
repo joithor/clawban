@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The toolbar's Canvas button: opens the board's Vitalize canvas in the browser (a menu when it has several),
-/// and links or unlinks canvases.
-struct BoardCanvasButton: View {
+/// "Canvas" in the board's ⋯ menu: shows the mate's canvas, opens the linked ones in the browser, and links
+/// or unlinks them.
+struct BoardCanvasMenu: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var link: () -> Void
@@ -10,40 +10,36 @@ struct BoardCanvasButton: View {
     var body: some View {
         let list = board.linkedCanvases
         let local = board.boardCanvases
-        Menu {
-            if !local.isEmpty {
-                Button { withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) } } label: {
-                    Label("Show the Mate's Canvas", systemImage: "rectangle.on.rectangle.angled")
+        if list.isEmpty && local.isEmpty {
+            Button(action: link) { Label("Link Canvas…", systemImage: "rectangle.on.rectangle") }
+        } else {
+            Menu {
+                if !local.isEmpty {
+                    Button("Show the Mate's Canvas") { withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) } }
+                    Divider()
+                }
+                ForEach(list) { c in
+                    Button { NSWorkspace.shared.open(c.url) } label: { Label(c.title, systemImage: "safari") }
                 }
                 if !list.isEmpty { Divider() }
-            }
-            ForEach(list) { c in
-                Button { NSWorkspace.shared.open(c.url) } label: { Label(c.title, systemImage: "safari") }
-            }
-            if !list.isEmpty { Divider() }
-            Button("Link Canvas…", action: link)
-            if !list.isEmpty {
-                Menu("Copy Link") {
-                    ForEach(list) { c in
-                        Button(c.title) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(c.url.absoluteString, forType: .string)
+                Button("Link Canvas…", action: link)
+                if !list.isEmpty {
+                    Menu("Copy Link") {
+                        ForEach(list) { c in
+                            Button(c.title) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(c.url.absoluteString, forType: .string)
+                            }
                         }
                     }
+                    Menu("Unlink") {
+                        ForEach(list) { c in Button(c.title) { store.unlinkCanvas(id: c.id, from: board.id) } }
+                    }
                 }
-                Menu("Unlink") {
-                    ForEach(list) { c in Button(c.title) { store.unlinkCanvas(id: c.id, from: board.id) } }
-                }
+            } label: {
+                Label("Canvas", systemImage: "rectangle.on.rectangle")
             }
-        } label: {
-            Label("Canvas", systemImage: list.isEmpty && local.isEmpty ? "rectangle.on.rectangle" : "rectangle.on.rectangle.fill")
-        } primaryAction: {
-            if !local.isEmpty {
-                withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) }
-            } else if let first = list.first { NSWorkspace.shared.open(first.url) } else { link() }
         }
-        .help(list.isEmpty ? "Link a Vitalize canvas to track this board"
-                           : "Open the board's canvas in the browser (\(list.map(\.title).joined(separator: ", ")))")
     }
 }
 
@@ -79,8 +75,8 @@ struct LinkCanvasSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SheetHeader(title: "Link Canvas", systemImage: "rectangle.on.rectangle",
-                        subtitle: "Paste a Vitalize canvas to use as this board's status page. It shows in the toolbar "
-                            + "and the stats bar, and the board's agents can read and update it.")
+                        subtitle: "Paste a Vitalize canvas to use as this board's status page. It shows in the bar "
+                            + "above the columns, and the board's agents can read and update it.")
             TextField("https://studio.vitalize.build/c/…", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)

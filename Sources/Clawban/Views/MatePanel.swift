@@ -198,34 +198,42 @@ extension TranscriptItem {
     }
 }
 
-/// Small status shown in the board's stats bar.
-struct MateStatusLabel: View {
+/// The toolbar's Mate button: names the panel it opens and says what the mate is doing.
+struct MateToolbarLabel: View {
     var board: Board
 
     var body: some View {
-        if let m = board.mate {
-            let chat = MateChat.forThread(m.threadID)
-            HStack(spacing: 5) {
-                Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
-                if chat.needsInput {
-                    Text("Mate needs you").fontWeight(.semibold).foregroundStyle(Theme.amber)
-                } else if chat.isActive {
-                    Spinner(color: Theme.amber, size: 9)
-                    Text("Mate working").foregroundStyle(Theme.text)
-                } else {
-                    Text("Mate").foregroundStyle(Theme.textDim)
-                    if let s = chat.status, s != .unknown, s != .idle, s != .completed {
-                        Text(s.rawValue).foregroundStyle(s.isFinishedBadly ? Theme.red : Theme.textFaint)
-                    }
-                }
+        let chat = board.mate.map { MateChat.forThread($0.threadID) }
+        let needsInput = chat?.needsInput == true
+        Label {
+            Text(needsInput ? "Mate needs you" : "Mate")
+        } icon: {
+            if chat?.isActive == true, !needsInput {
+                Spinner(color: Theme.amber, size: 12)
+            } else {
+                Image(systemName: board.mate == nil ? "sailboat" : "sailboat.fill")
             }
-            .task(id: m.threadID) {
-                // Slow background check; the open panel polls faster.
-                while !Task.isCancelled {
-                    await chat.refresh()
-                    await chat.pollTranscript()
-                    try? await Task.sleep(for: .seconds(15))
-                }
+        }
+        .labelStyle(.titleAndIcon)
+        // nil keeps the toolbar's own color, which dims with the window and changes when the panel is open.
+        .foregroundColor(needsInput ? Theme.amber : nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(needsInput ? "Mate, needs you" : chat?.isActive == true ? "Mate, working" : "Mate")
+    }
+}
+
+/// Slow background check of the mate's thread for the toolbar button; the open panel polls faster.
+struct MateStatusPolling: ViewModifier {
+    var threadID: String?
+
+    func body(content: Content) -> some View {
+        content.task(id: threadID) {
+            guard let threadID else { return }
+            let chat = MateChat.forThread(threadID)
+            while !Task.isCancelled {
+                await chat.refresh()
+                await chat.pollTranscript()
+                try? await Task.sleep(for: .seconds(15))
             }
         }
     }

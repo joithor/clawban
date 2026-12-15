@@ -194,7 +194,7 @@ private struct RefreshButton: View {
     }
 }
 
-// MARK: Toolbar and stats bar entry points
+// MARK: Toolbar entry point
 
 /// "PRs" toolbar button with a badge of open PRs; opens `BoardPRPanel`.
 struct BoardPRButton: View {
@@ -220,38 +220,11 @@ struct BoardPRButton: View {
             }
         }
         .accessibilityLabel("Pull requests")
-        .help(open == 0 ? "Pull requests on this board" : "\(open) open pull request\(open == 1 ? "" : "s")")
+        .help(open == 0 ? "Pull requests on this board" : "\(open) open pull request\(open == 1 ? "" : "s")" + (failing > 0 ? ", \(failing) failing" : ""))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             BoardPRPanel(board: board, isPresented: $isPresented)
                 .environment(store)
                 .environment(agents)
-        }
-    }
-}
-
-/// "N PRs open" in the stats bar. Its own view so PR refreshes don't redraw the whole bar.
-struct PRStatsItem: View {
-    @Environment(AppStore.self) private var store
-    @Environment(AgentMonitor.self) private var agents
-    var board: Board
-    var onOpen: () -> Void
-
-    var body: some View {
-        let items = agents.prs.items(for: store.summary(for: board.id).prRefs)
-        let open = PRLogic.openCount(items)
-        let failing = PRLogic.count(items, .failing)
-        if open > 0 {
-            Button(action: onOpen) {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.pull")
-                    Text("\(open) PR\(open == 1 ? "" : "s") open").fontWeight(.semibold)
-                    if failing > 0 { Text("· \(failing) failing").foregroundStyle(Theme.red) }
-                }
-                .foregroundStyle(Theme.green)
-            }
-            .buttonStyle(.plain)
-            .help("Show every PR on the board")
-            .transition(.scale.combined(with: .opacity))
         }
     }
 }

@@ -89,7 +89,7 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                BoardStatsBar(board: board, openPRs: { prPanelOpen = true })
+                BoardStatsBar(board: board)
                 banners
             }
         }
@@ -111,49 +111,18 @@ struct BoardView: View {
         }
         .searchable(text: searchBinding, placement: .toolbar, prompt: "Filter")
         .toolbar {
-            ToolbarItemGroup {
-                ToolbarGuideButton(board: board, hasPRButton: showsPRButton)
-                Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
-                    .help("Show Done: show or hide the Done column")
-                if let url = linearURL {
-                    Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
-                        .help("Open in Linear")
-                }
-                if board.isLinear {
-                    Button { Task { await linear.sync(boardID: board.id) } } label: {
-                        Label {
-                            Text("Sync")
-                        } icon: {
-                            if linear.isSyncing {
-                                Spinner(color: Theme.textDim, size: 12)
-                            } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                        }
-                    }
-                    .disabled(!linear.isConfigured || linear.isSyncing)
-                    .help("Sync with Linear (⌘R)")
-                }
-                if board.dueToday != nil {
-                    Button { resyncOpen = true } label: { Label("Resync", systemImage: "arrow.triangle.2.circlepath") }
-                        .help("Check Linear for tickets due that day that aren't on this board, including ones you deleted")
-                }
-                if showsPRButton {
-                    BoardPRButton(board: board, isPresented: $prPanelOpen)
-                }
-                BoardCanvasButton(board: board) { canvasSheetOpen = true }
-                Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
-                    .help("New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
-                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
-                    Label("Mate", systemImage: board.mate == nil ? "sailboat" : "sailboat.fill")
-                }
-                .help("Mate: chat with the agent that runs this board (⌥⌘M)")
-                .keyboardShortcut("m", modifiers: [.command, .option])
+            // Left to right: everything about the board itself, its PRs, the main action, then the side panel.
+            ToolbarItem { boardMenu }
+            if showsPRButton {
+                ToolbarItem { BoardPRButton(board: board, isPresented: $prPanelOpen) }
             }
-            // Next to the board's name: the settings belong to the board, not to the actions on the right.
-            ToolbarItem(placement: .navigation) {
-                Button { editingBoard = board } label: { Label("Board Settings", systemImage: "slider.horizontal.3") }
-                    .help("Board Settings: name, repo, columns and agent options (⇧⌘,)")
+            ToolbarItem { newMenu }
+            ToolbarItem {
+                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
+                    MateToolbarLabel(board: board)
+                }
+                .help("Mate: show or hide the chat with the agent that runs this board (⌥⌘M)")
+                .keyboardShortcut("m", modifiers: [.command, .option])
             }
         }
         // These handlers exist once, so they only ever act on the selected board.
@@ -193,6 +162,49 @@ struct BoardView: View {
             switchThreadTarget = PRLabelsTarget(cardID: id)
         }
         .sheet(item: $switchThreadTarget) { target in ThreadSwitchSheet(cardID: target.cardID) }
+    }
+
+    /// "⋯": what you do to the board as a whole, and rarely.
+    private var boardMenu: some View {
+        Menu {
+            Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Text("Show Done Column") }
+            Divider()
+            if board.isLinear {
+                Button { Task { await linear.sync(boardID: board.id) } } label: {
+                    Label(linear.isSyncing ? "Syncing with Linear…" : "Sync with Linear", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(!linear.isConfigured || linear.isSyncing)
+            }
+            if let url = linearURL {
+                Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
+            }
+            if board.dueToday != nil {
+                Button { resyncOpen = true } label: { Label("Check Linear for Missing Tickets…", systemImage: "arrow.triangle.2.circlepath") }
+            }
+            BoardCanvasMenu(board: board) { canvasSheetOpen = true }
+            Divider()
+            Button { editingBoard = board } label: { Label("Board Settings…", systemImage: "slider.horizontal.3") }
+        } label: {
+            Label("Board Options", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Board options: Done column, Linear, canvases and settings")
+    }
+
+    /// The main action: a click starts a session, the arrow has the other ways to add a card.
+    private var newMenu: some View {
+        Menu {
+            Button("New T3 Session…") { quickTaskOpen = true }
+            Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
+            Divider()
+            Button("Import T3 Session…") { t3ImportTarget = ColumnTarget(columnID: nil) }
+            Button("Import Linear Issue…") { importTarget = ColumnTarget(columnID: nil) }
+        } label: {
+            Label("New Session", systemImage: "plus").labelStyle(.titleAndIcon)
+        } primaryAction: {
+            quickTaskOpen = true
+        }
+        .help("New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
     }
 
     /// The pull request button shows once the board can have agent PRs.
@@ -300,8 +312,6 @@ struct BoardStatsBar: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(ThemeStore.self) private var themes
     var board: Board
-    /// Opens the board's PR panel.
-    var openPRs: () -> Void = {}
 
     var body: some View {
         let summary = store.summary(for: board.id)
@@ -333,7 +343,6 @@ struct BoardStatsBar: View {
             }
             Text("\(open) open").foregroundStyle(Theme.textDim)
                 .contentTransition(.numericText())
-            PRStatsItem(board: board, onOpen: openPRs)
 
             if let l = board.linear {
                 Divider().frame(height: 14)
@@ -372,14 +381,6 @@ struct BoardStatsBar: View {
                 Divider().frame(height: 14)
                 BoardCanvasChips(board: board)
             }
-            if board.mate != nil {
-                Divider().frame(height: 14)
-                Button { withAnimation(Theme.springy) { store.matePanelOpen.toggle() } } label: {
-                    MateStatusLabel(board: board)
-                }
-                .buttonStyle(.plain)
-                .help("Open the mate chat")
-            }
         }
         // Every item keeps its natural width on one line; when the window is too narrow the
         // bar scrolls sideways instead of wrapping or truncating.
@@ -401,6 +402,7 @@ struct BoardStatsBar: View {
         }
         .animation(Theme.springy, value: running)
         .animation(Theme.springy, value: waiting.count)
+        .modifier(MateStatusPolling(threadID: board.mate?.threadID))
     }
 }
 
