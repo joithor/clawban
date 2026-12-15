@@ -28,8 +28,7 @@ struct ContentView: View {
             if let board = store.board(store.selectedBoardID) {
                 // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.
                 BoardView(board: board, editingBoard: $editingBoard)
-                    .toolbarBackground(Theme.toolbar, for: .windowToolbar)
-                    .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                    .modifier(DetailHeaderBackground())
             } else {
                 ContentUnavailableView {
                     Label("No board", systemImage: "rectangle.3.group")
@@ -40,13 +39,13 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.canvas)
-                .toolbarBackground(Theme.toolbar, for: .windowToolbar)
-                .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+                .modifier(DetailHeaderBackground())
             }
         }
         .containerBackground(Theme.canvas, for: .window)
-        .toolbarBackground(Theme.toolbar, for: .windowToolbar)
-        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        // A window-wide toolbar background would cover the top of the sidebar's floating panel.
+        // The detail column paints its own header instead.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .background { WindowThemeBridge(palette: Theme.palette) }
         // The card panel lives in BoardView, over the board's trailing edge.
         .background { CloseCardPanelShortcut() }
@@ -89,6 +88,16 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
+        }
+    }
+}
+
+/// Fills the space behind the toolbar with the theme's toolbar color, over the detail column only, so the
+/// sidebar keeps its full height and rounded top corners.
+private struct DetailHeaderBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 0).background(Theme.toolbar, ignoresSafeAreaEdges: [.top, .horizontal])
         }
     }
 }
@@ -365,6 +374,10 @@ struct SidebarView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { statusFooter }
+        // Rows scroll out of sight below the window buttons, not behind them.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)
+        }
         .task(id: linear.isConfigured) {
             guard !ClawbanApp.isDemo, !ClawbanApp.isTesting else { return }
             while !Task.isCancelled {
