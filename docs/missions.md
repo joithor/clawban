@@ -4,7 +4,9 @@ Status: proposal. Nothing here is built yet. This doc captures the design and
 the mockups so we can agree on it before writing code. The mockups are drawn on
 top of real screenshots of the app, so they use the real layout and colors.
 
-Watch the 80-second explainer: [missions-explainer.mp4](missions/missions-explainer.mp4).
+Watch the 27-second walkthrough on the mockups: [missions-quick.mp4](missions/missions-quick.mp4).
+
+The older 80-second explainer is [missions-explainer.mp4](missions/missions-explainer.mp4).
 (It predates three decisions below: the mate starting missions, missions as
 slices of the board, and missions living in the mate chat.)
 
@@ -34,8 +36,10 @@ A mission has:
 - **Autonomy**: how much the mate may do without asking.
 - **A thread in the mate chat**: where you talk to the mate about this mission,
   and where its updates and questions show up.
-- **A canvas**: the stored state behind the thread (goal, waiting on, decisions,
-  activity log). You see it as the mission's header and its Details; the mate
+- **A canvas for notes**: each mission is linked to its own Clawban canvas,
+  the same kind boards link today. The mate keeps its working notes there as it
+  goes (goal, waiting on, decisions, what it tried, activity log), and you can
+  read or edit it. You see it as the mission's header and its Details; the mate
   resumes from it after a switch.
 
 ## Linear: milestones are missions
@@ -77,6 +81,14 @@ A mission's thread has:
   blocks and offers the likely answers as buttons, plus Reply. Your answer
   unblocks the mate and is saved as a decision if it is one.
 - **A composer tied to the mission**, so whatever you type goes to that mission.
+
+### What a click opens
+
+Clicking a mission, in the sidebar or as a tab, opens the mate on that
+mission's thread. It does not open an agent. Agents stay per card: each card's
+agent is its own T3 thread, which the mate starts and retries. You reach a
+card's agent from the card, or from "Open in T3" on an update row in the
+thread.
 
 ### Full view
 
