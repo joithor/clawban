@@ -113,6 +113,27 @@ final class MateChat {
         for i in queue.indices { queue[i].afterOrdinal = recorded[n - 1].ordinal }
     }
 
+    /// Takes a queued message back before the agent gets to it. One still being sent can't be cancelled yet.
+    func cancelQueued(_ entry: PendingSend) async {
+        let delivered = queue.filter(\.delivered)
+        guard entry.delivered, let index = delivered.firstIndex(where: { $0.id == entry.id }) else { return }
+        let thread = threadID
+        let runs = await Task.detached { T3QueuedRuns.queued(threadID: thread) }.value
+        guard let runID = T3QueuedRuns.match(index: index, sentTexts: delivered.map(\.text), runs: runs) else {
+            // T3 has nothing queued for it: the turn already started (or the message was taken back in T3).
+            error = "That message isn't queued any more: the agent has already picked it up."
+            return
+        }
+        do {
+            if !T3Server.hasToken { try await T3Server.connect() }
+            try await T3Server.cancelQueued(runID: runID, threadID: threadID)
+            queue.removeAll { $0.id == entry.id }
+            error = nil
+        } catch {
+            self.error = "Couldn't remove the queued message: \(error.localizedDescription)"
+        }
+    }
+
     /// The questions the agent is blocked on, if they can be answered here.
     var pendingQuestions: UserQuestions? { MateTranscript.pendingQuestions(items) }
 
@@ -631,9 +652,18 @@ struct MateConversation: View {
                                                                                  url: $0.url, sentAsPath: true) })
                                 .shimmer(!p.delivered).opacity(0.8)
                             if p.delivered {
-                                Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
-                                      : "Queued, sends when the agent finishes this turn", systemImage: "clock")
-                                    .font(.caption2).foregroundStyle(Theme.textFaint)
+                                HStack(spacing: 6) {
+                                    Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
+                                          : "Queued, sends when the agent finishes this turn", systemImage: "clock")
+                                        .font(.caption2).foregroundStyle(Theme.textFaint)
+                                    Button {
+                                        Task { await chat.cancelQueued(p) }
+                                    } label: {
+                                        Label("Remove", systemImage: "xmark.circle").font(.caption2)
+                                    }
+                                    .buttonStyle(.plain).foregroundStyle(Theme.textDim)
+                                    .help("Take this message back before the \(who) gets to it")
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)

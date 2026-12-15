@@ -247,10 +247,19 @@ final class AgentMonitor {
     /// The thread is titled `[🦞 board] …`: a card's own title, or for a New T3 Session (a card that follows its
     /// thread) T3's generated title once it arrives (see `retitleIfDue`), else the prompt's first line.
     /// `model` replaces the one from Board Settings or Settings, for this start only.
+    /// Whether a new agent gets its own worktree: the start's choice, else the board's; never for a folder that isn't
+    /// a git repo (T3 refuses those, so the agent works in the folder itself).
+    nonisolated static func usesWorktree(requested: Bool?, link: T3Link, isRepo: (String) -> Bool) -> Bool {
+        (requested ?? link.usesWorktrees) && isRepo(link.workspaceRoot)
+    }
+
+    /// Replaced in tests.
+    @ObservationIgnored var isGitRepo: (String) -> Bool = Git.isRepo
+
     /// Refused (returns why) while the card's agent is live or already starting; nil once started or on other errors
     /// (see `lastError`).
     @discardableResult
-    func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
+    func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
                     promptOverride: String? = nil, model: T3ModelChoice? = nil) async -> String? {
         if let refusal = startRefusal(cardID: cardID) {
             lastError = refusal
@@ -263,11 +272,12 @@ final class AgentMonitor {
         let follows = card.titleFollowsThread == true
         let generate = follows && canRetitle()
         let base = follows ? card.title : (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
+        let worktree = Self.usesWorktree(requested: useWorktree, link: t3, isRepo: isGitRepo)
         let request = StartRequest(
             projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
-            baseBranch: useWorktree ? t3.baseBranch : nil,
-            branch: useWorktree ? Self.branchName(for: card) : nil,
+            baseBranch: worktree ? t3.baseBranch : nil,
+            branch: worktree ? Self.branchName(for: card) : nil,
             model: model ?? T3Client.configuredModel(for: .agent, board: board))
         do {
             let result = try await startThread(request)

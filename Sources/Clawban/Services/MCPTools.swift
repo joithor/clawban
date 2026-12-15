@@ -247,12 +247,15 @@ final class ToolRouter {
                                   + "Not for cards synced with Linear."),
                  ], required: ["card"]),
             tool("clawban_start_agent",
-                 "Start a T3 Code agent on a card: a new thread in its own git worktree, with the card's title and notes "
+                 "Start a T3 Code agent on a card: a new thread (in its own git worktree unless the board works in the project folder), with the card's title and notes "
                  + "as the prompt. The card then tracks the thread's status and PRs. The agent runs in the card's own T3 project "
                  + "(set with `project`), else the board's; one of them is required. Refused on hands-off cards, and on a "
                  + "parent card (one with subtasks on the board: work happens on the subtasks) unless `parent_ok` is true.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "instructions": str("Extra instructions appended to the prompt."),
+                  "worktree": ["type": "boolean", "description":
+                    "false: work in the project folder itself instead of a new worktree. Default: the board's setting. "
+                    + "Folders that aren't git repos always use the folder."],
                   "parent_ok": ["type": "boolean", "description":
                     "true: start an agent on a card that has subtasks anyway (normally the agents run on the subtasks)."],
                   "project": str("Optional T3 project for this card (id or title, see clawban_list_t3_projects). "
@@ -1135,7 +1138,7 @@ final class ToolRouter {
         guard T3Client.isInstalled else { throw ToolError("T3 Code's CLI isn't installed (~/.t3/bin/t3).") }
         let before = card.agent?.threadID
         if let refusal = await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "",
-                                                 model: model) {
+                                                 useWorktree: args["worktree"] as? Bool, model: model) {
             throw ToolError("Not started: \(refusal)")
         }
         guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {

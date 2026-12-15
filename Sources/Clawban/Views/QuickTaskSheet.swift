@@ -454,6 +454,7 @@ struct QuickTaskSheet: View {
 
     private func pick(_ project: T3Project) {
         link = T3Link.link(for: project, board: store.board(boardID)?.t3)
+        useWorktree = link?.usesWorktrees ?? true
     }
 
     private func start() {

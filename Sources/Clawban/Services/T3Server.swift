@@ -90,6 +90,11 @@ enum T3Server {
          "answers": answers]
     }
 
+    /// Takes a queued message back before its turn starts (T3's "Cancel" on a queued message).
+    static func cancelQueuedCommand(threadID: String, runID: String, commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "queued-run.cancel", "commandId": commandID, "threadId": threadID, "runId": runID]
+    }
+
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
         let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
                                     "payload": command, "headers": [Any]()]
@@ -148,6 +153,10 @@ enum T3Server {
 
     static func answer(threadID: String, requestID: String, answers: [String: Any]) async throws {
         try await dispatch(answerCommand(threadID: threadID, requestID: requestID, answers: answers))
+    }
+
+    static func cancelQueued(runID: String, threadID: String) async throws {
+        try await dispatch(cancelQueuedCommand(threadID: threadID, runID: runID))
     }
 
     static func setTitle(_ title: String, threadID: String) async throws {

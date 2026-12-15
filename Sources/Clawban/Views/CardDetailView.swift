@@ -9,7 +9,8 @@ struct CardDetailView: View {
     @Environment(LinearSync.self) private var linear
     var cardID: UUID
     @State private var extraInstructions = ""
-    @State private var useWorktree = true
+    /// nil: the board's choice.
+    @State private var useWorktree: Bool?
     @State private var useTicketPrompt = true
     @State private var fetchingTicket = false
     @State private var ticketError: String?
@@ -211,7 +212,8 @@ struct CardDetailView: View {
                 TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
                     .lineLimit(1...4)
                     .panelField()
-                Toggle("New worktree off \(t3?.baseBranch ?? "main")", isOn: $useWorktree)
+                Toggle("New worktree off \(t3?.baseBranch ?? "main")",
+                       isOn: Binding(get: { useWorktree ?? t3?.usesWorktrees ?? true }, set: { useWorktree = $0 }))
                     .toggleStyle(.checkbox).font(.system(size: 12))
                 if ticket != nil {
                     Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)

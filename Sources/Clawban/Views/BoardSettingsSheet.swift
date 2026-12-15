@@ -58,6 +58,7 @@ struct BoardSettingsSheet: View {
     @State private var t3ProjectID: String?
     @State private var baseBranch = "main"
     @State private var autoMove = true
+    @State private var useWorktrees = true
     @State private var settleOnDone = true
     /// How the chosen repo's t3.json lays out worktrees, as last read.
     @State private var cloveLayout: Clove.Layout = .none
@@ -374,7 +375,13 @@ struct BoardSettingsSheet: View {
                         if let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot,
                            let detected = Git.defaultBranch(root) { baseBranch = detected }
                     }
-                    TextField("Base branch", text: $baseBranch)
+                    Toggle("Give each agent its own worktree", isOn: $useWorktrees)
+                    Text(useWorktrees
+                         ? "Agents work on a new branch in a new worktree off the base branch."
+                         : "Agents work in the project folder itself, one after another, with no new branch or worktree. "
+                            + "Folders that aren't git repos always work this way.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if useWorktrees { TextField("Base branch", text: $baseBranch) }
                     if t3ProjectID != nil { cloveRows }
                     Toggle("Move cards as agents progress", isOn: $autoMove)
                     Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
@@ -618,6 +625,7 @@ struct BoardSettingsSheet: View {
                 t3ProjectID = t.projectID
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
+                useWorktrees = t.usesWorktrees
             }
             prLabelsText = PRLabelLogic.format(b.agentPRLabels)
         } else if let p = prefill {
@@ -673,7 +681,8 @@ struct BoardSettingsSheet: View {
         let t3: T3Link? = useT3
             ? t3Projects.first { $0.id == t3ProjectID }.map {
                 T3Link(projectID: $0.id, projectTitle: $0.title, workspaceRoot: $0.workspaceRoot,
-                       baseBranch: baseBranch.trimmingCharacters(in: .whitespaces), autoMoveCards: autoMove)
+                       baseBranch: baseBranch.trimmingCharacters(in: .whitespaces), autoMoveCards: autoMove,
+                       projectFolder: useWorktrees ? nil : true)
             }
             : nil
 
@@ -773,6 +782,11 @@ struct BoardSettingsSheet: View {
 }
 
 enum Git {
+    /// Whether `folder` is inside a git work tree (T3 can only make worktrees from one).
+    static func isRepo(_ folder: String) -> Bool {
+        run(["-C", (folder as NSString).expandingTildeInPath, "rev-parse", "--is-inside-work-tree"]) == "true"
+    }
+
     /// The remote's default branch (origin/HEAD), else the checked-out branch.
     static func defaultBranch(_ repo: String) -> String? {
         if let ref = run(["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
