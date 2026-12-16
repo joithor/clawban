@@ -85,4 +85,12 @@ final class ComposerMarkdownTests: XCTestCase {
         XCTAssertNil(storage.attribute(ComposerMarkdown.codeBlockKey, at: ns.range(of: "after").location, effectiveRange: nil))
         XCTAssertEqual((storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0, 0)
     }
+
+    func testRestyleKeepsBodyTextBaseColourWhenDraftStartsWithMarker() {
+        let base = NSColor.white, accent = NSColor.systemBlue
+        let storage = NSTextStorage(string: "1. hello\n2. ")
+        ComposerMarkdown.style(storage, font: .systemFont(ofSize: 12), color: base, accent: accent)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, accent)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: 4, effectiveRange: nil) as? NSColor, base)
+    }
 }

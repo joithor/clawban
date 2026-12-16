@@ -145,7 +145,7 @@ struct ComposerTextView: NSViewRepresentable {
         /// Text typed next to a pill must not inherit the attachment.
         private func resetTypingAttributes(_ tv: NSTextView) {
             guard let c = tv as? ComposerNSTextView else { return }
-            tv.typingAttributes = ComposerPills.baseAttributes(font: c.pillFont, color: tv.textColor ?? .white)
+            tv.typingAttributes = ComposerPills.baseAttributes(font: c.pillFont, color: Theme.palette.textColor.nsColor)
         }
 
         /// The draft is markdown, so the cursor goes out as a markdown offset too.
@@ -220,9 +220,11 @@ final class ComposerNSTextView: NSTextView {
     var pillFont: NSFont = .systemFont(ofSize: 12.5)
 
     /// Fonts and colours for bullets, `code` and fenced blocks; the text itself is untouched.
+    /// Base colour comes from the theme, never `textColor`: that reads the first character's colour, which is the
+    /// accent when the draft starts with a list marker, and everything then turned blue.
     func restyle() {
         guard !hasMarkedText(), let storage = textStorage else { return }
-        ComposerMarkdown.style(storage, font: pillFont, color: textColor ?? .white,
+        ComposerMarkdown.style(storage, font: pillFont, color: Theme.palette.textColor.nsColor,
                                accent: Theme.palette.accentColor.nsColor)
         // A code block's box spans lines the edit didn't touch.
         if !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty || hadCodeBlocks { needsDisplay = true }
