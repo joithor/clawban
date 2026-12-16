@@ -250,6 +250,8 @@ final class AgentMonitor {
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+        // A mission stage's proof is read from its PR (`PRProof`), so its agent must write it there.
+        if card.missionID != nil { p += CardBrief.proofInPR + "\n\n" }
         return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
     }
 
@@ -1143,9 +1145,12 @@ final class AgentMonitor {
 
     /// Missions in Build: tell the board's mate once when a stage's PR is up (a checkpoint), once when a stage has merged and
     /// the next can start, and once when every stage has merged (the mission moves to Checks). Reads the cards' own agent and column
-    /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll.
+    /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll. First, a stage's proof is
+    /// taken from its PR description's Proof section when the poll has read one (`AppStore.captureStageProofs`).
     func deliverMissionBuildNotes() async {
-        for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .build }) {
+        for snapshot in store.boards where !snapshot.isCompleted && snapshot.allMissions.contains(where: { $0.phase == .build }) {
+            store.captureStageProofs(boardID: snapshot.id, details: { [prs] in prs.details($0) }, now: now())
+            let board = store.board(snapshot.id) ?? snapshot
             guard let mate = board.mate?.threadID else { continue }
             for note in Missions.buildNotes(board: board, cards: store.cards(in: board.id)) {
                 let key = "\(note.missionID)|\(note.kind)"

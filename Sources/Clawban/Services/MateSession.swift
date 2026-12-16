@@ -303,8 +303,10 @@ enum MateSession {
     **Build.** Each brief you submit must have a **Proof** section: the steps to run in the running app, what should \
     be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
     card, in order; each stage builds on the one before it, so start a stage's agent (`clawban_start_agent`) only \
-    after the previous stage's PR has merged. When a stage's agent has shown the change working, record it with \
-    `clawban_stage_proof` {stage: "S1", proof}; the user sees on the Build card which stages have proof. Clawban \
+    after the previous stage's PR has merged. Agents put their proof in the PR description under a `## Proof` \
+    heading, and Clawban reads a PR's Proof section automatically and records it for the stage. When a PR has none, \
+    record what its agent showed with `clawban_stage_proof` {stage: "S1", proof} (yours replaces any); the user sees \
+    on the Build card which stages have proof. Clawban \
     tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
     user the PR is ready. Under "pause after each stage", stop there; the next stage starts only when the user \
     presses Continue, and you hear `[Clawban] The user pressed Continue`: if the previous PR is merged, start the next \

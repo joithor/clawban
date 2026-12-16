@@ -450,6 +450,36 @@ private struct ApproveCard: View {
 }
 
 
+/// A stage's proof on the Build card: "proof", or "proof · from PR" when Clawban took it from the PR description. Hover
+/// shows the text; a click opens it in a popover, where it can be read whole and copied.
+private struct StageProofBadge: View {
+    var stage: MissionStage
+    var tag: String
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            Label(stage.proofFromPR ? "proof · from PR" : "proof", systemImage: "checkmark")
+                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.green)
+        }
+        .buttonStyle(.plain)
+        .help(stage.proof ?? "")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the mate"))
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
+                ScrollView {
+                    Text(stage.proof ?? "").font(.system(size: 12)).foregroundStyle(Theme.text)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 260)
+            }
+            .padding(12)
+            .frame(width: 360)
+        }
+    }
+}
+
 /// Build: each stage with where its card stands, whether its proof is recorded and its PR. With "pause after each stage"
 /// the user presses Continue to start the next stage once the one before it has its PR up; merging stays theirs.
 private struct BuildCard: View {
@@ -495,8 +525,7 @@ private struct BuildCard: View {
             Spacer(minLength: 4)
             if let pr { Text("#\(pr.number)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.textDim) }
             if st.hasProof {
-                Label("proof", systemImage: "checkmark").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.green)
-                    .help(st.proof ?? "")
+                StageProofBadge(stage: st, tag: Mission.stageTag(i))
             } else if status == .prOpen || status == .merged {
                 Text("no proof").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.red)
             }

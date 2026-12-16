@@ -83,7 +83,7 @@ enum DemoData {
 
     /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
     /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
-    /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it;
+    /// fourth mission in Build (S1 merged with proof taken from its PR, S2 with its PR open and no proof, S3 not started) and opens on it;
     /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
     /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the mate's full view.
     /// `-demo-missions-linear` (implies `-demo-missions` and the Build mission) makes Trailhead a Linear board with a
@@ -150,7 +150,8 @@ enum DemoData {
         }
     }
 
-    /// A mission in Build on Trailhead with its three cards: S1 merged (proof recorded), S2 with its PR open and no proof,
+    /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section, see
+    /// `buildS1Proof`), S2 with its PR open and no proof,
     /// S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
     private static func addBuildMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
         var m = Mission(title: "Trail export", goal: "Export a saved trail as GPX, shareable from the trail page")
@@ -160,7 +161,8 @@ enum DemoData {
         m.stages = [MissionStage(title: "GPX writer for a trail", brief: brief("Write a trail as a GPX file.")),
                     MissionStage(title: "Export button on the trail page", brief: brief("Add an Export button that saves the GPX.")),
                     MissionStage(title: "Share the exported file", brief: brief("Let the user share the exported GPX file."))]
-        m.stages[0].proof = "Opened Trail 4, pressed Export, opened the file in a GPX viewer: the route matched. Screenshot: /tmp/gpx-s1.png"
+        m.stages[0].proof = buildS1Proof
+        m.stages[0].proofSource = MissionStage.fromPR
         m.stages[0].provedAt = .now.addingTimeInterval(-3000)
         m.stages[0].checkpointAt = .now.addingTimeInterval(-2900)
         m.stages[0].mergedNoteAt = .now.addingTimeInterval(-1000)
@@ -269,6 +271,10 @@ enum DemoData {
         store.selectedBoardID = boards[0].id
     }
 
+    /// The `## Proof` section of the Build mission's merged S1 PR (#41), as Clawban took it from the PR description.
+    static let buildS1Proof = "1. Opened Trail 4 and pressed Export.\n2. Opened the file in a GPX viewer: the route and its 812 "
+        + "points matched the trail.\n![Export result](https://github.com/demo/trailhead/assets/gpx-s1.png)"
+
     /// What `gh pr view` would say about the demo PRs, so `-demo` shows titles, checks and reviews.
     static var pullRequestDetails: [PRDetails] {
         func d(_ n: Int, _ title: String, state: String = "open", draft: Bool = false, review: PRReview = .reviewRequired,
@@ -287,6 +293,8 @@ enum DemoData {
             d(36, "Search: empty and loading states", draft: true, review: .none, checks: .pending, 74, 3),
             d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
             d(38, "Undo toast after deleting a trip", draft: true, review: .none, checks: .none, 41, 2),
+            { var x = d(41, "GPX writer for a trail", state: "merged", review: .approved, 164, 6); x.proofText = buildS1Proof; return x }(),
+            d(42, "Export button on the trail page", 88, 12),
         ]
     }
 }

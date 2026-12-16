@@ -633,6 +633,145 @@ final class MissionTests: XCTestCase {
         XCTAssertNil(m.stages[0].continuedAt)
         XCTAssertNil(m.stages[0].mergedNoteAt)
         XCTAssertFalse(m.stages[0].hasProof)
+        XCTAssertNil(m.stages[0].proofSource)
+        XCTAssertFalse(m.stages[0].proofFromPR)
+    }
+
+    func testOldSavedProofWithoutASourceCountsAsTheMates() throws {
+        let json = #"{"id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","title":"S","brief":"b","proof":"Saw it, /tmp/s.png"}"#
+        let st = try JSONDecoder().decode(MissionStage.self, from: Data(json.utf8))
+        XCTAssertNil(st.proofSource)
+        XCTAssertTrue(st.hasProof)
+        XCTAssertFalse(st.proofFromPR, "Proof saved before the source existed was the mate's, so it's never replaced")
+    }
+
+    // MARK: Proof from the PR
+
+    /// What the PR poll read for stage `i`'s PR (#40 + i): its description's Proof section, or none.
+    private func seedPR(_ t: Build, _ i: Int, proof: String?) {
+        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/\(40 + i)", number: 40 + i, title: "S\(i + 1)", state: "open",
+                          isDraft: false, review: .reviewRequired, checks: .passing)
+        d.proofText = proof
+        t.monitor.prs.seed([d])
+    }
+
+    private func capture(_ t: Build) -> Int {
+        t.store.captureStageProofs(boardID: t.board, details: { t.monitor.prs.details($0) }, now: t.monitor.now())
+    }
+
+    func testProofIsTakenFromThePROnceAndTheCheckpointSaysSo() async throws {
+        let t = try await building()
+        let text = "1. Opened Trail 4 and pressed Export.\n2. The GPX opened.\n![Result](https://example.com/s1.png)"
+        seedPR(t, 0, proof: text)
+        t.pr(0, "open")
+        await t.deliver()
+        let s = t.current.stages[0]
+        XCTAssertEqual(s.proof, text)
+        XCTAssertEqual(s.proofSource, MissionStage.fromPR)
+        XCTAssertEqual(s.proofSource, "pr")
+        XCTAssertTrue(s.proofFromPR)
+        XCTAssertEqual(s.provedAt, Date(timeIntervalSince1970: 2_000_000))
+        XCTAssertFalse(t.current.stages[1].hasProof, "Only the stage whose PR has a Proof section")
+
+        XCTAssertEqual(t.rec.items.count, 1)
+        let note = t.rec.items[0].text
+        XCTAssertTrue(note.contains("taken from the PR description"), note)
+        XCTAssertFalse(note.contains("No proof is recorded"), note)
+
+        XCTAssertEqual(capture(t), 0, "The same text again changes nothing")
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+
+        let res = await t.router.call(name: "clawban_update_mission", arguments: [:], context: mate)
+        let stages = try XCTUnwrap((res.data as? [String: Any])?["stages"] as? [[String: Any]])
+        XCTAssertEqual(stages[0]["proof"] as? String, text)
+        XCTAssertEqual(stages[0]["proof_source"] as? String, "pr", "The mate sees where the proof came from")
+        XCTAssertNil(stages[1]["proof_source"])
+    }
+
+    func testAPRWithoutAProofSectionLeavesItMissing() async throws {
+        let t = try await building()
+        seedPR(t, 0, proof: nil)
+        t.pr(0, "open")
+        await t.deliver()
+        XCTAssertFalse(t.current.stages[0].hasProof)
+        XCTAssertTrue(t.rec.items.first?.text.contains("No proof is recorded") == true)
+    }
+
+    func testTheMatesProofIsNeverReplaced() async throws {
+        let t = try await building()
+        let rec = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Mate saw it, /tmp/s1.png"],
+                                      context: mate)
+        XCTAssertFalse(rec.isError, rec.text)
+        XCTAssertEqual(t.current.stages[0].proofSource, MissionStage.fromMate)
+        seedPR(t, 0, proof: "The agent's own words.")
+        t.pr(0, "open")
+        await t.deliver()
+        XCTAssertEqual(t.current.stages[0].proof, "Mate saw it, /tmp/s1.png")
+        XCTAssertEqual(t.current.stages[0].proofSource, "mate")
+        let note = try XCTUnwrap(t.rec.items.first?.text)
+        XCTAssertTrue(note.contains("proof is recorded") && !note.contains("taken from the PR"), note)
+
+        // Proof saved before the source existed (nil) is the mate's too.
+        t.store.updateMissions(boardID: t.board) { $0[0].stages[0].proofSource = nil }
+        XCTAssertEqual(capture(t), 0)
+        XCTAssertEqual(t.current.stages[0].proof, "Mate saw it, /tmp/s1.png")
+    }
+
+    func testTheMateCanReplaceProofTakenFromThePRAndItThenStays() async throws {
+        let t = try await building()
+        seedPR(t, 0, proof: "From the PR.")
+        t.pr(0, "open")
+        await t.deliver()
+        XCTAssertTrue(t.current.stages[0].proofFromPR)
+        _ = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Mate's own, /tmp/s1.png"], context: mate)
+        XCTAssertEqual(t.current.stages[0].proofSource, "mate")
+        seedPR(t, 0, proof: "From the PR, edited.")
+        XCTAssertEqual(capture(t), 0)
+        XCTAssertEqual(t.current.stages[0].proof, "Mate's own, /tmp/s1.png")
+    }
+
+    func testProofFromThePRFollowsEditsAndIsKeptWhenTheSectionGoes() async throws {
+        let t = try await building()
+        seedPR(t, 0, proof: "First take.")
+        t.pr(0, "open")
+        await t.deliver()
+        XCTAssertEqual(t.current.stages[0].proof, "First take.")
+
+        t.monitor.now = { Date(timeIntervalSince1970: 2_000_500) }
+        seedPR(t, 0, proof: "Second take, with a video link.")
+        await t.deliver()
+        XCTAssertEqual(t.current.stages[0].proof, "Second take, with a video link.")
+        XCTAssertEqual(t.current.stages[0].proofSource, "pr")
+        XCTAssertEqual(t.current.stages[0].provedAt, Date(timeIntervalSince1970: 2_000_500))
+        XCTAssertEqual(t.rec.items.count, 1, "An edit doesn't send the checkpoint again")
+
+        seedPR(t, 0, proof: nil)
+        XCTAssertEqual(capture(t), 0)
+        XCTAssertEqual(t.current.stages[0].proof, "Second take, with a video link.", "Removing the section keeps what was taken")
+        XCTAssertTrue(t.current.stages[0].proofFromPR)
+        seedPR(t, 0, proof: "")
+        XCTAssertEqual(capture(t), 0, "An empty section doesn't clear it either")
+    }
+
+    func testProofIsOnlyTakenInBuild() async throws {
+        let t = try await building()
+        seedPR(t, 0, proof: "Saw it.")
+        t.pr(0, "open")
+        for phase in [MissionPhase.planning, .checks] {
+            t.store.updateMissions(boardID: t.board) { $0[0].phase = phase }
+            XCTAssertTrue(Missions.capturedProofs(t.current, cards: t.cards, details: { t.monitor.prs.details($0) }).isEmpty)
+            XCTAssertEqual(capture(t), 0, "\(phase)")
+            XCTAssertFalse(t.current.stages[0].hasProof)
+        }
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .build }
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertEqual(t.current.stages[0].proof, "Saw it.")
+    }
+
+    func testMissionStageAgentsAreToldToPutProofInThePR() {
+        XCTAssertTrue(CardBrief.proofInPR.contains("## Proof"))
+        XCTAssertTrue(CardBrief.proof.contains(CardBrief.proofInPR))
     }
 
     // MARK: Closing checks

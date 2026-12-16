@@ -65,9 +65,13 @@ struct MissionStage: Codable, Hashable, Identifiable {
     /// The card made from this stage when the user approved the plan.
     var cardID: UUID?
     /// What was shown working in the running app before this stage's PR (steps, what was seen, a screenshot path).
-    /// Recorded by the mate with `clawban_stage_proof`. Optional so older saved missions decode.
+    /// Recorded by the mate with `clawban_stage_proof`, or taken from the PR description's Proof section (`PRProof`).
+    /// Optional so older saved missions decode.
     var proof: String?
     var provedAt: Date?
+    /// Where `proof` came from: "pr" when Clawban took it from the PR description, "mate" (or nil, older data) when the
+    /// mate recorded it. A proof from the PR follows later edits of the description; the mate's is never overwritten.
+    var proofSource: String?
     /// When Clawban told the mate this stage's PR is up (once per stage), so the checkpoint isn't repeated.
     var checkpointAt: Date?
     /// When the user pressed Continue to start this stage (autonomy: pause after each stage).
@@ -76,6 +80,11 @@ struct MissionStage: Codable, Hashable, Identifiable {
     var mergedNoteAt: Date?
 
     var hasProof: Bool { !(proof ?? "").isEmpty }
+    /// The proof was taken from the PR description rather than recorded by the mate.
+    var proofFromPR: Bool { hasProof && proofSource == MissionStage.fromPR }
+
+    static let fromPR = "pr"
+    static let fromMate = "mate"
 }
 
 /// Where a stage's card stands in the build, derived from the card (nothing extra is stored).
@@ -422,11 +431,34 @@ enum Missions {
         return notes
     }
 
+    // MARK: Proof from the PR
+
+    /// Pure: the proofs to take from the stages' PR descriptions, by stage id. A stage with no proof gets its PR's Proof
+    /// section; one whose proof came from the PR gets the section again when the description changed. Proof the mate
+    /// recorded is never replaced. Reads only PR details already fetched (no GitHub calls of its own).
+    static func capturedProofs(_ m: Mission, cards: [Card], details: (String) -> PRDetails?) -> [UUID: String] {
+        guard m.phase == .build else { return [:] }
+        var out: [UUID: String] = [:]
+        for stage in m.stages {
+            guard !stage.hasProof || stage.proofFromPR, let card = card(for: stage, in: cards) else { continue }
+            // The PR the Build card shows first, then the card's other PRs, newest first.
+            let prs = card.agent?.pullRequests ?? []
+            let shown = pullRequest(of: card)
+            let ordered = (shown.map { [$0] } ?? []) + prs.reversed().filter { $0.url != shown?.url }
+            guard let text = ordered.compactMap({ details($0.url)?.proofText }).first(where: { !$0.isEmpty }),
+                  text != stage.proof else { continue }
+            out[stage.id] = text
+        }
+        return out
+    }
+
     // MARK: Messages to the mate
 
-    /// The proof line of a note to the mate: recorded, or record it now.
+    /// The proof line of a note to the mate: recorded, taken from the PR, or record it now.
     private static func proofLine(_ stage: MissionStage, tag: String) -> String {
-        stage.hasProof
+        stage.proofFromPR
+            ? "Its proof was taken from the PR description. "
+            : stage.hasProof
             ? "Its proof is recorded. "
             : "No proof is recorded for \(tag) yet: record it now with `clawban_stage_proof` (stage \(tag): the steps run in the "
                 + "running app, what was seen, and a screenshot path; ask its agent if you don't have them). The user sees it missing "
@@ -463,8 +495,8 @@ enum Missions {
         if !stage.hasProof { s += proofLine(stage, tag: tag) }
         s += "Start \(next) \"\(m.stages[i + 1].title)\"'s agent now with `clawban_start_agent`"
         s += m.stages[i + 1].cardID.map { " (card \($0.uuidString)). " } ?? ". "
-        s += "It must show the change working in the running app before its PR, and you record that with `clawban_stage_proof`. "
-            + "Clawban tells you when its PR is up. Never merge."
+        s += "It must show the change working in the running app before its PR and put that in the PR's `## Proof` section, which "
+            + "Clawban records; if it doesn't, record it with `clawban_stage_proof`. Clawban tells you when its PR is up. Never merge."
         return s
     }
 
@@ -480,7 +512,8 @@ enum Missions {
                 + "has merged. Until then tell the user \(tag) is waiting on that merge (merging is their call). Clawban tells you once "
                 + "\(prev) merges. "
         }
-        s += "Show the change working in the running app before its PR, and record it with `clawban_stage_proof`. Never merge."
+        s += "Show the change working in the running app before its PR, in the PR's `## Proof` section (Clawban records it; if it "
+            + "isn't there, record it with `clawban_stage_proof`). Never merge."
         return s
     }
 
@@ -515,7 +548,9 @@ enum Missions {
             var s = "\(Mission.stageTag(i)) \"\(st.title)\""
             if let id = st.cardID { s += " (card \(id.uuidString))" }
             if let pr = pullRequest(of: card) { s += ", PR #\(pr.number) \(pr.url)" } else { s += ", no PR recorded" }
-            s += st.hasProof ? ", proof: " + String((st.proof ?? "").prefix(proofLimit)) : ", no proof recorded"
+            s += st.hasProof
+                ? (st.proofFromPR ? ", proof (from PR): " : ", proof: ") + String((st.proof ?? "").prefix(proofLimit))
+                : ", no proof recorded"
             return s
         }
     }
@@ -642,7 +677,8 @@ enum Missions {
         var s = "[Clawban] The user approved the plan for mission \"\(m.title)\". Its cards now exist: "
             + list.joined(separator: "; ") + ". Build phase: one PR per card, in order. "
             + "Each card's agent must show the change working in the running app before it opens its PR; green tests alone don't count. "
-            + "Record what was shown with `clawban_stage_proof`. Clawban tells you when each stage's PR is up. "
+            + "The agent puts what was shown in its PR description under `## Proof` and Clawban records it for the stage; when a PR "
+            + "has none, record it with `clawban_stage_proof`. Clawban tells you when each stage's PR is up. "
         s += m.autonomy == .pauseEachStage
             ? "Autonomy is pause after each stage: start S1's agent with `clawban_start_agent`, and when its PR is up, stop and "
                 + "tell the user before starting the next."
@@ -676,6 +712,37 @@ enum Missions {
 }
 
 extension AppStore {
+    /// Takes proof from the PR descriptions of `boardID`'s missions in Build (`Missions.capturedProofs`). Returns how many
+    /// stages changed; nothing is written when none did.
+    @discardableResult
+    func captureStageProofs(boardID: UUID, details: (String) -> PRDetails?, now: Date = .now) -> Int {
+        guard let b = board(boardID) else { return 0 }
+        let cards = cards(in: boardID)
+        var found: [UUID: [UUID: String]] = [:]
+        for m in b.allMissions where m.phase == .build {
+            let p = Missions.capturedProofs(m, cards: cards, details: details)
+            if !p.isEmpty { found[m.id] = p }
+        }
+        guard !found.isEmpty else { return 0 }
+        var changed = 0
+        updateMissions(boardID: boardID) { list in
+            for k in list.indices {
+                guard let proofs = found[list[k].id] else { continue }
+                for i in list[k].stages.indices {
+                    let st = list[k].stages[i]
+                    // Checked again: the mate may have recorded proof since.
+                    guard let text = proofs[st.id], !st.hasProof || st.proofFromPR else { continue }
+                    list[k].stages[i].proof = text
+                    list[k].stages[i].provedAt = now
+                    list[k].stages[i].proofSource = MissionStage.fromPR
+                    changed += 1
+                }
+                list[k].updatedAt = now
+            }
+        }
+        return changed
+    }
+
     /// The user pressed Continue: marks the stage and returns the message for the mate, or nil when nothing can continue.
     @discardableResult
     func continueMission(_ missionID: UUID, boardID: UUID) -> String? {

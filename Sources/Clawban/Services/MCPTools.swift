@@ -502,9 +502,10 @@ final class ToolRouter {
                  required: ["summary", "stages"]),
             tool("clawban_stage_proof",
                  "Mate only, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
-                 + "before its PR (the steps run, what was seen, and a screenshot path). Do it for every stage; Clawban tells "
+                 + "before its PR (the steps run, what was seen, and a screenshot path). Clawban records it on its own from a "
+                 + "PR description's `## Proof` section; call this for a stage whose PR has none. Clawban tells "
                  + "you when a stage's PR is up and the user sees on the Build card whether proof is missing. Recording again "
-                 + "replaces the earlier proof. Green tests alone are not proof.",
+                 + "replaces the earlier proof, including one taken from the PR. Green tests alone are not proof.",
                  ["stage": str("The stage: S1, S2, ... Or pass `card`."),
                   "card": str("The stage's card (id, Linear identifier or title)."),
                   "proof": str("What was shown working in the running app: numbered steps, what you saw, the screenshot path."),
@@ -2213,7 +2214,10 @@ final class ToolRouter {
                 if let c = st.cardID { e["card"] = c.uuidString }
                 if let all = stageStatuses, i < all.count { e["status"] = all[i].rawValue }
                 if let all = prs, i < all.count, let pr = all[i] { e["pr"] = pr.number; e["pr_url"] = pr.url }
-                if m.phase == .build || m.phase == .checks { e["proof"] = st.proof ?? "missing" }
+                if m.phase == .build || m.phase == .checks {
+                    e["proof"] = st.proof ?? "missing"
+                    if st.proofFromPR { e["proof_source"] = "pr" }
+                }
                 return e
             }
         }
@@ -2426,6 +2430,7 @@ final class ToolRouter {
             guard let k = list.firstIndex(where: { $0.id == m.id }), i < list[k].stages.count else { return }
             list[k].stages[i].proof = String(proof.prefix(4000))
             list[k].stages[i].provedAt = .now
+            list[k].stages[i].proofSource = MissionStage.fromMate
             list[k].updatedAt = .now
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
@@ -2460,6 +2465,7 @@ final class ToolRouter {
             data["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
                 let card = Missions.card(for: st, in: cards)
                 var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "proof": st.proof ?? "missing"]
+                if st.proofFromPR { e["proof_source"] = "pr" }
                 if let c = card { e["card"] = c.id.uuidString; e["card_title"] = c.title }
                 let prs = card?.agent?.pullRequests ?? []
                 e["prs"] = prs.map { ["number": $0.number, "url": $0.url, "state": $0.state ?? "unknown"] }
@@ -2703,7 +2709,11 @@ enum CardBrief {
 
     /// A mission stage must say how its change gets shown working in the running app before its PR.
     static let proof = "Add a **Proof** section: how to show the change working in the running app (the steps to run in the app, "
-        + "what you should see, and a screenshot saved to a path), not just that tests pass."
+        + "what you should see, and a screenshot saved to a path), not just that tests pass. " + proofInPR
+
+    /// Where a mission stage's agent writes its proof: Clawban reads the PR's Proof section and records it for the stage.
+    static let proofInPR = "Put the proof in the PR description under a `## Proof` heading (numbered steps, what you saw, "
+        + "screenshot or video links)."
 
     /// `sections` for a mission stage: the same brief plus the Proof section.
     static let missionSections = sections + " " + proof

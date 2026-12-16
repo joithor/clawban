@@ -1,7 +1,7 @@
 # Missions (design)
 
-Status: proposal. Nothing here is built yet. This doc captures the design and
-the mockups so we can agree on it before writing code. The mockups are drawn on
+Status: v1 is built (see "Built so far" below). This doc captures the design and
+the mockups. The mockups are drawn on
 top of real screenshots of the app, so they use the real layout and colors.
 
 Videos: [missions-quick.mp4](missions/missions-quick.mp4) (28 s, the plan-first
@@ -250,9 +250,24 @@ verdict disables Approve. The review is one pass, not yet five lenses.
 Step 7, Build, is built in a first form. Stage briefs must carry a **Proof**
 section (steps to run in the app, what to see, a screenshot path) or
 `clawban_submit_plan` refuses them. Each stage's status comes from its card
-(not started, agent working, PR open, merged), and the mate records the proof
-with `clawban_stage_proof`. The Build card in the mission tray lists S1..Sn with
-status, proof (or "no proof") and PR number. Stages build on top of each other
+(not started, agent working, PR open, merged). A stage's agent is told to put
+its proof in the PR description under a `## Proof` heading, and Clawban takes it
+from there: when the PR poll reads a PR, the first section headed Proof, Proof
+of work, Verification, Verified or Screenshots (any level, any case; up to the
+next heading of the same or a higher level, headings inside code blocks and
+HTML comments ignored, capped at 1500 characters, links kept as written) fills
+the stage's proof when it has none, and is taken again while that proof came
+from the PR and the section's text changes. If the section is later removed or
+emptied, the proof already taken is kept. Proof the mate records with
+`clawban_stage_proof` (for a PR without the section) always wins and is never
+replaced by the PR; recording again also replaces one taken from the PR.
+Capture runs only in Build and reads only the PR description the poll already
+fetched: it is the agent's own claim, trusted like the mate's, and Clawban
+takes no screenshots and runs nothing itself. The checkpoint note says when the
+proof was taken from the PR description, and the mate's mission info marks it
+(`proof_source: pr`). The Build card in the mission tray lists S1..Sn with
+status, proof ("proof", "proof · from PR", or "no proof"; a click shows the
+whole text) and PR number. Stages build on top of each other
 and `clawban_start_agent` has no base branch, so **the next stage never starts
 before the previous stage's PR is merged**. Clawban tells the mate once per
 stage when its PR is up (record proof if missing, tell the user). With *pause
@@ -266,7 +281,8 @@ moves to Checks and the mate is told once. Merging is never automated. If the
 build shows the plan is wrong, the mate stops the card and asks a new decision
 with `clawban_mission_ask`; the stepper shows Plan and the Build card says
 "Waiting on your decision" until it is answered. `-demo-build` seeds a mission in
-Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started).
+Build (S1 merged with proof taken from its PR, S2 with its PR open and no
+proof, S3 not started).
 
 **Closing checks.** When every stage is merged the mission moves to Checks and
 each check (performance sweep, bug sweep) is pending. Clawban sends the board's
@@ -319,8 +335,9 @@ deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
 Trailhead a Linear board with a project and a synced Build mission.
 
 The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the
-five-lens review, automatic proof capture, and starting a mission from an
-existing Linear project or milestone. `-demo -demo-missions` seeds Trailhead with three missions to
+five-lens review and starting a mission from an existing Linear project or
+milestone. Proof capture is built in the form above: from the PR description's
+Proof section only, with no screenshots or app runs of Clawban's own. `-demo -demo-missions` seeds Trailhead with three missions to
 look at; add `-demo-approve` to open on the one waiting for approval,
 `-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`
 to start with the board filtered to the mission it opens on, or `-demo-full` to
