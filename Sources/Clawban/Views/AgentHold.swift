@@ -56,7 +56,7 @@ struct AgentHoldLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            AgentClaw(working: reason.running)
+            AgentClaw(working: reason.running, color: reason.running ? Theme.working : Theme.textDim)
             if reason.running {
                 // Ticks once a minute, on the minute since the start: a per-second tick re-rendered and re-laid
                 // out every card's canvas each second.
@@ -67,7 +67,7 @@ struct AgentHoldLine: View {
                 Text(verbatim: reason.text).lineLimit(1)
             }
         }
-        .foregroundStyle(Theme.textDim)
+        .foregroundStyle(reason.running ? Theme.working : Theme.textDim)
         .contentShape(Rectangle())
         .help(reason.help)
     }

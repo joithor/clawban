@@ -37,6 +37,18 @@ final class QuietCardTests: XCTestCase {
         XCTAssertEqual(CardDetails.text(c), "High · feature · large")
     }
 
+    /// Amber and red mean "you're needed", so no column wears them, not even one Linear colors that way.
+    @MainActor
+    func testColumnColorsLeaveAmberAndRedAlone() {
+        for role in ColumnRole.allCases {
+            var column = BoardColumn(name: "C", role: role, colorHex: "#F2994A")
+            column.linearStateID = "state"
+            XCTAssertEqual(Theme.accent(for: column), Theme.roleColor(role))
+            XCTAssertFalse([Theme.amber, Theme.red, .orange].contains(Theme.roleColor(role)), "\(role)")
+        }
+        XCTAssertEqual(Theme.roleColor(.inProgress), Theme.working)
+    }
+
     func testPRLineNamesWhatMatters() {
         func pr(_ n: Int, _ s: String) -> PullRequestRef { PullRequestRef(number: n, url: "https://github.com/a/b/pull/\(n)", state: s) }
         func d(_ n: Int, review: PRReview = .reviewRequired, checks: PRChecks = .passing) -> PRDetails {

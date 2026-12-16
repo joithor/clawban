@@ -384,7 +384,7 @@ struct ColumnView: View {
         }
         .frame(width: 292)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.column)
+        .background(ColumnBackground(column: column))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
             .strokeBorder(isTarget ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: isTarget ? 1.2 : 1))
@@ -393,6 +393,7 @@ struct ColumnView: View {
 
     private var header: some View {
         HStack(spacing: 7) {
+            ColumnBlock(column: column)
             if let target = renaming {
                 InlineNameField(placeholder: "Column name", name: column.name) { name in
                     renaming = nil
@@ -468,6 +469,7 @@ struct ColumnView: View {
     private var collapsed: some View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
+            ColumnBlock(column: column)
             Text("\(cardIDs.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .font(.system(size: 13, weight: .semibold))
@@ -480,7 +482,7 @@ struct ColumnView: View {
         .padding(.top, 12)
         .frame(width: 42)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Theme.column)
+        .background(ColumnBackground(column: column))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
             .strokeBorder(isTarget ? Theme.accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
@@ -719,7 +721,7 @@ struct CardView: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
-        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder))
+        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: working))
         .contentShape(RoundedRectangle(cornerRadius: 9))
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
@@ -727,6 +729,9 @@ struct CardView: View, Equatable {
         .animation(.smooth(duration: 0.35), value: starting)
         .contextMenu { CardMenu(card: card, board: board) }
     }
+
+    /// An agent is on it right now: the card lights up in the claw's color. Not while it waits on the user or on checks.
+    private var working: Bool { starting || need == nil && card.agent?.status.isActive == true }
 
     private var need: NeedsYou? { NeedsYou.of(card, on: board) }
 
@@ -788,11 +793,11 @@ struct CardView: View, Equatable {
     private var statusRow: some View {
         if starting {
             HStack(spacing: 6) {
-                AgentClaw()
+                AgentClaw(color: Theme.working)
                 Text("Starting agent in T3…")
             }
             .font(.system(size: 12))
-            .foregroundStyle(Theme.textDim)
+            .foregroundStyle(Theme.working)
         } else if let a = card.agent {
             // A card that waits on the user gives its sentence the whole width, with the buttons below it.
             let layout = need == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: 6))
@@ -903,18 +908,25 @@ private struct CardChrome: ViewModifier {
     var floating: Bool
     var isSelected: Bool
     var special: Color?
+    var working: Bool
     @State private var hovering = false
     @Environment(\.clawGrip) private var grip
 
     func body(content: Content) -> some View {
         let lift = hovering && !floating
-        let border = special ?? (isSelected ? Theme.accent : hovering ? Theme.hairlineStrong : Theme.cardBorder)
+        let border = special ?? (isSelected ? Theme.accent : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
+                                 : hovering ? Theme.hairlineStrong : Theme.cardBorder)
         let lineWidth = special != nil || isSelected ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
                 DentedCardShape(grip: grip ?? 0).fill(lift ? Theme.cardHover : Theme.card)
                     .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                if working {
+                    DentedCardShape(grip: grip ?? 0)
+                        .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
+                                             startPoint: .top, endPoint: .bottom))
+                }
                 if let grip { DentShade(grip: grip) }
             }
             .overlay {

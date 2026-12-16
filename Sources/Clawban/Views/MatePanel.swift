@@ -982,7 +982,7 @@ struct MateConversation: View {
                     Text(m.card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer(minLength: 0)
                     if let col = m.column {
-                        let tint = col.colorHex.flatMap { Color(hex: $0) } ?? Theme.textDim
+                        let tint = Theme.accent(for: col)
                         Text(col.name)
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)

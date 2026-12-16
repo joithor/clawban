@@ -584,7 +584,7 @@ struct BoardSettingsSheet: View {
                 ForEach($columns) { $col in
                     Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
                         HStack {
-                            Circle().fill(Color(hex: col.colorHex) ?? .gray).frame(width: 8, height: 8)
+                            ColumnBlock(column: col)
                             Text(col.name)
                         }
                     }
