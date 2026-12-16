@@ -397,7 +397,8 @@ struct MatePanel: View {
                             .id(minion.threadID)
                     }
                 case .canvas:
-                    MateCanvasSurface(board: board).background(Theme.column)
+                    let opened = store.matePanel(for: board.id).canvasID
+                    MateCanvasSurface(board: board, preferredID: opened).id(opened ?? "").background(Theme.column)
                 }
             } else {
                 emptyState

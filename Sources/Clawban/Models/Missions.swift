@@ -199,6 +199,9 @@ struct Mission: Codable, Hashable, Identifiable {
     var syncToLinear: Bool = false
     /// Why sync stopped on its own (the milestone was deleted in Linear), shown until the user turns it on again.
     var linearNote: String?
+    /// The mission's canvas (a `MateCanvas` id on the board): the high-level plan the mate keeps current. The chat
+    /// shows only a compact list and links to it.
+    var canvasID: String?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
@@ -276,6 +279,7 @@ extension Mission {
         linear = try c.decodeIfPresent(MissionLinear.self, forKey: .linear)
         syncToLinear = try c.decodeIfPresent(Bool.self, forKey: .syncToLinear) ?? false
         linearNote = try c.decodeIfPresent(String.self, forKey: .linearNote)
+        canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }
@@ -627,6 +631,14 @@ enum Missions {
             + "You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with "
             + "`clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit "
             + "the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
+    }
+
+    /// The user asked for the mission's canvas (it has none yet).
+    static func canvasRequest(_ m: Mission) -> String {
+        "[Clawban] The user asked for a canvas for mission \"\(m.title)\" (id \(m.id.uuidString)). Publish it with "
+            + "`clawban_canvas_publish` {mission: \"\(m.id.uuidString)\", title, description, html}: the goal in one line, a "
+            + "diagram of the stages and how they connect, the decisions so far, what's assumed, and where each stage "
+            + "stands. Keep it current from now on, and reply in one line."
     }
 
     static func declinedMessage(_ m: Mission) -> String {

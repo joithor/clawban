@@ -861,6 +861,15 @@ final class AppStore {
         return try? String(contentsOf: canvasesDirectory.appendingPathComponent("\(id).html"), encoding: .utf8)
     }
 
+    /// Makes `canvasID` the mission's canvas (nil unlinks it).
+    func setMissionCanvas(_ canvasID: String?, missionID: UUID, boardID: UUID) {
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].canvasID != canvasID else { return }
+            list[i].canvasID = canvasID
+            list[i].updatedAt = .now
+        }
+    }
+
     func deleteCanvas(id: String, from boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
               live.boards[i].boardCanvases.contains(where: { $0.id == id }) else { return }

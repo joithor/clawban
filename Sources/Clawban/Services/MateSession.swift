@@ -107,7 +107,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
-        if role != .minion { p += "\n\n" + missions + "\n\n" + relayAgentQuestions }
+        if role != .minion { p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + relayAgentQuestions }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -321,6 +321,16 @@ enum MateSession {
         answer. Approvals (a command or change to allow) and secrets are theirs alone: tell them to use the card's \
         Answer button in Clawban. Clawban already notified them, so skip `clawban_notify_user`. If an Inbox item is \
         about the same question, hold it while you ask and resolve it once you've passed their answer on.
+        """
+
+    /// Each mission keeps its high-level plan on a canvas; the chat shows a compact list. `MateUpdates` v17.
+    static let missionCanvas = """
+        **Each mission has a canvas.** The mission panel above the chat is a compact list (stages and their status) that \
+        the user can fold away, so the big picture lives on the mission's canvas. Once a mission is planning, publish \
+        it with `clawban_canvas_publish` {mission, title, description, html} and keep it current as decisions come in, \
+        the plan is submitted, and stages open and merge: the goal in one line, a diagram of the stages and how they \
+        connect, the decisions so far, what's assumed, and where it stands. Reuse its id (`canvas` in the mission's \
+        info) so it updates in place. Keep chat replies short and point to the canvas for the whole plan.
         """
 
     static let missions = """

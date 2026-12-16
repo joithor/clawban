@@ -44,6 +44,20 @@ A mission has:
   read or edit it. You see it as the mission's header and its Details; the mate
   resumes from it after a switch.
 
+## In the chat: one line, and a canvas for the plan
+
+The selected mission sits above the mate chat as one line: phase, title,
+progress, the mission's canvas and Show on board. Its chevron folds the
+mission's cards away (remembered per board); folded, the one thing it needs
+from the user stays in reach (Review plan, Continue S<n>), and decisions the
+mate asks always show. Unfolded it adds the goal, the stage list, and a Details
+disclosure (decisions, assumptions, how it runs, Linear sync).
+
+The big picture lives on the mission's canvas: the mate publishes it with
+`clawban_canvas_publish {mission}` once planning starts and keeps it current
+(goal, a diagram of the stages, decisions, assumptions, where each stage
+stands). A mission without one shows **Make canvas**, which asks the mate for it.
+
 ## Linear: milestones are missions
 
 A board already links to a Linear project, and Linear milestones live inside
@@ -52,7 +66,7 @@ are the mission's cards. Boards without Linear still get missions, made by the
 mate from the board's own cards, and nothing about a mission ever needs Linear.
 
 **Mirroring is opt-in, per mission.** A mission writes nothing to Linear until
-the user turns on **Sync to Linear** in its header (off by default, also for
+the user turns on **Sync to Linear** under its header's Details (off by default, also for
 missions saved before the switch existed). A board without Linear shows no
 switch; a Linear board without a project shows "Pick a Linear project for this
 board to sync missions". Turning it off stops syncing and leaves the milestone

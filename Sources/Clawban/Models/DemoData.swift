@@ -166,6 +166,12 @@ enum DemoData {
         m.stages[0].provedAt = .now.addingTimeInterval(-3000)
         m.stages[0].checkpointAt = .now.addingTimeInterval(-2900)
         m.stages[0].mergedNoteAt = .now.addingTimeInterval(-1000)
+        // The mission's canvas: the plan at a glance, which the chat links to.
+        if let canvas = try? store.publishCanvas(boardID: boardID, id: nil, title: "Trail export plan", html: trailExportPlan,
+                                                 queries: nil, summary: "Mission plan: GPX export in three stages",
+                                                 favorite: false) {
+            m.canvasID = canvas.id
+        }
         guard let board = store.board(boardID) else { return m }
         let col = Dictionary(uniqueKeysWithValues: board.columns.map { ($0.role, $0.id) })
         func agent(_ status: AgentStatus, ago: TimeInterval, pr: PullRequestRef) -> CardAgent {
@@ -186,6 +192,23 @@ enum DemoData {
         store.syncMutate { $0.cards += cards }
         return m
     }
+
+    private static let trailExportPlan = """
+        <style>
+        body{font:14px -apple-system,sans-serif;margin:20px}
+        .flow{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+        .s{border:1px solid #8884;border-radius:8px;padding:8px 10px;min-width:150px}
+        .s b{display:block;font-size:12px;opacity:.7}.done{border-color:#3a3}.open{border-color:#48f}
+        </style>
+        <h2>Trail export</h2>
+        <p>Export a saved trail as GPX, shareable from the trail page.</p>
+        <div class="flow">
+          <div class="s done"><b>S1 · merged</b>GPX writer</div>→
+          <div class="s open"><b>S2 · PR open</b>Export button</div>→
+          <div class="s"><b>S3 · not started</b>Share the file</div>
+        </div>
+        <h3>Decided</h3><p>D1 GPX only for now.</p>
+        """
 
     /// A mission in Checks on Trailhead: its three cards are done with merged PRs, the performance sweep passed with two findings
     /// and the bug sweep failed with three.
