@@ -57,6 +57,7 @@ struct MateCanvasSurface: View {
 
     private func open(_ link: String) {
         guard let url = URL(string: link) else { return }
+        if Navigator.mentionIfCommandHeld(url, store: store) { return }
         if let deep = DeepLink(url: url) { Navigator.open(deep, store: store) } else if url.scheme == "https" || url.scheme == "http" {
             if !ChatLinks.openExternal(url) { NSWorkspace.shared.open(url) }
         }

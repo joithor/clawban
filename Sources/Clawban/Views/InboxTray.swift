@@ -288,7 +288,10 @@ private struct InboxRow: View {
     }
 
     private func cardChip(_ card: Card) -> some View {
-        Button { _ = Navigator.handle(DeepLink.card(card.id).url) } label: {
+        Button {
+            let url = DeepLink.card(card.id).url
+            if !Navigator.mentionIfCommandHeld(url) { _ = Navigator.handle(url) }
+        } label: {
             Label(InboxActions.label(card), systemImage: "rectangle.on.rectangle")
                 .uiFont(size: 10).lineLimit(1)
                 .padding(.horizontal, 6).padding(.vertical, 2)

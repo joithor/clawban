@@ -123,7 +123,8 @@ enum ChatLinks {
 
     @MainActor
     static func open(_ url: URL) -> OpenURLAction.Result {
-        // Card links go straight to the board; no round trip through the system.
+        // ⌘-click on a card link adds it to the chat; a plain click goes straight to the board.
+        if Navigator.mentionIfCommandHeld(url) { return .handled }
         if DeepLink(url: url) != nil { return Navigator.handle(url) ? .handled : .discarded }
         return openExternal(url) ? .handled : .systemAction
     }

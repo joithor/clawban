@@ -54,3 +54,24 @@ struct MateMentionHint: ViewModifier {
             .animation(.easeOut(duration: 0.15), value: show)
     }
 }
+
+extension Navigator {
+    /// ⌘-click on a card link (in the chat, a canvas or the inbox) with the mate panel open: mention the card in the
+    /// composer instead of opening it. Returns true when it did.
+    @discardableResult
+    static func mentionIfCommandHeld(_ url: URL, store: AppStore? = nil) -> Bool {
+        guard let store = store ?? Self.store, store.matePanelOpen,
+              NSEvent.modifierFlags.contains(.command),
+              case .card(let id)? = DeepLink(url: url), let card = store.card(id) else { return false }
+        mention(card.id, boardID: card.boardID, store: store)
+        return true
+    }
+
+    /// Asks the open chat to mention the card at its cursor; the Canvas tab has no composer, so it shows the chat.
+    static func mention(_ cardID: UUID, boardID: UUID, store: AppStore) {
+        if store.matePanel(for: boardID).tab == .canvas {
+            store.updateMatePanel(for: boardID) { $0.tab = .chat }
+        }
+        store.mateMentionRequest = MateMentionRequest(cardID: cardID)
+    }
+}
