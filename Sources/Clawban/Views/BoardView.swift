@@ -525,8 +525,18 @@ struct ColumnView: View {
                 .focused($fieldFocused)
                 .onAppear { fieldFocused = true }
                 .onSubmit {
-                    withAnimation(Theme.springy) {
-                        if store.addCard(title: newTitle, boardID: board.id, columnID: column.id) != nil { newTitle = "" }
+                    if PRCardTitle.isPRLink(newTitle) {
+                        // A pasted PR link is titled with the PR's name; gh is asked off the main thread.
+                        let link = newTitle
+                        newTitle = ""
+                        Task {
+                            let title = await PRCardTitle.title(forLink: link) ?? link
+                            withAnimation(Theme.springy) { _ = store.addCard(title: title, boardID: board.id, columnID: column.id) }
+                        }
+                    } else {
+                        withAnimation(Theme.springy) {
+                            if store.addCard(title: newTitle, boardID: board.id, columnID: column.id) != nil { newTitle = "" }
+                        }
                     }
                     fieldFocused = true
                 }
