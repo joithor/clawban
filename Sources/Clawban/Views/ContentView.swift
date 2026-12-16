@@ -347,6 +347,11 @@ struct BoardRow: View {
             } else {
                 Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
                     .buttonStyle(.plain)
+                    // Open the board on press, like Finder's sidebar: a Button fires on release, and a click that
+                    // moved a pixel became a drag and never opened the board.
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                        if store.selectedBoardID != board.id { store.selectedBoardID = board.id }
+                    })
                     .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
                     .overlay(alignment: .trailing) {
                         if hovering {
