@@ -321,6 +321,16 @@ final class MissionLinearTests: XCTestCase {
         XCTAssertEqual(store.board(board.id)?.allMissions.count, 2, "Milestones are never imported as missions")
     }
 
+    func testMoveInLinearToAnUnmirroredMilestoneWinsEvenWithNoRecordedMilestone() throws {
+        let (store, sync, board, _) = setUp()
+        let a = addMission(store, board, title: "A", milestone: "ms-1")
+        // Put in the mission locally, its milestone never recorded (not pushed yet).
+        let id = syncedCard(store, board, issue: "x", mission: a.id, milestone: nil)
+        sync.pull(boardID: board.id, issues: try issues([issueJSON("x", milestone: "ms-9", updatedAt: later)]))
+        XCTAssertNil(store.card(id)?.missionID, "Linear's move wins: the card isn't dragged back into the mission")
+        XCTAssertEqual(store.card(id)?.linear?.milestoneID, "ms-9")
+    }
+
     func testDirtyCardOrUnsyncedMissionDoesNotFollowLinear() throws {
         let (store, sync, board, _) = setUp()
         let a = addMission(store, board, title: "A", milestone: "ms-1")

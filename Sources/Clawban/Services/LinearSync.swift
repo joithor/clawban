@@ -477,9 +477,10 @@ final class LinearSync {
                     if issue.milestoneUnreported != true, milestoneID != c.linear?.milestoneID {
                         if let ms = milestoneID, let mission = missionForMilestone[ms] {
                             c.missionID = mission
-                        } else if let current = c.missionID, let old = c.linear?.milestoneID,
-                                  missionForMilestone[old] == current {
-                            // It was in its mission's milestone and Linear moved it out.
+                        } else if let current = c.missionID, missionForMilestone.values.contains(current) {
+                            // Its mission is mirrored, and Linear now has the issue somewhere else (or nowhere): the move
+                            // in Linear wins, the card leaves the mission. (Whether or not we had recorded its old
+                            // milestone: a card put in a mission but not yet pushed must not be dragged back.)
                             c.missionID = nil
                         }
                         c.linear?.milestoneID = milestoneID

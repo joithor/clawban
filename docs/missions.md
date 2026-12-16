@@ -72,6 +72,9 @@ What syncs, once on and the mission has reached Build (or Checks or Done):
   card to that mission; taking it out of the mission's milestone takes the card
   out of the mission. A new issue in a synced milestone arrives in its mission.
   Milestones no mission mirrors are never imported.
+  A move in Linear to a milestone no mission mirrors also takes the card out of
+  its mission. A card with unpushed local edits keeps its mission, and its issue
+  is put back in the mission's milestone (local wins, as for every field).
 - A milestone deleted in Linear turns sync off for that mission, with a note in
   its header ("The Linear milestone was deleted, so sync was turned off.").
 
