@@ -51,25 +51,68 @@ enum Theme {
         isDark ? darkOpacity : darkOpacity * 0.32
     }
 
+    /// The color of an agent at work: the app icon's claw.
+    @MainActor static var working: Color { purple }
+
+    /// Settings → Appearance → "Color by status": off by default. On, each column and its cards are tinted in the column's color.
+    static let statusColorsKey = "statusColors"
+    /// Settings → Appearance → "Louder working cards": off by default. On, a card an agent is working on glows.
+    static let loudWorkingKey = "loudWorkingCards"
+
+    /// The lines over the app icon's middle block. Paler than `amber`, and only ever on screen for a moment.
+    @MainActor static var spark: Color {
+        isDark ? Color(.sRGB, red: 1, green: 0.86, blue: 0.5) : Color(.sRGB, red: 0.87, green: 0.62, blue: 0.10)
+    }
+
+    /// A column's color. Never amber, orange or red: those mean "you're needed". Work in progress has the claw's color.
     @MainActor static func roleColor(_ role: ColumnRole) -> Color {
         switch role {
-        case .triage: Color.orange
-        case .backlog: ink.opacity(0.45)
-        case .todo: blue
-        case .inProgress: amber
-        case .review: purple
+        case .triage: cyan
+        case .backlog: ink.opacity(0.35)
+        case .todo: ink.opacity(0.55)
+        case .inProgress: working
+        case .review: blue
         case .done: green
         case .canceled: ink.opacity(0.3)
         }
     }
 
     @MainActor static func accent(for column: BoardColumn) -> Color {
-        // Linear boards keep the team's state colors; local boards use the role palette.
-        column.linearStateID != nil ? (Color(hex: column.colorHex) ?? roleColor(column.role)) : roleColor(column.role)
+        // Linear boards too: a team's own state colors can be amber or red, which mean "you're needed" here.
+        roleColor(column.role)
     }
 
     static let springy = Animation.spring(response: 0.32, dampingFraction: 0.78)
     static let snappy = Animation.snappy(duration: 0.22)
+}
+
+// MARK: Columns
+
+/// The toy block from the app icon, in its column's color.
+struct ColumnBlock: View {
+    var column: BoardColumn
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent(for: column).gradient)
+            .frame(width: 11, height: 11)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A column's background: a faint wash of its color that fades out below the header.
+struct ColumnBackground: View {
+    var column: BoardColumn
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
+
+    var body: some View {
+        let color = Theme.accent(for: column)
+        Theme.column
+            .overlay { if statusColors { color.opacity(0.07) } }
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [color.opacity(statusColors ? 0.24 : 0.13), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: statusColors ? 180 : 130)
+            }
+    }
 }
 
 // MARK: Chips
@@ -131,7 +174,7 @@ struct CardButtonStyle: ButtonStyle {
 
 // MARK: Effects
 
-// The animated effects (Shimmer, RunningBorder, BreathingGlow, Spinner, PulseDot, LoadingBar) live in
+// The animated effects (Shimmer, Spinner, PulseDot, LoadingBar) live in
 // LayerEffects.swift: they run as Core Animation layers, off the main thread.
 
 // MARK: Formatting

@@ -495,7 +495,9 @@ struct ThemePalette: Equatable, Sendable {
         let blue = isDark ? ThemeColor(r: 0.36, g: 0.56, blue: 1.0) : ThemeColor(r: 0.14, g: 0.38, blue: 0.86)
         let indigo = isDark ? ThemeColor(r: 0.48, g: 0.50, blue: 0.98) : ThemeColor(r: 0.32, g: 0.34, blue: 0.82)
         let green = isDark ? ThemeColor(r: 0.30, g: 0.80, blue: 0.52) : ThemeColor(r: 0.10, g: 0.54, blue: 0.33)
-        let purple = isDark ? ThemeColor(r: 0.70, g: 0.48, blue: 0.98) : ThemeColor(r: 0.48, g: 0.27, blue: 0.82)
+        // Also a text color, on cards an agent is working on, which have a wash of it: hence the extra contrast.
+        let purple = (isDark ? ThemeColor(r: 0.70, g: 0.48, blue: 0.98) : ThemeColor(r: 0.48, g: 0.27, blue: 0.82))
+            .ensuringContrast(against: card, minRatio: 5.5, toward: isDark ? .white : .black)
         let cyan = isDark ? ThemeColor(r: 0.25, g: 0.78, blue: 0.88) : ThemeColor(r: 0.06, g: 0.50, blue: 0.62)
 
         return ThemePalette(

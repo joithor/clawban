@@ -406,17 +406,23 @@ struct LinearClient {
         return issue
     }
 
+    /// `teamID` / `projectID` re-home the issue (a card moved to another board); `clearProject` takes it out of its
+    /// project (when it changes team and the new board has none). Left alone when nil / false.
     func updateIssue(id: String, stateID: String?, title: String, description: String,
-                     priority: Int, dueDate: String?,
+                     priority: Int, dueDate: String?, teamID: String? = nil, projectID: String? = nil,
+                     clearProject: Bool = false,
                      milestone: LinearMilestoneChange = .keep) async throws -> IssueResult {
         if let mcp {
             return try await mcp.updateIssue(id: id, stateID: stateID, title: title, description: description,
-                                             priority: priority, dueDate: dueDate, milestone: milestone)
+                                             priority: priority, dueDate: dueDate, teamID: teamID,
+                                             projectID: projectID, clearProject: clearProject, milestone: milestone)
         }
         struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueUpdate: P }
         var input: [String: Any] = ["title": title, "description": description, "priority": priority,
                                     "dueDate": dueDate ?? NSNull()]
         if let stateID { input["stateId"] = stateID }
+        if let teamID { input["teamId"] = teamID }
+        if let projectID { input["projectId"] = projectID } else if clearProject { input["projectId"] = NSNull() }
         Self.apply(milestone, to: &input)
         let q = """
         mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier url updatedAt } } }

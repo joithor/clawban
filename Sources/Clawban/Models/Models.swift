@@ -357,7 +357,7 @@ struct Board: Codable, Identifiable, Hashable {
         hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
-    /// Cards that wait on the user, failed then needs-input first (the stats bar's "Needs you" jumps to the first).
+    /// Cards that wait on the user, failed then needs-input first (the next bar names the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
         let failed = cards.filter { hasFailedAgent($0) }
         let input = cards.filter { $0.agent?.needsInput == true && !hasFailedAgent($0) }
@@ -421,6 +421,15 @@ struct CardLinear: Codable, Hashable {
     /// The issue's project milestone the last time we saw or wrote it (missions mirrored to milestones,
     /// docs/missions.md). Optional so older store files decode.
     var milestoneID: String?
+}
+
+/// A card moved to a Linear board whose issue still has to follow: the next push sends the board's team and project
+/// with the update. Remembers where the card came from, so a move Linear refuses can be undone.
+struct CardRehome: Codable, Hashable {
+    var fromBoardID: UUID
+    var fromColumnID: UUID
+    /// The issue changes team and the new board has no project: the old project (another team's) goes.
+    var clearProject: Bool
 }
 
 /// Thread status values from T3 Code.
@@ -611,12 +620,16 @@ struct Card: Codable, Identifiable, Hashable {
     var parentCardID: UUID?
     /// The mission this card is part of; a card belongs to at most one.
     var missionID: UUID?
+    /// Set when the card moved to another Linear board with its issue: the issue follows on the next push.
+    /// Optional so older store files decode.
+    var rehome: CardRehome?
 
     /// The mate used to be called the master: store files keep the old key.
     enum CodingKeys: String, CodingKey {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
         case importedFrom, agent, t3, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
         case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID, missionID
+        case rehome
         case mateHandsOff = "masterHandsOff"
     }
 

@@ -35,7 +35,8 @@ struct ComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        // Turned on only once the text is taller than the field (`recalcHeight`).
+        scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
@@ -179,7 +180,13 @@ struct ComposerTextView: NSViewRepresentable {
         func recalcHeight(_ tv: NSTextView) {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
-            let h = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
+            // Whole points: a field a fraction shorter than its text showed a scroller, which narrowed the text,
+            // which rewrapped it, so the scroller came and went as you typed.
+            let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
+            let overflows = h > parent.maximumHeight
+            if let scroll = tv.enclosingScrollView, scroll.hasVerticalScroller != overflows {
+                scroll.hasVerticalScroller = overflows
+            }
             let clamped = min(max(h, ComposerTextView.minHeight), parent.maximumHeight)
             if abs(clamped - parent.height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = clamped }
@@ -205,6 +212,42 @@ final class ComposerNSTextView: NSTextView {
         guard !hasMarkedText(), let storage = textStorage else { return }
         ComposerMarkdown.style(storage, font: pillFont, color: textColor ?? .white,
                                accent: Theme.palette.accentColor.nsColor)
+        // A code block's box spans lines the edit didn't touch.
+        if !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty || hadCodeBlocks { needsDisplay = true }
+        hadCodeBlocks = !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty
+    }
+    private var hadCodeBlocks = false
+
+    /// The box behind a code block: darker than the field in dark themes, a light grey wash in light ones.
+    private var codeBlockFill: NSColor {
+        let text = (textColor ?? .white).usingColorSpace(.deviceRGB)
+        let darkTheme = (text?.brightnessComponent ?? 1) > 0.5
+        return darkTheme ? NSColor.black.withAlphaComponent(0.42) : NSColor.black.withAlphaComponent(0.06)
+    }
+
+    /// One rounded box per fenced block, drawn under the text.
+    override func draw(_ dirtyRect: NSRect) {
+        if let storage = textStorage, let lm = layoutManager, let tc = textContainer {
+            let origin = textContainerOrigin
+            let padding = tc.lineFragmentPadding
+            for chars in ComposerMarkdown.codeBlockRanges(in: storage) {
+                let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                var box = NSRect.null
+                lm.enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, _, _ in
+                    // The line's own height, without the spacing above the opening fence or below the closing one.
+                    box = box.union(NSRect(x: rect.minX, y: used.minY, width: rect.width, height: used.height))
+                }
+                guard !box.isNull else { continue }
+                box = box.offsetBy(dx: origin.x, dy: origin.y)
+                box.origin.x += padding
+                box.size.width -= padding * 2
+                box = box.insetBy(dx: 0, dy: -4)
+                guard box.intersects(dirtyRect) else { continue }
+                codeBlockFill.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+            }
+        }
+        super.draw(dirtyRect)
     }
 
     /// What the draft is: the text with each pill written back as its markdown link.

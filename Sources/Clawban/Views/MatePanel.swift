@@ -163,9 +163,10 @@ final class MateChat {
     /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
     /// Returns false when T3 refused it, so the caller can put the text back in the composer.
     @discardableResult
-    func send(_ text: String, images: [ComposerImage]) async -> Bool {
-        let message = MateAttachments.messageText(text, images: images)
-        guard !message.isEmpty else { return false }
+    func send(_ text: String, images: [ComposerImage], note: String = "") async -> Bool {
+        let typed = MateAttachments.messageText(text, images: images)
+        guard !typed.isEmpty else { return false }
+        let message = typed + note
         let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
         queue.append(entry)
@@ -397,7 +398,7 @@ struct MatePanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
+            Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
             Text("Mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             if let m = board.mate {
                 MateStatusChip(chat: MateChat.forThread(m.threadID))
@@ -547,7 +548,7 @@ struct MateStatusChip: View {
                 Spinner(color: Theme.blue, size: 9)
                 Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
             } else if let s = chat.status {
-                Circle().fill(s.isFinishedBadly ? Theme.red : Theme.green.opacity(0.8)).frame(width: 6, height: 6)
+                if s.isFinishedBadly { Circle().fill(Theme.red).frame(width: 6, height: 6) }
                 Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
             }
         }
@@ -645,6 +646,8 @@ struct MateConversation: View {
     @State private var mentionMatches: [CardMentions.Match] = []
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
+    /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
+    @State private var lastCursor: Int?
     @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
@@ -716,6 +719,7 @@ struct MateConversation: View {
         .onDisappear {
             scrollCoalescer.cancel()
         }
+        .onChange(of: store.mateMentionRequest, initial: true) { _, request in insertClickedCard(request) }
     }
 
     // MARK: Transcript
@@ -915,6 +919,7 @@ struct MateConversation: View {
                                      onImages: { chat.draftImages.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
+                                         lastCursor = cursor
                                          DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
                                      },
                                      // The text view gets Escape before any shortcut button, so close here.
@@ -997,6 +1002,19 @@ struct MateConversation: View {
         return true
     }
 
+    /// A card ⌘-clicked on the board: mention it where the cursor was.
+    private func insertClickedCard(_ request: MateMentionRequest?) {
+        guard let request, let card = store.card(request.cardID) else { return }
+        store.mateMentionRequest = nil
+        let result = CardMentions.insert(card, into: chat.draft, at: lastCursor)
+        chat.draft = result.text
+        lastCursor = result.cursor
+        cursorRequest = .init(location: result.cursor)
+        mention = nil
+        mentionMatches = []
+        focusRequest += 1
+    }
+
     private func choose(_ card: Card) {
         guard let mention else { return }
         let result = CardMentions.insert(card, into: chat.draft, replacing: mention.range)
@@ -1018,7 +1036,7 @@ struct MateConversation: View {
                     Text(m.card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer(minLength: 0)
                     if let col = m.column {
-                        let tint = col.colorHex.flatMap { Color(hex: $0) } ?? Theme.textDim
+                        let tint = Theme.accent(for: col)
                         Text(col.name)
                             .font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
@@ -1050,9 +1068,17 @@ struct MateConversation: View {
         chat.draft = ""
         chat.draftImages = []
         setPinned(true)
+        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute.
+        let boardID = board.id
+        let pending = who == "mate" && board.minion != nil && board.mate?.threadID == chat.threadID
+            ? (store.board(boardID)?.openInbox ?? []).filter { $0.digestedAt == nil } : []
+        let note = InboxActions.busyNote(pending, boardID: boardID, cards: store.cards(in: boardID))
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            if await chat.send(text, images: imgs) == false, chat.draft.isEmpty, chat.draftImages.isEmpty {
+            let ok = await chat.send(text, images: imgs, note: note)
+            if ok, !pending.isEmpty {
+                store.markInboxDigested(Set(pending.map(\.id)), boardID: boardID)
+            } else if !ok, chat.draft.isEmpty, chat.draftImages.isEmpty {
                 chat.draft = text
                 chat.draftImages = imgs
             }

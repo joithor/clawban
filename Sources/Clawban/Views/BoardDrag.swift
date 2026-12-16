@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// In-app card dragging. The system drag preview can't animate, so cards are dragged by hand:
 /// the card lifts and tilts under the cursor, the other cards slide apart to open a gap where
@@ -13,13 +14,19 @@ final class BoardDragController {
     var targetColumn: UUID?
     var targetIndex = 0
     var settling = false
+    /// How far the carried card leans, in degrees: it hangs from the claw and trails behind the pointer.
+    var tilt: Double = 0
 
+    @ObservationIgnored private var swing = CardSwing()
+    @ObservationIgnored private var swingRest: Task<Void, Never>?
     @ObservationIgnored var grabOffset: CGSize = .zero
     @ObservationIgnored var startFrame: CGRect = .zero
     /// Cards and columns on screen register a probe view here; their frames are measured only when a
     /// drag needs them, so scrolling the board costs no per-frame geometry reporting.
     @ObservationIgnored let frames = BoardFrameRegistry()
     @ObservationIgnored var placeholderFrame: CGRect?
+    /// Cards that moved without the user, on their way with the claw.
+    @ObservationIgnored private(set) lazy var flights = CardFlights(frames: frames)
 
     func cardFrame(_ id: UUID) -> CGRect? { frames.frame(card: id) }
     func columnFrame(_ id: UUID) -> CGRect? { frames.frame(column: id) }
@@ -62,6 +69,8 @@ final class BoardDragController {
         cardSize = frame.size
         origin = frame.origin
         settling = false
+        swing = CardSwing()
+        tilt = 0
         withAnimation(Theme.springy) {
             cardID = card.id
             targetColumn = card.columnID
@@ -72,6 +81,7 @@ final class BoardDragController {
     func move(to location: CGPoint, visibleCards: (UUID) -> [Card]) {
         guard let id = cardID, !settling else { return }
         origin = CGPoint(x: location.x - grabOffset.width, y: location.y - grabOffset.height)
+        lean(x: location.x)
         let center = CGPoint(x: origin.x + cardSize.width / 2, y: origin.y + cardSize.height / 2)
 
         // Column under the card's center, or the nearest one within reach.
@@ -106,10 +116,32 @@ final class BoardDragController {
         }
     }
 
+    /// Leans the card with the pointer's speed. A pointer that stops sends no more moves, so a moment without one
+    /// lets the card swing back to hanging straight.
+    private func lean(x: CGFloat) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        tilt = swing.moved(to: x, at: CACurrentMediaTime())
+        swingRest?.cancel()
+        swingRest = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
+            self?.tilt = 0
+        }
+    }
+
+    /// The spring the lean follows: tight while the pointer moves, loose enough to swing a few times once it stops,
+    /// and the landing's own when the card is let go.
+    var swingAnimation: Animation {
+        if settling { return .spring(response: 0.26, dampingFraction: 0.82) }
+        return tilt == 0 ? .spring(response: 0.6, dampingFraction: 0.32) : .spring(response: 0.28, dampingFraction: 0.7)
+    }
+
     /// Springs the card into its gap (or back home), then commits.
     func end(commit: @escaping (UUID, UUID, Int) -> Void) {
         guard let id = cardID else { return }
         let landing = targetColumn != nil ? (placeholderFrame ?? startFrame) : startFrame
+        swingRest?.cancel()
+        tilt = 0
         withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
             settling = true
             origin = landing.origin
@@ -127,6 +159,26 @@ final class BoardDragController {
                 self.placeholderFrame = nil
             }
         }
+    }
+}
+
+/// Turns the pointer's sideways speed into the angle a hanging card leans: moving right leaves its bottom behind on
+/// the left, which is a clockwise (positive) turn.
+struct CardSwing {
+    static let maxTilt: Double = 13
+    private static let degreesPerSpeed = 0.011  // per pt/s
+    private var last: (x: CGFloat, time: TimeInterval)?
+    private var speed: Double = 0
+
+    mutating func moved(to x: CGFloat, at time: TimeInterval) -> Double {
+        defer { last = (x, time) }
+        guard let last else { return 0 }
+        let dt = time - last.time
+        // After a pause the old speed means nothing.
+        if dt > 0.1 { speed = 0 }
+        // Pointer events come in uneven bursts: smooth them, and don't let two close ones read as a jump.
+        speed += (Double(x - last.x) / max(dt, 1.0 / 120) - speed) * 0.3
+        return min(max(speed * Self.degreesPerSpeed, -Self.maxTilt), Self.maxTilt)
     }
 }
 
@@ -422,15 +474,24 @@ extension View {
     }
 }
 
-/// Where the dragged card will land.
-struct DropGap: View {
-    var height: CGFloat
+/// The dashed outline of a card that's on its way.
+struct LandingOutline: View {
     var color: Color
 
     var body: some View {
         RoundedRectangle(cornerRadius: 9)
             .fill(color.opacity(0.08))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
+    }
+}
+
+/// Where the dragged card will land.
+struct DropGap: View {
+    var height: CGFloat
+    var color: Color
+
+    var body: some View {
+        LandingOutline(color: color)
             .frame(height: height)
             .reportFrame(PlaceholderFrameKey.self) { $0 }
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))

@@ -28,13 +28,7 @@ struct CardTitle: View {
     }
 
     private var label: some View {
-        Group {
-            if let l = card.linearIssue {
-                Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
-            } else {
-                Text(card.title)
-            }
-        }
+        Text(card.title)
         .lineLimit(3)
         .fixedSize(horizontal: false, vertical: true)
     }

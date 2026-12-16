@@ -62,6 +62,21 @@ final class MateChatComposerTests: XCTestCase {
         XCTAssertEqual(hit.first?.detail, "PR #7 Speed up the importer")
     }
 
+    func testCommandClickedCardGoesAtTheCursorWithSpaces() {
+        let c = card("Export", ident: "PLA-3")
+        let ref = CardMentions.reference(for: c)
+        // Mid-word neighbours get a space on each side; the cursor lands after the trailing space.
+        let mid = CardMentions.insert(c, into: "lookat this", at: 4)
+        XCTAssertEqual(mid.text, "look \(ref) at this")
+        XCTAssertEqual(mid.cursor, ("look \(ref) " as NSString).length)
+        // Next to existing spaces, no doubles.
+        XCTAssertEqual(CardMentions.insert(c, into: "see  now", at: 4).text, "see \(ref) now")
+        // No cursor yet, or a stale one past the end: appended.
+        XCTAssertEqual(CardMentions.insert(c, into: "hi", at: nil).text, "hi \(ref) ")
+        XCTAssertEqual(CardMentions.insert(c, into: "hi", at: 99).text, "hi \(ref) ")
+        XCTAssertEqual(CardMentions.insert(c, into: "", at: 0).text, "\(ref) ")
+    }
+
     func testInsertWritesACardLinkTheMateCanResolve() {
         let c = card("Fix [the] export", ident: "PLA-12")
         XCTAssertEqual(CardMentions.reference(for: c), "[PLA-12 Fix (the) export](clawban://card/\(c.id.uuidString))")

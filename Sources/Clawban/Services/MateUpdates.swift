@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 14
+    static let currentVersion = 15
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -55,8 +55,13 @@ enum MateUpdates {
         Entry(version: 12, applies: { _, role in role != .minion }, text: MateSession.showBoard),
         // Mates and minions register the PRs they promise to follow; Clawban messages them when those change.
         Entry(version: 13, applies: { _, _ in true }, text: MateSession.watchPRs),
+        // Inbox items reach a busy mate with the user's next message; no duplicates of what the mate is handling.
+        Entry(version: 14, applies: { _, role in role == .mateWithMinion },
+              text: "**Inbox items sooner, and no doubles.** " + MateSession.mateSaysWhatItHandles),
+        Entry(version: 14, applies: { _, role in role == .minion },
+              text: "**Don't double up with the mate.** " + MateSession.minionSkipsWhatMateHandles),
         // Big jobs run as missions: plan with the user first, then build.
-        Entry(version: 14, applies: { _, role in role != .minion }, text: MateSession.missions),
+        Entry(version: 15, applies: { _, role in role != .minion }, text: MateSession.missions),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.

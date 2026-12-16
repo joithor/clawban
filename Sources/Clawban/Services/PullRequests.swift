@@ -182,6 +182,26 @@ enum PRLogic {
         }
     }
 
+    /// The card's line about its PRs: how many, then what gh says that matters, e.g. "3 PRs open, 1 merged, 1 failing".
+    static func cardLine(_ prs: [(PullRequestRef, PRDetails?)]) -> String {
+        guard let summary = statusSummary(prs.map(\.0)) else { return prs.count == 1 ? "PR" : "\(prs.count) PRs" }
+        guard summary.anyOpen else { return summary.text }
+        let merged = prs.filter { $0.0.state == "merged" }.count
+        let open = prs.filter { $0.0.state == "open" }.count
+        var out = merged == 0 ? [summary.text] : ["\(open) PR\(open == 1 ? "" : "s") open", "\(merged) merged"]
+        let failing = prs.filter { isFailing($0.0, $0.1) }.count
+        if failing > 0 { out.append(prs.count == 1 ? "checks failing" : "\(failing) failing") }
+        for b in badges(prs) {
+            switch b {
+            case .approved(let n): out.append(n > 1 ? "\(n) approved" : prs.count > 1 ? "1 approved" : "approved")
+            case .changesRequested: out.append("changes requested")
+            case .queued(let pos, _): out.append("in merge queue" + (pos.map { " #\($0)" } ?? ""))
+            case .autoMerge: out.append("auto-merge on")
+            }
+        }
+        return out.joined(separator: ", ")
+    }
+
     /// (owner, repo, number) from "https://github.com/o/r/pull/1".
     static func repoParts(_ url: String) -> (String, String, Int)? {
         let parts = (URL(string: url)?.pathComponents ?? []).filter { $0 != "/" }

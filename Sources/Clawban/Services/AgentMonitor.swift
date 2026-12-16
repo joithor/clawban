@@ -114,7 +114,7 @@ final class AgentMonitor {
     @ObservationIgnored private var lastDigestCheck: Date?
     /// When each board's mate last got (or was sent and failed to get) an inbox digest.
     @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
-    nonisolated static let digestCheckInterval: TimeInterval = 60
+    nonisolated static let digestCheckInterval: TimeInterval = 15
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let mateTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
@@ -239,6 +239,39 @@ final class AgentMonitor {
         return "clawban/\(slug)-\(card.id.uuidString.prefix(4).lowercased())"
     }
 
+    /// The branch to try on the nth attempt: `branch` itself, then `branch-2`, `branch-3`…
+    nonisolated static func branchName(_ branch: String, attempt: Int) -> String {
+        guard attempt > 1 else { return branch }
+        // The title is cut at 40 characters, which can leave a trailing dash.
+        return branch.trimmingCharacters(in: CharacterSet(charactersIn: "-")) + "-\(attempt)"
+    }
+
+    /// T3 refused to start a thread because this branch is taken, e.g.
+    /// `Branch "clawban/x" already exists in project "web-app". No thread was created. …`
+    nonisolated static func isBranchTaken(_ error: Error, branch: String) -> Bool {
+        error.localizedDescription.localizedCaseInsensitiveContains("branch \"\(branch)\" already exists")
+    }
+
+    nonisolated static let maxBranchAttempts = 20
+
+    /// Starts the thread. A card only starts an agent when it has no thread to go on with, so a branch left by an
+    /// earlier one (e.g. its thread was deleted in T3) is kept as it is and the new thread gets the next free name.
+    private func startThreadOnFreeBranch(_ request: StartRequest) async throws -> (id: String, link: String?) {
+        guard let branch = request.branch else { return try await startThread(request) }
+        var request = request
+        var attempt = 1
+        while true {
+            let name = Self.branchName(branch, attempt: attempt)
+            request.branch = name
+            do {
+                return try await startThread(request)
+            } catch where attempt < Self.maxBranchAttempts && Self.isBranchTaken(error, branch: name) {
+                Self.log.info("Branch \(name, privacy: .public) is taken; trying the next name")
+                attempt += 1
+            }
+        }
+    }
+
     static func prompt(for card: Card, board: Board, extra: String) -> String {
         // A New T3 Session that starts with a skill or command goes as typed, so Claude Code expands `/name args`.
         let notes = card.notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -351,7 +384,7 @@ final class AgentMonitor {
             branch: worktree ? Self.branchName(for: card) : nil,
             model: model ?? T3Client.configuredModel(for: .agent, board: board))
         do {
-            let result = try await startThread(request)
+            let result = try await startThreadOnFreeBranch(request)
             var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
             agent.startedAt = now()
             agent.titlePrefixed = generate ? false : true

@@ -168,23 +168,18 @@ struct AgentRow: View {
                 let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
-                        Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted, size: 10, lineWidth: 1.5)
+                        Spinner(color: Theme.sidebarMuted, size: 10, lineWidth: 1.5)
                             .frame(width: 15)
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
                             .font(.system(size: 12))
-                            .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted)
+                            .foregroundStyle(store.needsUser(card) ? (store.hasFailedAgent(card) ? Theme.red : Theme.amber) : Theme.sidebarMuted)
                             .frame(width: 15)
                     }
                     Text(card.title)
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
-                    if store.agentGroup(card) == .recentlyFinished {
-                        Spacer(minLength: 2)
-                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                            .help("Finished since you last opened it in T3")
-                    }
                     if let status = reviewStatus(card) {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status)
@@ -285,14 +280,15 @@ struct BoardRow: View {
         if let board = store.board(boardID) { rowContent(board) }
     }
 
-    /// The icon, name and badges; only the icon and a text field while renaming.
+    /// The icon, name and badges; only badges that ask something of the user get a color or an icon.
+    /// Just the board icon and a text field while renaming.
     private func rowLabel(_ board: Board) -> some View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
         let waiting = summary.needingUserIDs.count
         return HStack(spacing: 7) {
             BoardIconView(board: board, size: 15)
-                .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
+                .foregroundStyle(isSelected ? Theme.sidebarText : Theme.sidebarMuted)
                 .frame(width: 16)
             if renaming {
                 InlineNameField(placeholder: "Board name", name: board.name) { name in
@@ -310,32 +306,22 @@ struct BoardRow: View {
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
-                if board.mate != nil {
-                    Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help("This board has a mate T3 thread")
-                }
                 if board.linear?.lastSyncError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
-                if board.openInboxCount > 0 {
-                    Text("\(board.openInboxCount)")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.black)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
+                // One number says the board needs you, wherever it comes from; otherwise the open cards, in gray.
+                let needs = board.inboxNeedsUserCount + waiting
+                if needs > 0 {
+                    Text("\(needs)")
+                        .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onColor(Theme.amber))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
-                        .help("\(board.openInboxCount) inbox item(s) from the minion")
-                }
-                if waiting > 0 {
-                    Image(systemName: "questionmark.bubble.fill").font(.caption2).foregroundStyle(.orange)
-                        .help("\(waiting) card(s) need you: an agent needs input or finished without a PR")
-                }
-                if count > 0 {
+                        .help("\(needs) waiting for you on this board: cards and inbox items")
+                } else if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(isSelected ? Theme.sidebarText.opacity(0.88) : Theme.sidebarMuted)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Theme.ink.opacity(isSelected ? 0.12 : 0.06), in: Capsule())
+                        .font(.system(size: 11)).monospacedDigit()
+                        .foregroundStyle(Theme.sidebarMuted)
                         .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
                 }
             }
@@ -345,8 +331,6 @@ struct BoardRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
                     in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7)
-            .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
         .overlay(alignment: .top) {
             if dropTargeted {
                 Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
@@ -363,6 +347,11 @@ struct BoardRow: View {
             } else {
                 Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
                     .buttonStyle(.plain)
+                    // Open the board on press, like Finder's sidebar: a Button fires on release, and a click that
+                    // moved a pixel became a drag and never opened the board.
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                        if store.selectedBoardID != board.id { store.selectedBoardID = board.id }
+                    })
                     .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
                     .overlay(alignment: .trailing) {
                         if hovering {

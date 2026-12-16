@@ -145,6 +145,23 @@ enum InboxActions {
             + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
     }
 
+    /// The first line of the inbox note Clawban appends to a message the user sends the mate. The chat hides it from
+    /// the user's bubble (`MateTranscript.extractPathImages`).
+    static let busyNoteMarker = "[Clawban] Also new in the Inbox"
+
+    /// Items the mate hasn't heard about, appended to the user's message while the mate is busy, so it sees them now
+    /// rather than after its turn. Empty when there are none.
+    static func busyNote(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
+        guard !items.isEmpty else { return "" }
+        let lines = items.map { item -> String in
+            let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
+            return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
+                + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
+        }
+        return "\n\n\(busyNoteMarker) (from the minion; answer the user first, then triage these as usual):\n"
+            + lines.joined(separator: "\n")
+    }
+
     static func label(_ card: Card) -> String {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
     }
@@ -219,10 +236,11 @@ enum InboxActions {
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }
 
-    /// How long the mate must have been quiet before it gets a digest.
-    static let lull: TimeInterval = 60
-    /// At most one digest per board this often.
-    static let digestSpacing: TimeInterval = 5 * 60
+    /// How long the mate must have been quiet before it gets a digest: long enough not to land mid-exchange, short
+    /// enough that a new item reaches it within about half a minute.
+    static let lull: TimeInterval = 15
+    /// At most one digest per board this often (failed sends included).
+    static let digestSpacing: TimeInterval = 60
 
     /// Whether the mate has been quiet long enough for a digest.
     static func isLull(_ run: LatestRun, now: Date) -> Bool {

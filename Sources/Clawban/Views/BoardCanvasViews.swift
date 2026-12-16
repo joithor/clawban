@@ -43,15 +43,15 @@ struct BoardCanvasMenu: View {
     }
 }
 
-/// The board's canvases in the stats bar: one click opens each in the browser.
+/// The board's canvases in the next bar: one click opens each in the browser.
 struct BoardCanvasChips: View {
     var board: Board
     var body: some View {
         ForEach(board.linkedCanvases) { c in
             Button { NSWorkspace.shared.open(c.url) } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "rectangle.on.rectangle.fill").foregroundStyle(Theme.indigo)
-                    Text(c.title).foregroundStyle(Theme.text).lineLimit(1)
+                    Image(systemName: "rectangle.on.rectangle.fill").foregroundStyle(Theme.textFaint)
+                    Text(c.title).foregroundStyle(Theme.textDim).lineLimit(1)
                 }
             }
             .buttonStyle(.plain)

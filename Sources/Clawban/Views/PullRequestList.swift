@@ -31,16 +31,6 @@ extension Theme {
         case .closed: red.opacity(0.8)
         }
     }
-
-    @MainActor static func prColor(_ a: PRAggregate) -> Color {
-        switch a {
-        case .failing: red
-        case .merged: purple
-        case .open: green
-        case .draft: textDim
-        case .closed, .none: textFaint
-        }
-    }
 }
 
 struct PRStateIcon: View {
@@ -130,27 +120,6 @@ struct ReviewStatusIndicators: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.text)
-    }
-}
-
-/// Approved / changes requested / merge queue / auto-merge chips for a card's open PRs.
-struct PRBadgeChips: View {
-    @Environment(AgentMonitor.self) private var agents
-    var pullRequests: [PullRequestRef]
-
-    var body: some View {
-        let badges = PRLogic.badges(pullRequests.map { ($0, agents.prs.box($0.url).details) })
-        HStack(spacing: 4) {
-            ForEach(badges, id: \.self) { b in
-                switch b {
-                case .approved(let n): Chip(text: n > 1 ? "\(n) approved" : "Approved", tint: Theme.green, symbol: "checkmark")
-                case .changesRequested(let n): Chip(text: n > 1 ? "\(n) changes requested" : "Changes requested", tint: Color.orange, symbol: "arrow.uturn.backward")
-                case .queued(let pos, let n):
-                    if n > 1 { Chip(text: "\(n) in merge queue", tint: Theme.purple, symbol: "arrow.triangle.merge") } else { QueueChip(position: pos) }
-                case .autoMerge(let n): Chip(text: n > 1 ? "\(n) auto-merge" : "Auto-merge", symbol: "bolt.horizontal")
-                }
-            }
-        }
     }
 }
 

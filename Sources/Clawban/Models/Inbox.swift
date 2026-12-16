@@ -88,6 +88,11 @@ extension Board {
     var resolvedInbox: [InboxItem] {
         (inbox ?? []).filter { !$0.isOpen }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }
     }
-    /// The sidebar's badge: open items, read from the board value the row already has.
+    /// Open items the mate doesn't have, FYIs included.
     var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld ? 1 : 0) } ?? 0 }
+    /// The sidebar's badge: the open decisions and actions, read from the board value the row already has. FYIs
+    /// wait in the tray without one, since they ask nothing of the user.
+    var inboxNeedsUserCount: Int {
+        inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld && $1.kind.needsUser ? 1 : 0) } ?? 0
+    }
 }

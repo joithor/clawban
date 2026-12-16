@@ -17,58 +17,24 @@ enum UIZoom {
     static func zoomedOut(_ z: Double) -> Double { clamped(z - step) }
 }
 
-/// Zooms the window the way AppKit does natively: the content view's bounds are made 1/zoom of its frame, so
-/// SwiftUI lays out in the smaller space, everything is drawn `zoom` times bigger, and AppKit converts mouse points
-/// through the bounds, so buttons, text fields, menus and web views all stay clickable. (A SwiftUI `scaleEffect`
-/// looked the same but left AppKit-backed controls hit-testing at their unscaled positions.)
-private struct ZoomApplier: NSViewRepresentable {
-    var zoom: Double
-
-    final class Coordinator { var observer: NSObjectProtocol?; weak var view: NSView? }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView(frame: .zero)
-        context.coordinator.view = v
-        return v
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        let zoom = zoom
-        let coordinator = context.coordinator
-        DispatchQueue.main.async {
-            guard let window = nsView.window, let content = window.contentView else { return }
-            Self.apply(zoom, to: content)
-            // Resizing the window resets the bounds ratio on some paths; re-assert it.
-            if coordinator.observer == nil {
-                coordinator.observer = NotificationCenter.default.addObserver(
-                    forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak window] _ in
-                    guard let window, let content = window.contentView else { return }
-                    let z = UserDefaults.standard.object(forKey: UIZoom.key) as? Double ?? 1
-                    Self.apply(UIZoom.clamped(z), to: content)
-                }
-            }
-        }
-    }
-
-    static func apply(_ zoom: Double, to content: NSView) {
-        let size = NSSize(width: content.frame.width / zoom, height: content.frame.height / zoom)
-        if abs(content.bounds.width - size.width) > 0.5 || abs(content.bounds.height - size.height) > 0.5 {
-            content.setBoundsSize(size)
-        }
-    }
-}
-
-/// Wraps the window content; see `ZoomApplier`.
+/// Wraps the window content: it's laid out in `window / zoom` and drawn `zoom` times bigger from the top-left, so it
+/// fills the window again with everything (fixed point sizes, spacing, web views) grown together. SwiftUI does the
+/// hit-testing through its own transform. (An earlier version shrank the window's content-view bounds instead, which
+/// current macOS no longer honors for layout: the content stayed full size and showed only its top-left corner.)
 struct UIZoomContainer<Content: View>: View {
     @AppStorage(UIZoom.key) private var stored = 1.0
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        content()
-            .background(ZoomApplier(zoom: UIZoom.clamped(stored)))
-            // ⌘+ without Shift (the "=" key) alongside the menu's ⌘+.
-            .background(Button("") { stored = UIZoom.zoomedIn(stored) }.keyboardShortcut("=", modifiers: .command).opacity(0).accessibilityHidden(true))
+        let zoom = UIZoom.clamped(stored)
+        GeometryReader { g in
+            content()
+                .frame(width: g.size.width / zoom, height: g.size.height / zoom)
+                .scaleEffect(zoom, anchor: .topLeading)
+                .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+        }
+        // ⌘+ without Shift (the "=" key) alongside the menu's ⌘+.
+        .background(Button("") { stored = UIZoom.zoomedIn(stored) }.keyboardShortcut("=", modifiers: .command).opacity(0).accessibilityHidden(true))
     }
 }
 

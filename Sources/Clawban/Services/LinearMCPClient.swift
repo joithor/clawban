@@ -241,11 +241,14 @@ struct LinearMCPClient {
     }
 
     func updateIssue(id: String, stateID: String?, title: String, description: String,
-                     priority: Int, dueDate: String?,
+                     priority: Int, dueDate: String?, teamID: String? = nil, projectID: String? = nil,
+                     clearProject: Bool = false,
                      milestone: LinearMilestoneChange = .keep) async throws -> LinearClient.IssueResult {
         var args: J = ["id": id, "title": title, "description": description, "priority": priority,
                        "dueDate": dueDate ?? NSNull()]
         if let stateID { args["state"] = stateID }
+        if let teamID { args["team"] = teamID }
+        if let projectID { args["project"] = projectID } else if clearProject { args["project"] = NSNull() }
         Self.apply(milestone, to: &args)
         return try await issueResult(call("save_issue", args), fallbackID: id)
     }

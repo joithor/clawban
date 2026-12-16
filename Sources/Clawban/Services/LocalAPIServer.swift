@@ -92,10 +92,34 @@ final class LocalAPIServer {
 
     // MARK: Config file
 
+    /// The bundle id of the shipped app. Any other build (a test or demo copy, say) must not take the MCP bridge
+    /// away from a running Clawban: every mate and minion would then talk to a copy with a stale board list.
+    static let productionBundleID = "com.sidpremkumar.clawban"
+
+    /// Whether this copy may write `mcp.json`. The shipped app always may. Another build may only when no other
+    /// copy that is running owns the file already (`existing`: its pid and bundle id).
+    nonisolated static func mayWriteConfig(bundleID: String?, ownPID: Int,
+                                           existing: (pid: Int, bundleID: String?)?,
+                                           isAlive: (Int) -> Bool = { kill(pid_t($0), 0) == 0 }) -> Bool {
+        if bundleID == productionBundleID { return true }
+        guard let existing, existing.pid != ownPID, isAlive(existing.pid) else { return true }
+        // A running copy that is itself a non-production build doesn't count: only the shipped app is protected.
+        return existing.bundleID != nil && existing.bundleID != productionBundleID
+    }
+
     private func writeConfig() {
         guard let port else { return }
-        let obj: [String: Any] = ["port": Int(port), "token": token, "pid": Int(ProcessInfo.processInfo.processIdentifier),
+        let existing = (try? Data(contentsOf: Self.configURL))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            .flatMap { obj in (obj["pid"] as? Int).map { (pid: $0, bundleID: obj["bundle"] as? String) } }
+        guard Self.mayWriteConfig(bundleID: Bundle.main.bundleIdentifier, ownPID: Int(ProcessInfo.processInfo.processIdentifier),
+                                  existing: existing) else {
+            lastError = "Another Clawban is running; its MCP bridge stays in place."
+            return
+        }
+        var obj: [String: Any] = ["port": Int(port), "token": token, "pid": Int(ProcessInfo.processInfo.processIdentifier),
                                   "bridge": Self.bridgePath]
+        if let id = Bundle.main.bundleIdentifier { obj["bundle"] = id }
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return }
         let url = Self.configURL
         let fm = FileManager.default

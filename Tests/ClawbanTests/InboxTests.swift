@@ -215,6 +215,19 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(items[54].id)?.item.resolution, "A54", "A resolved item stays as it was")
     }
 
+    func testSidebarBadgeCountsOnlyWhatNeedsTheUser() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        XCTAssertEqual(board.inboxNeedsUserCount, 0)
+        board.inbox = [InboxItem(kind: .fyi, summary: "Shipped", detail: "")]
+        XCTAssertEqual(board.inboxNeedsUserCount, 0, "An FYI asks nothing of the user")
+        XCTAssertEqual(board.openInboxCount, 1)
+        var held = InboxItem(kind: .decision, summary: "With the mate", detail: "")
+        held.discussedAt = .now
+        board.inbox? += [held, InboxItem(kind: .decision, summary: "Pick", detail: ""),
+                         InboxItem(kind: .action, summary: "Do", detail: "")]
+        XCTAssertEqual(board.inboxNeedsUserCount, 2)
+    }
+
     func testOldBoardJSONWithoutInboxDecodes() throws {
         let board = Board(name: "B", columns: Board.personalColumns())
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])
@@ -467,10 +480,10 @@ final class InboxTests: XCTestCase {
         XCTAssertNil(InboxActions.latestRun(threadID: "m", dbPath: dir.appendingPathComponent("missing.sqlite").path))
     }
 
-    func testNoDigestBeforeAMinuteOfQuiet() async {
+    func testNoDigestBeforeTheMateIsQuiet() async {
         let (store, monitor, b, clock, run, box) = digestSetup()
         store.addInboxItem(item(), to: b.id)
-        let ended = clock.now - 30
+        let ended = clock.now - InboxActions.lull / 2
         run.run = InboxActions.LatestRun(active: false, endedAt: ended)
         await monitor.sendInboxDigests()
         XCTAssertTrue(box.sent.isEmpty)
@@ -488,7 +501,7 @@ final class InboxTests: XCTestCase {
 
         let second = item(.action, "Second")
         store.addInboxItem(second, to: b.id)
-        clock.now += 2 * 60
+        clock.now += InboxActions.digestSpacing / 2
         await monitor.sendInboxDigests()
         XCTAssertEqual(box.sent.count, 1, "Within the spacing")
 
@@ -513,7 +526,7 @@ final class InboxTests: XCTestCase {
         await monitor.sendInboxDigests()
         XCTAssertNil(store.inboxItem(it.id)?.item.digestedAt)
         box.fail = false
-        clock.now += 2 * 60
+        clock.now += InboxActions.digestSpacing / 2
         await monitor.sendInboxDigests()
         XCTAssertTrue(box.sent.isEmpty, "The failed attempt counts for the spacing")
         clock.now += InboxActions.digestSpacing
@@ -639,5 +652,27 @@ final class InboxTests: XCTestCase {
         item.cardID = other
         XCTAssertEqual(item.linkedCardID, other, "An explicit card wins")
         XCTAssertNil(InboxItem(kind: .fyi, summary: "s", detail: "no link").linkedCardID)
+    }
+
+    func testDigestsReachTheMateWithinAboutHalfAMinute() {
+        XCTAssertLessThanOrEqual(InboxActions.lull + AgentMonitor.digestCheckInterval, 30)
+        XCTAssertLessThanOrEqual(InboxActions.digestSpacing, 60)
+    }
+
+    func testBusyNoteRidesOnTheUsersMessageAndStaysOutOfTheirBubble() {
+        let boardID = UUID()
+        let a = item(.decision, "Skip session 3?"), f = item(.fyi, "Checks are green")
+        let note = InboxActions.busyNote([a, f], boardID: boardID, cards: [])
+        XCTAssertTrue(note.hasPrefix("\n\n" + InboxActions.busyNoteMarker))
+        XCTAssertTrue(note.contains("- \(a.id) [\(a.kind.label)] Skip session 3?"))
+        XCTAssertTrue(note.contains("- \(f.id) [\(f.kind.label)] Checks are green"))
+        XCTAssertEqual(InboxActions.busyNote([], boardID: boardID, cards: []), "")
+
+        let image = MateTranscript.pathMarker(for: URL(fileURLWithPath: "/tmp/shot.png"))
+        let sent = "can we retry it?\n\n" + image + note
+        let shown = MateTranscript.extractPathImages(sent)
+        XCTAssertEqual(shown.text, "can we retry it?")
+        XCTAssertEqual(shown.images.map(\.name), ["shot.png"])
+        XCTAssertEqual(MateTranscript.extractPathImages("plain").text, "plain")
     }
 }

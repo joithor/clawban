@@ -90,7 +90,7 @@ struct BoardPRPanel: View {
 
     private func header(_ items: [PRItem]) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.green)
+            Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.textDim)
             Text("Pull requests").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             Text("\(PRLogic.openCount(items)) open · \(items.count) total")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)

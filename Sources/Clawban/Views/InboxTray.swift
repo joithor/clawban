@@ -147,7 +147,8 @@ struct InboxTray: View, Equatable {
         Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: waiting.isEmpty ? "bell.fill" : "hand.raised.fill")
-                    .font(.system(size: 10)).foregroundStyle(Theme.amber)
+                    .font(.system(size: 10))
+                    .foregroundStyle(waiting.isEmpty && Self.split(open).needYou == 0 ? Theme.textDim : Theme.amber)
                 Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
