@@ -91,6 +91,8 @@ struct ClawbanApp: App {
         }
         .handlesExternalEvents(matching: [DeepLink.scheme])
         .defaultSize(width: 1280, height: 800)
+        // Unit tests run inside the app: no main window popping up on the machine running them.
+        .defaultLaunchBehavior(Self.isTesting ? .suppressed : .automatic)
         .commands {
             UIZoomCommands()
             ThemeCommands(themes: themes)
@@ -137,7 +139,7 @@ struct ClawbanApp: App {
                 .tint(themes.palette.accent)
         }
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: .constant(!Self.isTesting)) {
             MenuBarView()
                 .environment(store)
                 .environment(agents)
@@ -158,6 +160,24 @@ struct ClawbanApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static var onLaunch: (() -> Void)?
+
+    /// Under unit tests the app stays in the background: no Dock icon, no menu bar, never the active app.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard ClawbanApp.isTesting else { return }
+        NSApp.setActivationPolicy(.accessory)
+        // The main window is suppressed, so a test closing its own window would leave none, and SwiftUI would quit
+        // the app mid-run. An invisible window stays open for the whole run instead.
+        let keepAlive = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: .borderless,
+                                 backing: .buffered, defer: false)
+        keepAlive.isReleasedWhenClosed = false
+        keepAlive.alphaValue = 0
+        keepAlive.ignoresMouseEvents = true
+        keepAlive.collectionBehavior = [.transient, .ignoresCycle]
+        keepAlive.orderFrontRegardless()
+        Self.testKeepAlive = keepAlive
+    }
+
+    private static var testKeepAlive: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self

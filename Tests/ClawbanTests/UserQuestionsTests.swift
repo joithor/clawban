@@ -100,9 +100,7 @@ final class QuestionFormLayoutTests: XCTestCase {
             .environment(store).environment(AgentMonitor(store: store))
             .frame(width: 600, height: height))
         host.sizingOptions = []
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: height),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = NSWindow.forTest(NSRect(x: 0, y: 0, width: 600, height: height), styleMask: .borderless)
         window.contentView = host
         defer { window.contentView = nil; window.close() }
         // The heights settle over a few layout passes.

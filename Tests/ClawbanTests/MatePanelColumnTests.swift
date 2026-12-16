@@ -29,9 +29,7 @@ final class MatePanelColumnTests: XCTestCase {
     }
 
     private func mount(_ view: some View) {
-        window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1200, height: 700), styleMask: [.titled],
-                          backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = NSWindow.forTest(NSRect(x: 40, y: 40, width: 1200, height: 700))
         window.contentView = NSHostingView(rootView: view.frame(width: 1200, height: 700))
         window.orderFrontRegardless()
         spin(0.6)

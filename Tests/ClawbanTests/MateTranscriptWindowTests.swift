@@ -128,9 +128,7 @@ final class MateTranscriptLayoutTests: XCTestCase {
         let model = Model(board: board, chat: chat)
         let view = Host(model: model)
             .environment(store).environment(AgentMonitor(store: store)).environment(ThemeStore.shared)
-        window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 420, height: 700), styleMask: [.titled],
-                          backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = NSWindow.forTest(NSRect(x: 40, y: 40, width: 420, height: 700))
         window.contentView = NSHostingView(rootView: view)
         window.orderFrontRegardless()
         spin(0.6)
