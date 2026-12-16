@@ -35,6 +35,7 @@ struct ClawbanApp: App {
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
             DemoAgentChurn.startIfRequested(store: store)
+            DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
         } else {
             store = AppStore()

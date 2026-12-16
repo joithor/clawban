@@ -354,6 +354,8 @@ struct ColumnView: View {
                 LazyVStack(spacing: 0) {
                     let gapIndex = isTarget ? drag.targetIndex : -1
                     let dragID = drag.cardID
+                    // Cards the claw is still coming for keep their place here until it lifts them.
+                    let leaving = floating ? [:] : drag.flights.gaps(in: column.id, cardIDs: cardIDs)
                     let dragPosition = dragID.flatMap { id in cardIDs.firstIndex(of: id) }
                     ForEach(Array(cardIDs.enumerated()), id: \.element) { position, cardID in
                         // Index among the cards without the dragged one: what the drop gap is measured in.
@@ -361,13 +363,15 @@ struct ColumnView: View {
                         if gapIndex >= 0, cardID != dragID, sourceIndex == gapIndex {
                             DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                         }
+                        if let height = leaving[cardID] { Color.clear.frame(height: height).transition(.identity) }
                         CardRowView(cardID: cardID, board: board, drag: drag, floating: floating, sourceIndex: sourceIndex,
                                    visibleCards: visibleCards)
                     }
                     if isTarget && gapIndex >= otherCount {
                         DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                     }
-                    if cardIDs.isEmpty && !isTarget {
+                    if let height = leaving[nil] { Color.clear.frame(height: height).transition(.identity) }
+                    if cardIDs.isEmpty && !isTarget && leaving.isEmpty {
                         emptyHint
                     }
                     addCard
@@ -547,11 +551,13 @@ struct CardRowView: View {
         let _ = Perf.hit("body.CardRowView")
         if let card = store.card(cardID) {
             let isDragged = drag.cardID == cardID
+            let isCarried = !isDragged && drag.flights.carries(cardID)
             CardView(card: card, board: board, isSelected: store.selectedCardID == cardID,
                      relations: store.summary(for: board.id).relations[cardID])
                 .equatable()
                 .background { if !floating { FrameProbe(registry: drag.frames, role: .card(cardID)) } }
-                .opacity(isDragged ? 0 : 1)
+                .opacity(isDragged || isCarried ? 0 : 1)
+                .overlay { if isCarried { LandingOutline(color: Theme.accent) } }
                 .frame(height: isDragged ? 0 : nil, alignment: .top)
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),

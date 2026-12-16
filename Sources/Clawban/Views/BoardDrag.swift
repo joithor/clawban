@@ -25,6 +25,8 @@ final class BoardDragController {
     /// drag needs them, so scrolling the board costs no per-frame geometry reporting.
     @ObservationIgnored let frames = BoardFrameRegistry()
     @ObservationIgnored var placeholderFrame: CGRect?
+    /// Cards that moved without the user, on their way with the claw.
+    @ObservationIgnored private(set) lazy var flights = CardFlights(frames: frames)
 
     func cardFrame(_ id: UUID) -> CGRect? { frames.frame(card: id) }
     func columnFrame(_ id: UUID) -> CGRect? { frames.frame(column: id) }
@@ -472,15 +474,24 @@ extension View {
     }
 }
 
-/// Where the dragged card will land.
-struct DropGap: View {
-    var height: CGFloat
+/// The dashed outline of a card that's on its way.
+struct LandingOutline: View {
     var color: Color
 
     var body: some View {
         RoundedRectangle(cornerRadius: 9)
             .fill(color.opacity(0.08))
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])))
+    }
+}
+
+/// Where the dragged card will land.
+struct DropGap: View {
+    var height: CGFloat
+    var color: Color
+
+    var body: some View {
+        LandingOutline(color: color)
             .frame(height: height)
             .reportFrame(PlaceholderFrameKey.self) { $0 }
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))

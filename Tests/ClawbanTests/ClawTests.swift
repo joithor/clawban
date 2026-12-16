@@ -63,3 +63,63 @@ final class ClawTests: XCTestCase {
         XCTAssertEqual(held.boundingRect.width, rect.width, accuracy: 0.5)
     }
 }
+
+/// Cards that move without the user are carried by the claw (`CardFlights`).
+@MainActor
+final class CardFlightTests: XCTestCase {
+    private let column = CGRect(x: 320, y: 12, width: 292, height: 600)
+    private let size = CGSize(width: 276, height: 80)
+
+    func testLandsOnTheCardsRowWhenItIsInSight() {
+        let row = CGRect(x: 328, y: 140, width: 276, height: 90)
+        XCTAssertEqual(FlightPlan.landing(card: row, column: column, size: size),
+                       .init(origin: row.origin, visible: true))
+    }
+
+    func testARowOutOfSightLandsAtTheNearEndOfItsColumn() {
+        let top = FlightPlan.Landing(origin: CGPoint(x: 328, y: 56), visible: false)
+        XCTAssertEqual(FlightPlan.landing(card: nil, column: column, size: size), top)
+        XCTAssertEqual(FlightPlan.landing(card: CGRect(x: 328, y: -300, width: 276, height: 80), column: column, size: size), top)
+        let below = FlightPlan.landing(card: CGRect(x: 328, y: 900, width: 276, height: 80), column: column, size: size)
+        XCTAssertEqual(below, .init(origin: CGPoint(x: 328, y: 532), visible: false))
+        // A collapsed strip: centered on it.
+        let strip = CGRect(x: 320, y: 12, width: 42, height: 600)
+        XCTAssertEqual(FlightPlan.landing(card: nil, column: strip, size: size)?.origin.x, 341 - 138)
+    }
+
+    func testAColumnOffTheBoardHasNoLanding() {
+        XCTAssertNil(FlightPlan.landing(card: nil, column: nil, size: size))
+    }
+
+    /// Every way a card changes column tells its board, and nothing else does.
+    func testStoreReportsColumnChangesHoweverTheyAreWritten() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-flight-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let board = store.addBoard(Board(name: "Work", columns: Board.projectColumns()))
+        let from = try XCTUnwrap(board.column(for: .todo)).id, to = try XCTUnwrap(board.column(for: .inProgress)).id
+        let a = try XCTUnwrap(store.addCard(title: "A", boardID: board.id, columnID: from))
+        let b = try XCTUnwrap(store.addCard(title: "B", boardID: board.id, columnID: from))
+        let order = store.cardIDs(in: board.id, column: from)
+        let first = try XCTUnwrap(order.first), second = try XCTUnwrap(order.last)
+        XCTAssertEqual(Set(order), [a.id, b.id])
+
+        var moves: [CardRelocation] = []
+        store.cardMoveObservers[board.id] = { moves += $0 }
+        store.moveCard(first, toRole: .inProgress, by: "auto-move")
+        XCTAssertEqual(moves.map(\.new.id), [first])
+        XCTAssertEqual(moves.first?.old.columnID, from)
+        XCTAssertEqual(moves.first?.new.columnID, to)
+        XCTAssertEqual(moves.first?.following, [second])
+
+        // A sync writes the whole store at once.
+        store.syncMutate { data in
+            for i in data.cards.indices where data.cards[i].id == second { data.cards[i].columnID = to }
+        }
+        XCTAssertEqual(moves.map(\.new.id), [first, second])
+
+        // Reordering within a column isn't a trip.
+        store.moveCard(second, toColumn: to, before: nil)
+        XCTAssertEqual(moves.count, 2)
+    }
+}

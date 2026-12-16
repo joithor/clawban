@@ -101,6 +101,8 @@ final class AppStore {
 
     // Narrow change tokens (see AppStoreObservation.swift).
     @ObservationIgnored var cardSignals: [UUID: StoreSignal] = [:]
+    /// Told when cards on a board (by its id) change column, before the views update.
+    @ObservationIgnored var cardMoveObservers: [UUID: ([CardRelocation]) -> Void] = [:]
     @ObservationIgnored var boardSignals: [UUID: StoreSignal] = [:]
     @ObservationIgnored var layoutSignals: [UUID: StoreSignal] = [:]
     @ObservationIgnored var summaries: [UUID: BoardSummary] = [:]

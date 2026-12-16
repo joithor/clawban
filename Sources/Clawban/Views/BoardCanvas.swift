@@ -116,6 +116,14 @@ struct BoardCanvas: View, Equatable {
             .onChange(of: isActive) { _, now in
                 frozenStore = now ? nil : AppStore(frozenCopyOf: liveStore)
             }
+            // Only the board on screen shows its cards being carried.
+            .onChange(of: isActive, initial: true) { _, now in
+                let id = board.id
+                liveStore.cardMoveObservers[id] = now ? { [weak drag] moves in
+                    drag?.flights.cardsMoved(moves, boardID: id, dragged: drag?.cardID)
+                } : nil
+                if !now { drag.flights.cancel() }
+            }
             // Hidden canvases stay built but invisible, inert and out of the accessibility tree.
             .opacity(isActive ? 1 : 0)
             .allowsHitTesting(isActive)
@@ -152,6 +160,8 @@ struct BoardCanvas: View, Equatable {
             }
             .scrollIndicators(.automatic)
             .background { closeCardTarget }
+
+            CardFlightsLayer(flights: drag.flights, board: board).zIndex(9)
 
             if let id = drag.cardID, let card = store.card(id) {
                 CardView(card: card, board: board, floating: true, relations: store.summary(for: board.id).relations[id])

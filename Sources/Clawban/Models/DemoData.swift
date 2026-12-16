@@ -249,6 +249,32 @@ enum DemoAgentChurn {
     }
 }
 
+/// `-demo -demo-factory <seconds>`: every N seconds moves a card of the selected board to its next column, as an
+/// auto-move does, so the claw can be watched carrying it. Every third time, two cards at once. Demo-only.
+@MainActor
+enum DemoFactory {
+    static func startIfRequested(store: AppStore) {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-factory"), i + 1 < args.count,
+              let seconds = Double(args[i + 1]), seconds > 0 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            var tick = 0
+            while !Task.isCancelled {
+                tick += 1
+                if let board = store.board(store.selectedBoardID) {
+                    let columns = board.visibleColumns(showDone: true).map(\.id)
+                    for card in store.cards(in: board.id).shuffled().prefix(tick % 3 == 0 ? 2 : 1) {
+                        guard let at = columns.firstIndex(of: card.columnID) else { continue }
+                        store.moveCard(card.id, toColumn: columns[(at + 1) % columns.count], by: "demo")
+                    }
+                }
+                try? await Task.sleep(for: .seconds(seconds))
+            }
+        }
+    }
+}
+
 /// `-demo -demo-hang <seconds>`, a diagnostics check: 5 s after launch, blocks the main thread for that long, so the
 /// hang watchdog's report (`~/Library/Logs/Clawban/hangs.log`, `log show --predicate 'subsystem == "Clawban"'`)
 /// can be checked end to end. Demo-only.

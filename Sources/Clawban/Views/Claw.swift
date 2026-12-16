@@ -84,11 +84,14 @@ struct CarriedByClaw: ViewModifier {
 /// The big claw with its cable, placed so the tips reach over the top edge of the card it overlays.
 struct CarryingClaw: View {
     var open: CGFloat
+    /// Hangs from a `HoistCable`: its own cable doesn't fade out.
+    var hoisted = false
 
     static let size: CGFloat = 46
     /// How far the box reaches over the card's edge; the tips end about 6 pt above its bottom.
     static let grip: CGFloat = 14
-    private static let cable: CGFloat = 34
+    fileprivate static let cable: CGFloat = 34
+    fileprivate static let cableWidth = size / ClawGeometry.box * 2.2
 
     /// The top of the cable, in the card's unit space: what the card swings from.
     static func pivot(cardHeight: CGFloat) -> UnitPoint {
@@ -102,8 +105,8 @@ struct CarryingClaw: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [Theme.accent.opacity(0), Theme.accent], startPoint: .top, endPoint: .bottom)
-                .frame(width: Self.size / ClawGeometry.box * 2.2, height: Self.cable)
+            LinearGradient(colors: [Theme.accent.opacity(hoisted ? 1 : 0), Theme.accent], startPoint: .top, endPoint: .bottom)
+                .frame(width: Self.cableWidth, height: Self.cable)
             ZStack {
                 ClawArms(open: open)
                     .stroke(style: StrokeStyle(lineWidth: ClawGeometry.lineWidth * Self.size / ClawGeometry.box,
@@ -118,6 +121,19 @@ struct CarryingClaw: View {
         .offset(y: Self.grip - Self.size - Self.cable)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The long cable above a claw the app works itself: from where the claw swings up past the top of the board.
+struct HoistCable: View {
+    private static let length: CGFloat = 3000
+
+    var body: some View {
+        Rectangle().fill(Theme.accent)
+            .frame(width: CarryingClaw.cableWidth, height: Self.length)
+            // Takes no room, so it never sizes the card it overlays.
+            .frame(height: 0, alignment: .bottom)
+            .offset(y: CarryingClaw.grip - CarryingClaw.size - CarryingClaw.cable + 1)
     }
 }
 
