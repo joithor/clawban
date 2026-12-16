@@ -200,10 +200,26 @@ Steps 1 to 4 below are built (branch `missions-v1`): the mission model on a
 board, `clawban_start_mission` with the proposal card, the planning thread
 (`clawban_mission_ask` decision cards, numbered D1, D2, ..., and agent defaults
 kept apart via `clawban_update_mission`), and mission tabs in the docked mate
-panel, with clean switching (picking a tab tells the mate). The mate prompt
-teaches all of it (`MateUpdates` v14). Not built yet: the approve step, build,
-closing checks, the full view, board filtering and Linear sync.
-`-demo -demo-missions` seeds Trailhead with two missions to look at.
+panel, with clean switching (picking a tab tells the mate).
+
+Step 3, Approve, is built in a first form. The mate submits the plan with
+`clawban_submit_plan` (a summary and stages, each a full card brief; thin
+briefs are refused, and it waits until no decision is pending). Clawban asks
+the board's minion to vet it cold with `clawban_review_plan`, which reads the
+whole plan and then records one verdict (PASS, NEEDS WORK, BLOCKED) with
+findings; the mate hears it. Without a minion the mate vets it itself. The
+user sees an approve card: the plan, the verdict and findings, the stages
+S1..Sn, the closing checks and how many things are still assumed. **Approve**
+makes one card per stage in To Do, linked to the mission, and moves it to
+Build; the mate is told the card ids, how far to build before stopping, that
+each PR needs proof in the running app, and never to merge. **Keep planning**
+(with an optional note) sends it back to Plan with its stages kept. A BLOCKED
+verdict disables Approve. The review is one pass, not yet five lenses.
+
+The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: build
+tracking per stage, closing checks, the full view, board filtering and Linear
+sync. `-demo -demo-missions` seeds Trailhead with three missions to look at;
+add `-demo-approve` to open on the one waiting for approval.
 
 ## Suggested first version
 

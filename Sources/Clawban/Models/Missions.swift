@@ -56,6 +56,38 @@ struct MissionQuestion: Codable, Hashable, Identifiable {
     var askedAt: Date = .now
 }
 
+/// One stage of an approved plan: one card, one PR. Tagged S1, S2, ... by position.
+struct MissionStage: Codable, Hashable, Identifiable {
+    var id: UUID = UUID()
+    var title: String
+    /// The card brief the stage's agent gets (Goal, Context, Steps, Done when, Verify, Out of scope).
+    var brief: String
+    /// The card made from this stage when the user approved the plan.
+    var cardID: UUID?
+}
+
+enum MissionVerdict: String, Codable, CaseIterable {
+    case pass, needsWork = "needs_work", blocked
+
+    var label: String {
+        switch self {
+        case .pass: "PASS"
+        case .needsWork: "NEEDS WORK"
+        case .blocked: "BLOCKED"
+        }
+    }
+}
+
+/// The vet pass on a submitted plan: one read by a thread that didn't write it (the minion, when the board has one).
+struct MissionReview: Codable, Hashable {
+    var verdict: MissionVerdict
+    var summary: String
+    var findings: [String] = []
+    /// "minion" or "mate".
+    var by: String
+    var at: Date = .now
+}
+
 /// A goal on one board: planned with the user, then built as cards. See docs/missions.md.
 struct Mission: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
@@ -71,11 +103,22 @@ struct Mission: Codable, Hashable, Identifiable {
     var questions: [MissionQuestion] = []
     /// The mate's working notes for this mission.
     var notes: String?
+    /// The submitted plan: a short summary, then the stages that become cards on approval.
+    var plan: String?
+    var stages: [MissionStage] = []
+    var review: MissionReview?
+    /// When Clawban asked a second thread to vet the plan; cleared when the plan changes.
+    var reviewRequestedAt: Date?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
     var isOpen: Bool { phase.isOpen }
-    var isWaitingOnUser: Bool { phase == .proposed || !questions.isEmpty }
+    var isWaitingOnUser: Bool { phase == .proposed || phase == .approve || !questions.isEmpty }
+
+    /// The user can approve the plan: it has stages and the vet pass didn't block it.
+    var canApprove: Bool { phase == .approve && !stages.isEmpty && review?.verdict != .blocked }
+
+    static func stageTag(_ index: Int) -> String { "S\(index + 1)" }
 
     /// The next free decision number.
     var nextDecisionNumber: Int { (decisions.map(\.number).max() ?? 0) + 1 }
@@ -94,12 +137,39 @@ struct Mission: Codable, Hashable, Identifiable {
     }
 }
 
+extension Mission {
+    /// Every field but the id, title and goal may be missing from saved data (older builds didn't write them).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        title = try c.decode(String.self, forKey: .title)
+        goal = try c.decode(String.self, forKey: .goal)
+        phase = try c.decodeIfPresent(MissionPhase.self, forKey: .phase) ?? .proposed
+        autonomy = try c.decodeIfPresent(MissionAutonomy.self, forKey: .autonomy) ?? .pauseEachStage
+        milestone = try c.decodeIfPresent(String.self, forKey: .milestone)
+        decisions = try c.decodeIfPresent([MissionDecision].self, forKey: .decisions) ?? []
+        agentDefaults = try c.decodeIfPresent([String].self, forKey: .agentDefaults) ?? []
+        questions = try c.decodeIfPresent([MissionQuestion].self, forKey: .questions) ?? []
+        notes = try c.decodeIfPresent(String.self, forKey: .notes)
+        plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        stages = try c.decodeIfPresent([MissionStage].self, forKey: .stages) ?? []
+        review = try c.decodeIfPresent(MissionReview.self, forKey: .review)
+        reviewRequestedAt = try c.decodeIfPresent(Date.self, forKey: .reviewRequestedAt)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
+    }
+}
+
 enum Missions {
     /// Most missions a board keeps open at once.
     static let openLimit = 8
     /// Most decisions waiting on the user at once in one mission; more would bury the thread.
     static let pendingQuestionLimit = 3
     static let maxOptions = 4
+    /// Most stages in one plan. A bigger job is two missions.
+    static let maxStages = 12
+    /// The checks a mission runs after its cards are done. They are checks, not PRs.
+    static let closingChecks = ["Performance sweep", "Bug sweep"]
 
     /// The mission named by `value` (id, or title or goal matched loosely), among `list`.
     static func find(_ value: String?, in list: [Mission], live: UUID?) -> Mission? {
@@ -138,7 +208,8 @@ enum Missions {
     static func startedMessage(_ m: Mission) -> String {
         "[Clawban] The user started planning mission \"\(m.title)\" (\(m.goal)). Autonomy: \(m.autonomy.label.lowercased()). "
             + "You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with "
-            + "`clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults."
+            + "`clawban_mission_ask`, and keep what you assume in `clawban_update_mission` agent_defaults. When the decisions are in, submit "
+            + "the plan as stages with `clawban_submit_plan`; the cards are made only when the user approves it."
     }
 
     static func declinedMessage(_ m: Mission) -> String {
@@ -147,6 +218,62 @@ enum Missions {
 
     static func answerMessage(_ m: Mission, _ d: MissionDecision) -> String {
         "[Clawban] Decision \(d.tag) on mission \"\(m.title)\" (the user's words): \(d.question) -> \(d.answer)"
+    }
+
+    /// The stages as the mate and the reviewer read them.
+    static func stageList(_ m: Mission) -> String {
+        m.stages.enumerated().map { i, st in "\(Mission.stageTag(i)) \(st.title)" }.joined(separator: "; ")
+    }
+
+    /// Asks the minion for the vet pass. It reads the plan cold: it didn't write it.
+    static func vetRequest(_ m: Mission) -> String {
+        var s = "[Clawban] Vet the plan for mission \"\(m.title)\" before the user approves it. You didn't write it, so read it "
+            + "cold, as a reviewer looking for what would make the build go wrong. Goal: \(m.goal)."
+        if let plan = m.plan, !plan.isEmpty { s += " Plan: \(plan)" }
+        if !m.decisions.isEmpty {
+            s += " The user's decisions (binding): " + m.decisions.map { "\($0.tag) \($0.answer)" }.joined(separator: "; ") + "."
+        }
+        if !m.agentDefaults.isEmpty { s += " Assumed, not decided: " + m.agentDefaults.joined(separator: "; ") + "." }
+        s += " Stages (one card and one PR each): " + stageList(m) + "."
+        s += " Read every stage's brief by calling `clawban_review_plan` with only `mission`. Check product fit "
+            + "(does it reach the goal), architecture (order, what each stage depends on, two stages writing the same files), "
+            + "design, developer experience, and security. Then call `clawban_review_plan` once with verdict pass, "
+            + "needs_work or blocked, a one-line summary, and findings (each one sentence, naming the stage). "
+            + "blocked is for a plan that would build the wrong thing or break something; don't edit the plan yourself."
+        return s
+    }
+
+    /// Tells the mate what the reviewer found.
+    static func reviewMessage(_ m: Mission, _ r: MissionReview) -> String {
+        var s = "[Clawban] The \(r.by) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
+        if !r.findings.isEmpty { s += " Findings: " + r.findings.joined(separator: " | ") }
+        s += r.verdict == .pass
+            ? " The user sees it on the approve card."
+            : " The user sees it on the approve card. Fix what you agree with and resubmit with `clawban_submit_plan`, "
+                + "or tell the user why you'd keep it."
+        return s
+    }
+
+    /// Tells the mate the plan is approved and the cards exist.
+    static func approvedMessage(_ m: Mission, cards: [Card]) -> String {
+        let list = zip(m.stages.indices, cards).map { i, c in "\(Mission.stageTag(i)) \"\(c.title)\" (card \(c.id.uuidString))" }
+        var s = "[Clawban] The user approved the plan for mission \"\(m.title)\". Its cards now exist: "
+            + list.joined(separator: "; ") + ". Build phase: one PR per card, in order. "
+            + "Each card's agent must show the change working in the running app before it opens its PR; green tests alone don't count. "
+        s += m.autonomy == .pauseEachStage
+            ? "Autonomy is pause after each stage: start S1's agent with `clawban_start_agent`, and when its PR is up, stop and "
+                + "tell the user before starting the next."
+            : "Autonomy is run to the end: start each stage's agent as the one before it opens its PR."
+        s += " Never merge; merging is the user's call. If the build shows the plan is wrong (not a style or error-path issue), "
+            + "stop that card and ask the user the new decision with `clawban_mission_ask`."
+        return s
+    }
+
+    static func keepPlanningMessage(_ m: Mission, note: String?) -> String {
+        var s = "[Clawban] The user wants to keep planning mission \"\(m.title)\" instead of approving it. It's back in Plan; "
+            + "no cards were made."
+        if let note, !note.isEmpty { s += " They said: \(note)" } else { s += " Ask them what's missing, one decision at a time." }
+        return s + " Resubmit with `clawban_submit_plan` when it's ready."
     }
 
     /// Clean switching: the mate puts the mission it was on in its notes, then reads the new one.
@@ -162,5 +289,51 @@ enum Missions {
         if !m.questions.isEmpty { s += " \(m.questions.count) question(s) still wait on the user." }
         if let n = m.notes, !n.isEmpty { s += " Your notes: \(n)" }
         return s
+    }
+}
+
+extension AppStore {
+    /// The user approved `missionID`'s plan: one card per stage, in the board's first open column, linked to the
+    /// mission, and the mission moves to Build. Returns the mission and its new cards, or nil when it can't be approved.
+    @discardableResult
+    func approveMission(_ missionID: UUID, boardID: UUID) -> (mission: Mission, cards: [Card])? {
+        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }), m.canApprove,
+              let column = b.column(for: .todo) ?? b.column(for: .backlog) ?? b.columns.first(where: { !$0.hidden })
+        else { return nil }
+        var made: [Card] = []
+        var stages = m.stages
+        for i in stages.indices {
+            guard var card = addCard(title: stages[i].title, boardID: boardID, columnID: column.id, notes: stages[i].brief) else { continue }
+            card.missionID = m.id
+            updateCard(card)
+            stages[i].cardID = card.id
+            made.append(self.card(card.id) ?? card)
+        }
+        guard made.count == stages.count else { return nil }
+        var approved = m
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }) else { return }
+            list[i].stages = stages
+            list[i].phase = .build
+            list[i].updatedAt = .now
+            approved = list[i]
+        }
+        setLiveMission(missionID, boardID: boardID)
+        return (approved, made)
+    }
+
+    /// The user sent the plan back: the mission returns to Plan, keeping its stages for the mate to revise.
+    @discardableResult
+    func keepPlanning(_ missionID: UUID, boardID: UUID) -> Mission? {
+        var back: Mission?
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].phase == .approve else { return }
+            list[i].phase = .planning
+            list[i].review = nil
+            list[i].reviewRequestedAt = nil
+            list[i].updatedAt = .now
+            back = list[i]
+        }
+        return back
     }
 }

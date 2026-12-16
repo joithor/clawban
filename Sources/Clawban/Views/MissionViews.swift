@@ -62,6 +62,7 @@ struct MissionTray: View {
                 VStack(spacing: 8) {
                     if let mission, mission.phase != .proposed {
                         MissionHeader(board: board, mission: mission)
+                        if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
                         ForEach(mission.questions) { q in
                             DecisionCard(board: board, mission: mission, question: q, send: send)
                         }
@@ -264,5 +265,97 @@ private struct DecisionCard: View {
         }
         guard let made else { return }
         send(Missions.answerMessage(updated, made))
+    }
+}
+
+/// Approve: the plan as stages, the vet pass's verdict and the closing checks. Approving makes one card per stage;
+/// Keep planning sends it back to the mate.
+private struct ApproveCard: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var send: (String) -> Void
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Approve the plan?").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                verdictChip
+            }
+            if let plan = mission.plan { Text(plan).font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+            if let r = mission.review {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("REVIEW BY THE \(r.by.uppercased())").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Text(r.summary).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    ForEach(r.findings, id: \.self) { f in
+                        Text("•  \(f)").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                    }
+                }
+            }
+            Text("STAGES  ·  ONE CARD AND ONE PR EACH").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(Mission.stageTag(i)).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent)
+                            .frame(width: 22, alignment: .leading)
+                        Text(st.title).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    }
+                    .help(st.brief)
+                }
+            }
+            Text("THEN CLOSING CHECKS").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            Text(Missions.closingChecks.joined(separator: "  ·  ")).font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+            if !mission.agentDefaults.isEmpty {
+                Text("\(mission.agentDefaults.count) thing\(mission.agentDefaults.count == 1 ? " is" : "s are") still assumed, not decided. "
+                     + "Approving accepts them.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.amber)
+            }
+            TextField("What's missing? (for Keep planning)", text: $note)
+                .textFieldStyle(.roundedBorder).font(.system(size: 12))
+            HStack(spacing: 8) {
+                Button(approveTitle) { approve() }.buttonStyle(CardButtonStyle(prominent: true)).disabled(!mission.canApprove)
+                Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
+            }
+            Text(footnote).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+    }
+
+    private var approveTitle: String {
+        "Approve and make \(mission.stages.count) card\(mission.stages.count == 1 ? "" : "s")"
+    }
+
+    private var footnote: String {
+        if mission.review?.verdict == .blocked { return "The review blocked this plan. Keep planning to fix it." }
+        return board.isLinear ? "The cards sync to Linear as issues. Merging stays your call." : "Merging stays your call."
+    }
+
+    @ViewBuilder private var verdictChip: some View {
+        if let r = mission.review {
+            let color = r.verdict == .pass ? Theme.green : r.verdict == .needsWork ? Theme.amber : Theme.red
+            Text(r.verdict.label).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+        } else {
+            Text(mission.reviewRequestedAt != nil ? "Review running…" : "Not reviewed")
+                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.textFaint)
+        }
+    }
+
+    private func approve() {
+        guard let done = store.approveMission(mission.id, boardID: board.id) else { return }
+        send(Missions.approvedMessage(done.mission, cards: done.cards))
+    }
+
+    private func keepPlanning() {
+        guard let back = store.keepPlanning(mission.id, boardID: board.id) else { return }
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        note = ""
+        send(Missions.keepPlanningMessage(back, note: text.isEmpty ? nil : text))
     }
 }

@@ -70,7 +70,8 @@ enum DemoData {
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
     }
 
-    /// `-demo-missions`: Trailhead gets a mate and two missions (one in planning with a decision waiting, one proposed).
+    /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
+    /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval.
     static func addMissions(to store: AppStore, boardID: UUID) {
         store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
@@ -84,9 +85,27 @@ enum DemoData {
                                              options: ["Last write wins", "Ask on conflict"], blocks: "TRL-12")]
         var search = Mission(title: "Search overhaul", goal: "Search finds trails by name, area and difficulty in under a second")
         search.autonomy = .pauseEachStage
-        store.updateMissions(boardID: boardID) { $0 = [offline, search] }
-        store.setLiveMission(offline.id, boardID: boardID)
-        store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = offline.id }
+        var sharing = Mission(title: "Trail sharing", goal: "Share a saved trail with a link anyone can open")
+        sharing.phase = .approve
+        sharing.decisions = [MissionDecision(number: 1, question: "Who can open a shared link?", answer: "Anyone with the link, no account."),
+                             MissionDecision(number: 2, question: "Can links expire?", answer: "Yes, after 30 days, renewable.")]
+        sharing.agentDefaults = ["Links are 10-character random ids"]
+        sharing.plan = "Links first (D1), then the public page, then expiry (D2). Each stage ships alone behind the sharing flag."
+        let brief = { (goal: String) in
+            "**Goal** \(goal)\n**Context** Mission Trail sharing, decisions D1 and D2.\n**Steps** 1. Write it. 2. Test it.\n"
+                + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts."
+        }
+        sharing.stages = [MissionStage(title: "Share links: create and store", brief: brief("Create a share link for a trail.")),
+                          MissionStage(title: "Public trail page", brief: brief("A page that shows a shared trail without an account.")),
+                          MissionStage(title: "Link expiry and renew", brief: brief("Links expire after 30 days and can be renewed."))]
+        sharing.review = MissionReview(verdict: .needsWork, summary: "Sound order; one gap in S2.",
+                                       findings: ["S2 doesn't say what a revoked or expired link shows.",
+                                                  "S1 and S3 both touch ShareLink.swift; keep them in order."],
+                                       by: "minion")
+        store.updateMissions(boardID: boardID) { $0 = [offline, search, sharing] }
+        let open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
+        store.setLiveMission(open, boardID: boardID)
+        store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = open }
     }
 
     /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.

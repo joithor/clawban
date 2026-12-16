@@ -138,6 +138,8 @@ final class ToolRouter {
             case "clawban_start_mission": return try startMission(arguments, context: context)
             case "clawban_mission_ask": return try missionAsk(arguments, context: context)
             case "clawban_update_mission": return try updateMission(arguments, context: context)
+            case "clawban_submit_plan": return try await submitPlan(arguments, context: context)
+            case "clawban_review_plan": return try await reviewPlan(arguments, context: context)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -479,6 +481,32 @@ final class ToolRouter {
                   "agent_defaults": ["type": "array", "items": ["type": "string"]],
                   "add_cards": ["type": "array", "items": ["type": "string"], "description": "Card ids, Linear identifiers or titles."],
                   "remove_cards": ["type": "array", "items": ["type": "string"]],
+                  "board": boardArg]),
+            tool("clawban_submit_plan",
+                 "Mate only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
+                 + "PR, but only when the user approves: until then nothing is created. Clawban asks the board's minion to vet "
+                 + "the plan (without a minion, you vet it yourself with clawban_review_plan), and the user sees an approve card "
+                 + "with the stages and the verdict. Resubmitting replaces the stages and clears the old verdict. Write each "
+                 + "brief as a full card brief: " + CardBrief.sections,
+                 ["summary": str("The plan in a few sentences: the approach and the order, citing decisions (D1, D2...)."),
+                  "stages": ["type": "array", "description": "In build order, 1-\(Missions.maxStages). Each is one card and one PR.",
+                             "items": ["type": "object", "properties": ["title": str("Card title."), "brief": str("The card's notes.")],
+                                       "required": ["title", "brief"]]],
+                  "agent_defaults": ["type": "array", "items": ["type": "string"],
+                                     "description": "What you still assume (replaces the list). The user sees these before approving."],
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg],
+                 required: ["summary", "stages"]),
+            tool("clawban_review_plan",
+                 "The vet pass on a submitted mission plan, by the board's minion (or the mate when there's no minion). Call it "
+                 + "with only `mission` to read the whole plan: goal, decisions, assumptions, every stage's brief. Then call it "
+                 + "once with your verdict. The user sees it on the approve card and the mate hears it.",
+                 ["verdict": ["type": "string", "enum": ["pass", "needs_work", "blocked"],
+                              "description": "blocked: it would build the wrong thing or break something. needs_work: fixable gaps."],
+                  "summary": str("One line: the verdict's reason."),
+                  "findings": ["type": "array", "items": ["type": "string"],
+                               "description": "Each one sentence, naming the stage (S1, S2...)."],
+                  "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg]),
             tool("clawban_delete_board",
                  "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. "
@@ -2150,6 +2178,15 @@ final class ToolRouter {
         d["decisions"] = m.decisions.map { ["id": $0.tag, "question": $0.question, "answer": $0.answer] }
         d["agent_defaults"] = m.agentDefaults
         d["waiting_on_user"] = m.questions.map { $0.question }
+        if let plan = m.plan { d["plan"] = plan }
+        if !m.stages.isEmpty {
+            d["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
+                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title]
+                if let c = st.cardID { e["card"] = c.uuidString }
+                return e
+            }
+        }
+        if let r = m.review { d["review"] = ["verdict": r.verdict.rawValue, "summary": r.summary, "findings": r.findings, "by": r.by] }
         return d
     }
 
@@ -2253,6 +2290,108 @@ final class ToolRouter {
         for id in detach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = nil; store.updateCard(c) } }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
         return result("Updated mission \"\(now.title)\".", Self.missionInfo(now))
+    }
+
+    /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.
+    private func submitPlan(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let b = try missionMate(args, context: context, tool: "clawban_submit_plan")
+        let m = try pickMission(args, on: b)
+        switch m.phase {
+        case .planning, .approve: break
+        case .proposed: throw ToolError("The user hasn't started planning \"\(m.title)\" yet.")
+        default: throw ToolError("\"\(m.title)\" is past approval (\(m.phase.label)); its cards already exist.")
+        }
+        if !m.questions.isEmpty {
+            throw ToolError("\(m.questions.count) decision(s) still wait on the user. Submit the plan once they've answered.")
+        }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`.")
+        }
+        guard let specs = args["stages"] as? [[String: Any]], !specs.isEmpty else {
+            throw ToolError("`stages` must be a non-empty array of {title, brief}.")
+        }
+        guard specs.count <= Missions.maxStages else {
+            throw ToolError("At most \(Missions.maxStages) stages (got \(specs.count)). A bigger job is two missions.")
+        }
+        var stages: [MissionStage] = []
+        var thin: [String] = []
+        for (i, spec) in specs.enumerated() {
+            let title = (spec["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let brief = (spec["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else { throw ToolError("Stage \(Mission.stageTag(i)) has no title.") }
+            if CardBrief.isThin(brief) { thin.append(Mission.stageTag(i)) }
+            stages.append(MissionStage(title: title, brief: brief))
+        }
+        if !thin.isEmpty {
+            throw ToolError("These briefs are too thin to hand to an agent: \(thin.joined(separator: ", ")). " + CardBrief.sections)
+        }
+        let defaults = (args["agent_defaults"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var submitted = m
+        store.updateMissions(boardID: b.id) { list in
+            guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
+            list[i].plan = String(summary.prefix(2000))
+            list[i].stages = stages
+            if let defaults { list[i].agentDefaults = Array(defaults.prefix(30)) }
+            list[i].phase = .approve
+            list[i].review = nil
+            list[i].reviewRequestedAt = nil
+            list[i].updatedAt = .now
+            submitted = list[i]
+        }
+        var summaryText = "Submitted the plan for \"\(submitted.title)\" (\(stages.count) stage\(stages.count == 1 ? "" : "s")). "
+            + "The user sees an approve card; no cards exist until they approve. "
+        if let minion = b.minion {
+            do {
+                try await t3Send(minion.threadID, Missions.vetRequest(submitted))
+                store.updateMissions(boardID: b.id) { list in
+                    if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].reviewRequestedAt = .now }
+                }
+                summaryText += "The minion is vetting it; you'll get a [Clawban] message with its verdict."
+            } catch {
+                summaryText += "Couldn't reach the minion (\(error.localizedDescription)), so vet it yourself: reread it cold "
+                    + "and call clawban_review_plan."
+            }
+        } else {
+            summaryText += "This board has no minion, so vet it yourself: reread it cold as a reviewer and call clawban_review_plan."
+        }
+        return result(summaryText, Self.missionInfo(store.board(b.id)?.allMissions.first { $0.id == m.id } ?? submitted))
+    }
+
+    /// `clawban_review_plan`: the minion (or the mate) reads the plan, then records one verdict.
+    private func reviewPlan(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let isMinion = context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID
+        if let caller = context.t3ThreadID, !isMinion, caller != b.mate?.threadID {
+            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
+        }
+        let m = try pickMission(args, on: b)
+        guard m.phase == .approve else {
+            throw ToolError("\"\(m.title)\" has no plan waiting for approval (phase: \(m.phase.label)).")
+        }
+        guard let raw = args["verdict"] as? String else {
+            var data = Self.missionInfo(m)
+            data["stages"] = m.stages.enumerated().map { i, st in
+                ["id": Mission.stageTag(i), "title": st.title, "brief": st.brief]
+            }
+            return result("The plan for \"\(m.title)\". Vet it, then call clawban_review_plan with a verdict.", data)
+        }
+        guard let verdict = MissionVerdict(rawValue: raw) else { throw ToolError("verdict must be pass, needs_work or blocked.") }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`: one line on the verdict's reason.")
+        }
+        let findings = ((args["findings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(12).map { String($0.prefix(400)) }
+        let review = MissionReview(verdict: verdict, summary: String(summary.prefix(400)), findings: findings,
+                                   by: isMinion ? "minion" : "mate")
+        store.updateMissions(boardID: b.id) { list in
+            if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].review = review; list[i].updatedAt = .now }
+        }
+        if isMinion, let mate = b.mate {
+            try? await t3Send(mate.threadID, Missions.reviewMessage(m, review))
+        }
+        return result("Recorded \(verdict.label) on \"\(m.title)\". The user sees it on the approve card"
+                      + (isMinion ? " and the mate was told." : "."), ["mission": m.title, "verdict": verdict.rawValue])
     }
 
     /// `clawban_tell_minion` (from the mate).

@@ -294,8 +294,13 @@ enum MateSession {
     it when the user decides it; never state an assumed number or rule as if it were decided. Keep your working notes \
     in `clawban_update_mission` notes as you go, so you can resume the mission after the user switches to another \
     (`[Clawban] The user switched to mission ...`: save where the old one stands, then read the new one). Attach \
-    cards the board already has with add_cards; a card is in at most one mission. Merging and anything outward-facing \
-    is always the user's call.
+    cards the board already has with add_cards; a card is in at most one mission. When the decisions are in, submit \
+    the plan with `clawban_submit_plan` {summary, stages}: each stage is one card and one PR, with a full card brief. \
+    Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
+    with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
+    Fix what the review finds and resubmit. Only the user's approval makes the cards; you hear it as \
+    `[Clawban] The user approved the plan`, with the cards' ids and how far to build before stopping. Merging and \
+    anything outward-facing is always the user's call.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.
