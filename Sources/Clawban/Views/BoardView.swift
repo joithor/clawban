@@ -39,6 +39,8 @@ struct BoardView: View {
         guard store.matePanelOpen else { return 0 }
         return PanelWidth.mate.clamp(store.matePanelWidth(for: board.id), available: panelLayout.safe.width) + 1
     }
+    /// The mate takes the window instead of the board (`MatePanelState.fullView`), once the board has a mate.
+    private var showsFullView: Bool { board.mate != nil && store.matePanel(for: board.id).fullView }
     /// About when `Theme.springy` (the toggle's animation) has landed.
     private static let mateSlide: Duration = .milliseconds(400)
 
@@ -69,7 +71,7 @@ struct BoardView: View {
             }
             .transaction(value: store.matePanelOpen) { $0.animation = nil }
             .overlay(alignment: .trailing) {
-                if store.matePanelOpen {
+                if store.matePanelOpen && !showsFullView {
                     MatePanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                         .frame(maxHeight: .infinity)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [boardID = board.id] w in
@@ -78,6 +80,10 @@ struct BoardView: View {
                         }
                         .transition(.move(edge: .trailing))
                 }
+            }
+            // The mate's full view covers the board (kept alive and as wide as before, so going back is instant).
+            .overlay {
+                if showsFullView { MateFullView(board: board).transition(.opacity) }
             }
             .task(id: store.matePanelOpen) {
                 // Closed: keep the room until the panel has slid out of it.
@@ -118,7 +124,12 @@ struct BoardView: View {
             }
             ToolbarItem { newMenu }
             ToolbarItem {
-                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
+                Toggle(isOn: Binding(get: { store.matePanelOpen || showsFullView }, set: { v in
+                    withAnimation(Theme.springy) {
+                        // In the full view the button goes back to the board.
+                        if !v, showsFullView { store.updateMatePanel(for: board.id) { $0.fullView = false } } else { store.matePanelOpen = v }
+                    }
+                })) {
                     MateToolbarLabel(board: board)
                 }
                 .help("Mate: show or hide the chat with the agent that runs this board (⌥⌘M)")
@@ -217,11 +228,12 @@ struct BoardView: View {
                 if let b = store.board(id) {
                     let active = id == board.id
                     let f = active ? currentFilter : BoardFilter(boardID: id)
+                    let mission = Missions.boardFilter(store.matePanel(for: id).filterMissionID, in: b.allMissions)?.id
                     // Each canvas runs in its own view graph, so animations elsewhere (the mate panel
                     // sliding) don't tick the hidden canvases' attributes every frame.
                     IsolatedCanvasHost(active: active, content:
                         BoardCanvas(board: b, drag: drags.drag(for: id),
-                                    search: f.search, showDone: f.showDone, isActive: active,
+                                    search: f.search, showDone: f.showDone, missionFilter: mission, isActive: active,
                                     addRequest: $addRequest,
                                     onImport: { importTarget = ColumnTarget(columnID: $0) },
                                     onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
@@ -343,6 +355,7 @@ struct BoardStatsBar: View {
             }
             Text("\(open) open").foregroundStyle(Theme.textDim)
                 .contentTransition(.numericText())
+            MissionFilterChip(board: board)
 
             if let l = board.linear {
                 Divider().frame(height: 14)
@@ -403,6 +416,40 @@ struct BoardStatsBar: View {
         .animation(Theme.springy, value: running)
         .animation(Theme.springy, value: waiting.count)
         .modifier(MateStatusPolling(threadID: board.mate?.threadID))
+    }
+}
+
+/// "Mission: <title> · N cards ✕" while the board shows only one mission's cards; ✕ shows them all again. Its own
+/// view, reading only the board's layout, so the stats bar doesn't re-evaluate for it.
+struct MissionFilterChip: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+
+    var body: some View {
+        let state = store.matePanel(for: board.id)
+        if !state.fullView, let m = Missions.boardFilter(state.filterMissionID, in: board.allMissions) {
+            let done = Set(board.columns.filter { $0.role == .done }.map(\.id))
+            let counts = board.columns.map { ($0.id, store.cardIDs(in: board.id, column: $0.id, mission: m.id).count) }
+            let total = counts.reduce(0) { $0 + $1.1 }
+            let finished = counts.filter { done.contains($0.0) }.reduce(0) { $0 + $1.1 }
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                Text("Mission: \(m.title)").fontWeight(.semibold)
+                Text("· \(total) card\(total == 1 ? "" : "s")" + (finished > 0 ? ", \(finished) done" : ""))
+                Button {
+                    store.updateMatePanel(for: board.id) { $0.filterMissionID = nil }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .help("Show every card again")
+                .accessibilityLabel("Clear mission filter")
+            }
+            .foregroundStyle(Theme.green)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.green.opacity(0.12)))
+            .help("The board shows only this mission's cards")
+        }
     }
 }
 

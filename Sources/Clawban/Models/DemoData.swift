@@ -74,6 +74,7 @@ enum DemoData {
     /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
     /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it;
     /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
+    /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the mate's full view.
     static func addMissions(to store: AppStore, boardID: UUID) {
         store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
@@ -119,7 +120,13 @@ enum DemoData {
         }
         store.updateMissions(boardID: boardID) { $0 = missions }
         store.setLiveMission(open, boardID: boardID)
-        store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = open }
+        let args = ProcessInfo.processInfo.arguments
+        store.updateMatePanel(for: boardID) {
+            $0.isOpen = true; $0.tab = .chat; $0.missionID = open
+            // `-demo-filter`: the board shows only that mission's cards. `-demo-full`: the mate's full view.
+            $0.filterMissionID = args.contains("-demo-filter") ? open : nil
+            $0.fullView = args.contains("-demo-full")
+        }
     }
 
     /// A mission in Build on Trailhead with its three cards: S1 merged (proof recorded), S2 with its PR open and no proof,

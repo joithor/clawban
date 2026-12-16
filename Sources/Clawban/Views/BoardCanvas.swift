@@ -52,6 +52,8 @@ struct BoardCanvas: View, Equatable {
     var drag: BoardDragController
     var search: String
     var showDone: Bool
+    /// "Show on board": only this mission's cards (nil: all). Columns stay; their counts follow.
+    var missionFilter: UUID? = nil
     var isActive: Bool
     @Binding var addRequest: UUID?
     var onImport: (UUID) -> Void
@@ -92,12 +94,15 @@ struct BoardCanvas: View, Equatable {
     }
 
     private func visibleCards(_ columnID: UUID) -> [Card] {
-        store.cards(in: board.id, column: columnID).filter(matches)
+        Missions.filter(cards: store.cards(in: board.id, column: columnID), missionID: missionFilter).filter(matches)
     }
 
-    /// A column's card ids: only the board's layout is read, unless a search needs the cards' text.
+    /// A column's card ids: only the board's layout is read (a mission filter included), unless a search needs the
+    /// cards' text.
     private func cardIDs(_ columnID: UUID) -> [UUID] {
-        if search.trimmingCharacters(in: .whitespaces).isEmpty { return store.cardIDs(in: board.id, column: columnID) }
+        if search.trimmingCharacters(in: .whitespaces).isEmpty {
+            return store.cardIDs(in: board.id, column: columnID, mission: missionFilter)
+        }
         return visibleCards(columnID).map(\.id)
     }
 

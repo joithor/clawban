@@ -440,6 +440,15 @@ final class AppStore {
             .sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
     }
 
+    /// `cardIDs(in:column:)` with only `missionID`'s cards (nil: all). Still tracks only the layout: a card joining or
+    /// leaving a mission counts as a layout change (see `publishChanges`).
+    func cardIDs(in boardID: UUID, column columnID: UUID, mission missionID: UUID?) -> [UUID] {
+        guard missionID != nil else { return cardIDs(in: boardID, column: columnID) }
+        layoutSignal(boardID).track()
+        let list = storage.cards.filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
+        return Missions.filter(cards: list, missionID: missionID).sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+    }
+
     func cards(in boardID: UUID, column columnID: UUID) -> [Card] {
         layoutSignal(boardID).track()
         let list = storage.cards
@@ -705,6 +714,9 @@ final class AppStore {
         guard list != before else { return }
         live.boards[i].missions = list.isEmpty ? nil : list
         save()
+        // A done or cancelled mission stops filtering the board.
+        let open = Missions.filterable(list)
+        updateMatePanel(for: boardID) { $0.dropFilter(unlessIn: open) }
     }
 
     /// Make `missionID` the board's live mission (nil: none).

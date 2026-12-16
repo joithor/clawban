@@ -287,6 +287,26 @@ enum Missions {
         return (mine.filter { doneColumns.contains($0.columnID) }.count, mine.count)
     }
 
+    // MARK: Board filter
+
+    /// The board's cards when it shows only `missionID`'s ("Show on board"); nil shows them all. One comparison per
+    /// card, nothing else, since it runs whenever a column lays out.
+    static func filter(cards: [Card], missionID: UUID?) -> [Card] {
+        guard let missionID else { return cards }
+        return cards.filter { $0.missionID == missionID }
+    }
+
+    /// The mission the board is filtered to: `id`, while it is an open mission of `missions` (a proposal can't be).
+    static func boardFilter(_ id: UUID?, in missions: [Mission]) -> Mission? {
+        guard let id else { return nil }
+        return missions.first { $0.id == id && $0.isOpen && $0.phase != .proposed }
+    }
+
+    /// The ids of `missions` a board filter may stay on.
+    static func filterable(_ missions: [Mission]) -> Set<UUID> {
+        Set(missions.filter { $0.isOpen && $0.phase != .proposed }.map(\.id))
+    }
+
     // MARK: Build
 
     /// The card behind stage `stage`.

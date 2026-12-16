@@ -263,11 +263,26 @@ confirmation) closes the mission and tells the mate, which confirms it to the
 user. `-demo-checks` seeds a mission in Checks (stages merged, performance
 passed with two findings, bug sweep failed with three).
 
-The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the full
-view, board filtering and Linear sync. `-demo -demo-missions` seeds Trailhead
-with three missions to look at; add `-demo-approve` to open on the one waiting
-for approval, `-demo-build` for one in Build, or `-demo-checks` for one in
-Checks.
+**Board filter and full view.** In a mission's header in the mate panel, **Show on
+board** makes the board show only that mission's cards; the status row under the
+toolbar then shows a chip "Mission: <title> · N cards, D done" and its ✕ (or
+**Showing on board** in the header) turns the filter off. The filter follows you
+when you switch to another mission's tab; the Board tab, or the mission
+finishing or being cancelled, clears it. The mate's **full view** is opt-in: the
+expand button in the docked panel's header makes the mate cover the board, with
+the Board chat, the open missions (phase, done/total, "asks" and "approve"
+badges) and the recently done ones on the left, and the selected mission's tray
+and chat on the right. Esc (also from the composer), **Show board**, the header
+button or the toolbar Mate button go back to the board with the docked panel as
+it was.
+
+The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the
+five-lens review, automatic proof capture, and Linear milestone and project
+mapping and sync. `-demo -demo-missions` seeds Trailhead with three missions to
+look at; add `-demo-approve` to open on the one waiting for approval,
+`-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`
+to start with the board filtered to the mission it opens on, or `-demo-full` to
+start in the full view.
 
 ## Suggested first version
 

@@ -873,4 +873,101 @@ final class MissionTests: XCTestCase {
         XCTAssertTrue(MateSession.missions.contains("Continue") && MateSession.missions.contains("has merged"))
         XCTAssertTrue(MateUpdates.entries.contains { $0.version == 14 })
     }
+
+    // MARK: Board filter and full view
+
+    func testFilterKeepsOnlyThatMissionsCardsAndNilKeepsAll() {
+        let board = Board(name: "B", columns: Board.personalColumns())
+        let todo = board.column(for: .todo)!
+        let m = Mission(title: "t", goal: "g"), other = Mission(title: "o", goal: "g")
+        var a = Card(boardID: board.id, columnID: todo.id, title: "a"); a.missionID = m.id
+        var b = Card(boardID: board.id, columnID: todo.id, title: "b"); b.missionID = other.id
+        let c = Card(boardID: board.id, columnID: todo.id, title: "no mission")
+        XCTAssertEqual(Missions.filter(cards: [a, b, c], missionID: m.id).map(\.title), ["a"])
+        XCTAssertEqual(Missions.filter(cards: [a, b, c], missionID: nil).map(\.title), ["a", "b", "no mission"])
+    }
+
+    func testBoardFilterOnlyNamesAnOpenMission() {
+        var open = Mission(title: "open", goal: "g"); open.phase = .build
+        var done = Mission(title: "done", goal: "g"); done.phase = .done
+        var proposed = Mission(title: "proposed", goal: "g"); proposed.phase = .proposed
+        let all = [open, done, proposed]
+        XCTAssertEqual(Missions.boardFilter(open.id, in: all)?.id, open.id)
+        XCTAssertNil(Missions.boardFilter(done.id, in: all))
+        XCTAssertNil(Missions.boardFilter(proposed.id, in: all))
+        XCTAssertNil(Missions.boardFilter(nil, in: all))
+        XCTAssertNil(Missions.boardFilter(UUID(), in: all))
+    }
+
+    func testPanelStateFromAnOlderVersionStillLoads() throws {
+        let mission = UUID()
+        let old = #"{"isOpen":true,"tab":"Canvas","width":520,"missionID":"\#(mission.uuidString)"}"#
+        let state = try JSONDecoder().decode(MatePanelState.self, from: Data(old.utf8))
+        XCTAssertEqual(state, MatePanelState(isOpen: true, tab: .canvas, width: 520, missionID: mission))
+        XCTAssertNil(state.filterMissionID)
+        XCTAssertFalse(state.fullView)
+        // Even older: no mission either.
+        XCTAssertEqual(try JSONDecoder().decode(MatePanelState.self, from: Data(#"{"isOpen":false,"tab":"Chat"}"#.utf8)),
+                       MatePanelState())
+        // And the new fields survive a round trip.
+        var now = MatePanelState(isOpen: true); now.filterMissionID = mission; now.fullView = true
+        XCTAssertEqual(try JSONDecoder().decode(MatePanelState.self, from: JSONEncoder().encode(now)), now)
+    }
+
+    func testFilterFollowsAMissionSwitchAndTheBoardChatClearsIt() {
+        let a = UUID(), b = UUID()
+        var state = MatePanelState()
+        state.select(missionID: a)
+        XCTAssertEqual(state.missionID, a)
+        XCTAssertNil(state.filterMissionID, "switching doesn't turn the filter on")
+        state.filterMissionID = a
+        state.select(missionID: b)
+        XCTAssertEqual(state.missionID, b)
+        XCTAssertEqual(state.filterMissionID, b, "the filter moves to the mission picked")
+        state.select(missionID: nil)
+        XCTAssertNil(state.missionID)
+        XCTAssertNil(state.filterMissionID, "the Board chat clears it")
+    }
+
+    func testPickingTheBoardChatClearsTheFilterInTheStore() {
+        let (store, board, _) = setup()
+        var m = Mission(title: "Export", goal: "g"); m.phase = .build
+        store.updateMissions(boardID: board.id) { $0 = [m] }
+        store.updateMatePanel(for: board.id) { $0.missionID = m.id; $0.filterMissionID = m.id }
+        store.switchMission(nil, board: store.board(board.id)!, chat: MateChat(threadID: "mate-1"))
+        XCTAssertNil(store.matePanel(for: board.id).filterMissionID)
+        XCTAssertNil(store.matePanel(for: board.id).missionID)
+    }
+
+    func testADoneOrCancelledMissionClearsTheFilter() {
+        let (store, board, _) = setup()
+        var m = Mission(title: "Export", goal: "g"); m.phase = .checks
+        var other = Mission(title: "Search", goal: "g"); other.phase = .planning
+        store.updateMissions(boardID: board.id) { $0 = [m, other] }
+        store.updateMatePanel(for: board.id) { $0.filterMissionID = m.id }
+        // Another mission changing leaves it alone.
+        store.updateMissions(boardID: board.id) { $0[1].phase = .cancelled }
+        XCTAssertEqual(store.matePanel(for: board.id).filterMissionID, m.id)
+        store.updateMissions(boardID: board.id) { $0[0].phase = .done }
+        XCTAssertNil(store.matePanel(for: board.id).filterMissionID)
+        m.phase = .build
+        store.updateMissions(boardID: board.id) { $0 = [m] }
+        store.updateMatePanel(for: board.id) { $0.filterMissionID = m.id }
+        store.updateMissions(boardID: board.id) { $0[0].phase = .cancelled }
+        XCTAssertNil(store.matePanel(for: board.id).filterMissionID)
+    }
+
+    func testColumnIDsByMissionFollowACardJoiningTheMission() {
+        let (store, board, _) = setup()
+        let todo = board.column(for: .todo)!
+        let m = Mission(title: "Export", goal: "g")
+        let a = store.addCard(title: "a", boardID: board.id, columnID: todo.id)!
+        let b = store.addCard(title: "b", boardID: board.id, columnID: todo.id)!
+        XCTAssertEqual(store.cardIDs(in: board.id, column: todo.id, mission: nil), [a.id, b.id])
+        XCTAssertEqual(store.cardIDs(in: board.id, column: todo.id, mission: m.id), [])
+        var card = store.card(b.id)!
+        card.missionID = m.id
+        store.updateCard(card)
+        XCTAssertEqual(store.cardIDs(in: board.id, column: todo.id, mission: m.id), [b.id])
+    }
 }

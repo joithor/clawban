@@ -53,6 +53,8 @@ struct MissionTray: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission?
+    /// In the full view the tray may be taller, and "Show on board" goes back to the board.
+    var inFullView = false
     var send: (String) -> Void
 
     var body: some View {
@@ -61,7 +63,7 @@ struct MissionTray: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if let mission, mission.phase != .proposed {
-                        MissionHeader(board: board, mission: mission)
+                        MissionHeader(board: board, mission: mission, inFullView: inFullView)
                         if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
                         if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
                         if mission.phase == .checks { ChecksCard(board: board, mission: mission, send: send) }
@@ -73,7 +75,7 @@ struct MissionTray: View {
                 }
                 .padding(12)
             }
-            .frame(maxHeight: 440)
+            .frame(maxHeight: inFullView ? 560 : 440)
             .fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(Theme.hairline).frame(height: 1)
         }
@@ -144,7 +146,7 @@ private struct ProposalCard: View {
             started = list[i]
         }
         store.setLiveMission(mission.id, boardID: board.id)
-        store.updateMatePanel(for: board.id) { $0.missionID = mission.id; $0.tab = .chat }
+        store.updateMatePanel(for: board.id) { $0.select(missionID: mission.id); $0.tab = .chat }
         send(Missions.startedMessage(started))
     }
 
@@ -163,6 +165,7 @@ private struct MissionHeader: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
+    var inFullView = false
     @State private var showDecisions = false
 
     var body: some View {
@@ -174,6 +177,7 @@ private struct MissionHeader: View {
                 if progress.total > 0 {
                     Text("\(progress.done) of \(progress.total) cards done").font(.system(size: 11)).foregroundStyle(Theme.textDim)
                 }
+                ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView)
             }
             HStack(spacing: 4) {
                 ForEach(MissionPhase.steps, id: \.self) { phase in
@@ -217,6 +221,41 @@ private struct MissionHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cardBorder))
+    }
+}
+
+/// "Show on board": filters the board to the mission's cards, or stops. In the full view it also goes back to the
+/// board, to show them.
+private struct ShowOnBoardToggle: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var inFullView: Bool
+
+    var body: some View {
+        let on = store.matePanel(for: board.id).filterMissionID == mission.id
+        Button {
+            withAnimation(Theme.snappy) {
+                store.updateMatePanel(for: board.id) { state in
+                    if inFullView {
+                        state.filterMissionID = mission.id
+                        state.fullView = false
+                    } else {
+                        state.filterMissionID = on ? nil : mission.id
+                    }
+                }
+            }
+        } label: {
+            Label(on && !inFullView ? "Showing on board" : "Show on board",
+                  systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(on ? Theme.green : Theme.textDim)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.green.opacity(0.12) : Theme.cardHover))
+        }
+        .buttonStyle(.plain)
+        .help(inFullView ? "Back to the board, showing only this mission's cards"
+              : on ? "The board shows only this mission's cards. Click to show them all." : "Show only this mission's cards on the board")
     }
 }
 

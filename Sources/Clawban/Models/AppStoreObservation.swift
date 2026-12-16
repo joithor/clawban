@@ -158,7 +158,7 @@ extension AppStore {
             if let b = new?.boardID { summaryDirty.insert(b) }
             if let old, let new {
                 if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
-                    || old.pendingArchive != new.pendingArchive {
+                    || old.pendingArchive != new.pendingArchive || old.missionID != new.missionID {
                     layoutDirty.insert(old.boardID)
                     layoutDirty.insert(new.boardID)
                 }
@@ -235,7 +235,7 @@ extension AppStore {
         for (old, new) in changes where old != new {
             cardSignals[new.id]?.bump()
             if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
-                || old.pendingArchive != new.pendingArchive {
+                || old.pendingArchive != new.pendingArchive || old.missionID != new.missionID {
                 layoutSignals[old.boardID]?.bump()
                 layoutSignals[new.boardID]?.bump()
             }
