@@ -51,6 +51,40 @@ final class MateTranscriptTests: XCTestCase {
         XCTAssertEqual(byKind[.search]?.first?.output, "./Sources/Foo.swift\n./Sources/Bar.swift")
     }
 
+    func testAnsweredQuestionShowsPickedOptionAndTypedAnswer() {
+        let qs: [[String: Any]] = [
+            ["id": "q1", "question": "Session 3 may be stuck. What should happen?",
+             "options": [["label": "Wait 20 more minutes"], ["label": "Stop session 3"]]],
+            ["id": "q2", "question": "Merge when?", "options": [["label": "Now"], ["label": "Later"]]],
+            ["id": "q3", "question": "Which envs?", "multiSelect": true,
+             "options": [["label": "dev"], ["label": "prod"]]],
+        ]
+        let answered = MateTranscript.requestText(type: "user_input_request", payload: [
+            "questions": qs,
+            "questionAnswer": ["answers": ["q1": "can maybe we retry?", "q2": "Later", "q3": ["dev", "staging too"]]],
+        ])
+        XCTAssertEqual(answered, """
+        Session 3 may be stuck. What should happen?
+        • Wait 20 more minutes
+        • Stop session 3
+        ✎ You wrote: can maybe we retry?
+
+        Merge when?
+        • Now
+        ✓ Later
+
+        Which envs?
+        ✓ dev
+        • prod
+        ✎ You wrote: staging too
+        """)
+        XCTAssertEqual(RequestRow.doneLabel(.question, text: answered), "Asked · answered")
+
+        let unanswered = MateTranscript.requestText(type: "user_input_request", payload: ["questions": qs])
+        XCTAssertFalse(unanswered.contains("✓") || unanswered.contains("✎"))
+        XCTAssertEqual(RequestRow.doneLabel(.question, text: unanswered), "Asked")
+    }
+
     func testRequestsErrorsAndImages() throws {
         let items = try items()
         let request = items.first { if case .request = $0.kind { return true }; return false }

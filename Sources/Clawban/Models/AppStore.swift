@@ -60,6 +60,45 @@ final class AppStore {
         return try body()
     }
 
+    /// Changes the card at `i` (and nothing else) and publishes only what one card can touch: its signal, its
+    /// board's layout and summary, and the aggregates (`publishCardChanges`). A plain `live` write diffs every card
+    /// and rebuilds every board's summary, which at a few thousand cards is ~10 ms of main thread per write, and a
+    /// poll writes one agent card after another. Inside `batch` it's an ordinary write (the batch diffs once).
+    /// Nothing is published when the change leaves the card as it was.
+    func writeCard(at i: Int, _ change: (inout Card) -> Void) {
+        guard batchDepth == 0 else {
+            change(&live.cards[i])
+            return
+        }
+        let old = storage.cards[i]
+        var new = old
+        change(&new)
+        guard new != old else { return }
+        _$observationRegistrar.willSet(self, keyPath: \.data)
+        storage.cards[i] = new
+        _$observationRegistrar.didSet(self, keyPath: \.data)
+        publishCardChanges([(old, new)])
+    }
+
+    /// `writeCard` for several cards: `change` may change only the cards at `indices` (it gets every card, to read
+    /// the others), and adds or removes none.
+    func writeCards(at indices: Set<Int>, _ change: (inout [Card]) -> Void) {
+        guard batchDepth == 0 else {
+            change(&live.cards)
+            return
+        }
+        let before = indices.map { ($0, storage.cards[$0]) }
+        var cards = storage.cards
+        change(&cards)
+        precondition(cards.count == storage.cards.count, "writeCards added or removed cards")
+        let changes = before.map { (old: $0.1, new: cards[$0.0]) }.filter { $0.old != $0.new }
+        guard !changes.isEmpty else { return }
+        _$observationRegistrar.willSet(self, keyPath: \.data)
+        storage.cards = cards
+        _$observationRegistrar.didSet(self, keyPath: \.data)
+        publishCardChanges(changes)
+    }
+
     // Narrow change tokens (see AppStoreObservation.swift).
     @ObservationIgnored var cardSignals: [UUID: StoreSignal] = [:]
     @ObservationIgnored var boardSignals: [UUID: StoreSignal] = [:]
@@ -74,6 +113,8 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
+    /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
+    @ObservationIgnored var editingTitleCardID: UUID?
     /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
     /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
     private(set) var matePanels: [UUID: MatePanelState] = [:]
@@ -131,6 +172,8 @@ final class AppStore {
     /// Where `clawban_show_board` writes its pages, one file per board.
     var boardPagesDirectory: URL { fileURL.deletingLastPathComponent().appendingPathComponent("board-pages", isDirectory: true) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The save being encoded and written off the main thread (`save()`), so the next one writes after it.
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
     /// A card on a personal board that references a Linear issue moved to a column with this role: Linear's state
@@ -225,19 +268,27 @@ final class AppStore {
 
     // MARK: Persistence
 
+    /// Saves soon: 300 ms after the last change, the data as it is then is encoded and written off the main thread.
+    /// The snapshot is taken after the wait, not per call, so a burst of writes doesn't hold an old copy of the
+    /// cards that makes every following write copy them all. Writes run one at a time, in order.
     func save() {
         saveTask?.cancel()
-        let snapshot = live
-        let url = fileURL
-        saveTask = Task.detached(priority: .utility) {
+        saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            if let raw = try? AppStore.encoder.encode(snapshot) {
-                try? raw.write(to: url, options: .atomic)
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.storage
+            let url = self.fileURL
+            let previous = self.writeTask
+            self.writeTask = Task.detached(priority: .utility) {
+                await previous?.value
+                if let raw = try? AppStore.encoder.encode(snapshot) {
+                    try? raw.write(to: url, options: .atomic)
+                }
             }
         }
     }
 
+    /// Writes the data now, on this thread (at quit).
     func saveNow() {
         saveTask?.cancel()
         if let raw = try? AppStore.encoder.encode(live) {
@@ -260,12 +311,24 @@ final class AppStore {
         return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
     }
 
-    /// The board in order, personal then linked, as ids: tracks only membership/order changes.
+    /// The open boards outside any section, in order, personal or linked, as ids: tracks only membership/order changes.
     func boardIDs(linked: Bool) -> [UUID] {
         boardListSignal.track()
         let sections = Set((storage.sections ?? []).map(\.id))
         return storage.boards.sorted { $0.sortOrder < $1.sortOrder }
-            .filter { $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+            .filter { !$0.isCompleted && $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+    }
+
+    /// Completed boards from every section, the latest completed first.
+    var completedBoardIDs: [UUID] {
+        boardListSignal.track()
+        return storage.boards.filter(\.isCompleted)
+            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }.map(\.id)
+    }
+
+    var hasLinearBoards: Bool {
+        boardListSignal.track()
+        return storage.boards.contains(where: \.isLinear)
     }
 
     /// The Linear projects boards mirror. A board's project is set when it's made, so this tracks only board membership.
@@ -280,9 +343,10 @@ final class AppStore {
         return (storage.sections ?? []).sorted { $0.sortOrder < $1.sortOrder }
     }
 
+    /// The section's open boards; completed ones are in `completedBoardIDs`.
     func boardIDs(inSection id: UUID) -> [UUID] {
         boardListSignal.track()
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { $0.sectionID == id }.map(\.id)
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { !$0.isCompleted && $0.sectionID == id }.map(\.id)
     }
 
     @discardableResult
@@ -395,6 +459,15 @@ final class AppStore {
     var cardsWithAgents: [Card] {
         access(keyPath: \.data)
         return live.cards.filter { $0.agent != nil && !$0.pendingArchive }
+    }
+
+    /// The first agent card (not pending archive) with the PR `url`. Scans in place: `cardsWithAgents` copies every
+    /// agent card, which adds up when each of a few hundred fetched PRs looks up its card.
+    func cardWithPR(_ url: String) -> Card? {
+        access(keyPath: \.data)
+        return storage.cards.first { c in
+            !c.pendingArchive && c.agent?.pullRequests.contains { $0.url == url } == true
+        }
     }
 
     var cardsNeedingInput: [Card] {
@@ -588,6 +661,30 @@ final class AppStore {
         save()
     }
 
+    /// A name typed in a one-line field: pasted line breaks become spaces. Nil if nothing is left.
+    private static func cleanName(_ raw: String) -> String? {
+        let name = raw.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    /// Renames a board in Clawban only: a linked Linear project or team keeps its name. An empty name is ignored.
+    func renameBoard(_ id: UUID, to name: String) {
+        guard let name = Self.cleanName(name), let i = live.boards.firstIndex(where: { $0.id == id }),
+              live.boards[i].name != name else { return }
+        live.boards[i].name = name
+        save()
+    }
+
+    /// Renames a column; its role (what agents and auto-move go by) stays. Not on a Linear board, whose columns are
+    /// the team's workflow states: the next sync would undo it.
+    func renameColumn(_ columnID: UUID, boardID: UUID, to name: String) {
+        guard let name = Self.cleanName(name), let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              !live.boards[i].isLinear, let c = live.boards[i].columns.firstIndex(where: { $0.id == columnID }),
+              live.boards[i].columns[c].name != name else { return }
+        live.boards[i].columns[c].name = name
+        save()
+    }
+
     /// Changes a board's watched PRs; saves only when they changed.
     func updatePRWatches(boardID: UUID, _ change: (inout [PRWatch]) -> Void) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
@@ -727,8 +824,7 @@ final class AppStore {
         guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
         let new = labels.map(PRLabelLogic.normalize)
         guard live.cards[i].prLabelOverride != new || live.cards[i].prLabels != nil else { return }
-        live.cards[i].prLabelOverride = new
-        live.cards[i].prLabels = nil
+        writeCard(at: i) { $0.prLabelOverride = new; $0.prLabels = nil }
         save()
     }
 
@@ -738,7 +834,7 @@ final class AppStore {
         var list = live.cards[i].labelledPRs ?? []
         guard !list.contains(url) else { return }
         list.append(url)
-        live.cards[i].labelledPRs = list
+        writeCard(at: i) { $0.labelledPRs = list }
         save()
     }
 
@@ -1081,8 +1177,15 @@ final class AppStore {
             c.updatedAt = .now
             if Self.syncs(c, board(c.boardID)) { c.dirty = true }
         }
-        live.cards[i] = c
+        writeCard(at: i) { $0 = c }
         if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
+    }
+
+    /// Sets a card's title from a one-line field: pasted line breaks become spaces, and an empty title is ignored.
+    func renameCard(_ id: UUID, to title: String) {
+        guard let title = Self.cleanName(title), var c = card(id), c.title != title else { return }
+        c.title = title
+        updateCard(c)
     }
 
     /// Move a card to a column. A card entering a different column goes to its top (the latest arrival first),
@@ -1097,30 +1200,37 @@ final class AppStore {
         let boardID = live.cards[i].boardID
         let fromColumn = live.cards[i].columnID
         let cardBoard = self.board(boardID)
-        // All writes in one batch (one diff, not one per write); the save and callbacks run after it.
-        let syncs = batch { () -> Bool in
-            if fromColumn != columnID && !dropped {
-                live.cards[i].sortOrder = Self.topSortOrder(live.cards, boardID: boardID, columnID: columnID, excluding: cardID)
+        // Only this card and, when it's placed among them, its new column's cards change: published as such
+        // (`writeCards`), not by diffing every card.
+        let placing = fromColumn == columnID || dropped
+        var indices: Set<Int> = [i]
+        if placing {
+            for (j, c) in storage.cards.enumerated()
+            where c.boardID == boardID && c.columnID == columnID && !c.pendingArchive { indices.insert(j) }
+        }
+        var syncs = false
+        writeCards(at: indices) { cards in
+            if !placing {
+                cards[i].sortOrder = Self.topSortOrder(cards, boardID: boardID, columnID: columnID, excluding: cardID)
             } else {
-                var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
+                var siblings = indices.filter { $0 != i }.sorted().map { cards[$0] }.sorted { $0.sortOrder < $1.sortOrder }
                 let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
-                siblings.insert(live.cards[i], at: insertAt)
+                siblings.insert(cards[i], at: insertAt)
                 for (n, s) in siblings.enumerated() {
-                    if let j = live.cards.firstIndex(where: { $0.id == s.id }) { live.cards[j].sortOrder = Double(n) }
+                    if let j = indices.first(where: { cards[$0].id == s.id }) { cards[j].sortOrder = Double(n) }
                 }
             }
-            guard fromColumn != columnID else { return false }
-            live.cards[i].columnID = columnID
-            live.cards[i].updatedAt = .now
+            guard fromColumn != columnID else { return }
+            cards[i].columnID = columnID
+            cards[i].updatedAt = .now
             if let b = cardBoard {
-                Self.noteMove(&live.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
+                Self.noteMove(&cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
             }
             // The move is pushed to Linear, so Linear will agree with the card again.
-            live.cards[i].linear?.pinnedStateID = nil
-            if byUser, let b = cardBoard { Self.stopAutoMoveIfReopened(&live.cards[i], from: fromColumn, board: b) }
-            let syncs = Self.syncs(live.cards[i], cardBoard)
-            if syncs { live.cards[i].dirty = true }
-            return syncs
+            cards[i].linear?.pinnedStateID = nil
+            if byUser, let b = cardBoard { Self.stopAutoMoveIfReopened(&cards[i], from: fromColumn, board: b) }
+            syncs = Self.syncs(cards[i], cardBoard)
+            if syncs { cards[i].dirty = true }
         }
         guard fromColumn != columnID else { save(); return }
         if let b = cardBoard { touched(b, syncing: syncs) }
@@ -1147,8 +1257,7 @@ final class AppStore {
     /// A card reopened out of Done (its thread was unsettled): auto-move turns off, so only the user puts it back in Done.
     func stopAutoMoveAfterReopen(cardID: UUID) {
         guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        live.cards[i].autoMove = false
-        live.cards[i].autoMoveOffByMove = true
+        writeCard(at: i) { $0.autoMove = false; $0.autoMoveOffByMove = true }
         save()
     }
 
@@ -1490,12 +1599,13 @@ final class AppStore {
     }
 
     func setAgent(_ agent: CardAgent?, for cardID: UUID) {
-        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        if let old = live.cards[i].agent, old.threadID != agent?.threadID, agent != nil {
-            live.cards[i].pastThreadIDs = ThreadSwitch.remember(old.threadID, in: live.cards[i].pastThreadIDs,
-                                                                 current: agent?.threadID)
+        guard let i = storage.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        writeCard(at: i) { card in
+            if let old = card.agent, old.threadID != agent?.threadID, agent != nil {
+                card.pastThreadIDs = ThreadSwitch.remember(old.threadID, in: card.pastThreadIDs, current: agent?.threadID)
+            }
+            card.agent = agent
         }
-        live.cards[i].agent = agent
         save()
     }
 

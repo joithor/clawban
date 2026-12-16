@@ -120,8 +120,8 @@ struct ReviewStatusIndicators: View {
             switch status.review {
             case .approved?: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
             case .changesRequested?: Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Color.orange)
-            case .pending?: AgentRuntimeLogo(runtime: runtime, size: 12)
-            case nil: EmptyView()
+            // Pending is what To Review means; the hover text still says so.
+            case .pending?, nil: EmptyView()
             }
             if status.liveCount > 1 {
                 Text(verbatim: "×" + String(status.liveCount)).foregroundStyle(Theme.textDim)

@@ -21,6 +21,12 @@ struct ClawbanApp: App {
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
     init() {
+        // First, so a hang while the store loads is caught too. Not in unit tests (they hold main on purpose).
+        if !Self.isTesting {
+            HangWatchdog.shared.start()
+            HangDiagnostics.shared.start()
+            HangWatchdog.mark("launch: loading the store")
+        }
         let store: AppStore
         if Self.isDemoRex {
             // Standalone Rex UI demo without touching real store.json, UserDefaults, Linear, T3, or Rex daemon:
@@ -38,6 +44,7 @@ struct ClawbanApp: App {
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
             DemoAgentChurn.startIfRequested(store: store)
+            DemoHang.startIfRequested()
         } else {
             store = AppStore()
         }
@@ -119,7 +126,7 @@ struct ClawbanApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button((Self.isDemoRex || rexEnabled) ? "New Agent Session…" : "New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                Button((Self.isDemoRex || rexEnabled) ? "New Agent Session or Board…" : "New T3 Session or Board…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
                 Button((Self.isDemoRex || rexEnabled) ? "Import Agent Session…" : "Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
@@ -216,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 extension Notification.Name {
     static let newBoard = Notification.Name("clawban.newBoard")
     static let newCard = Notification.Name("clawban.newCard")
-    /// Open the selected board's New T3 Session composer (⌘N).
+    /// Open the selected board's New T3 Session composer, which can also make a board (⌘N). With no board, New Board.
     static let newTask = Notification.Name("clawban.newTask")
     static let importLinearIssue = Notification.Name("clawban.importLinearIssue")
     /// Open "Link Linear Ticket…" for the card whose id is the notification's object.

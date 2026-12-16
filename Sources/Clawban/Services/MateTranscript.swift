@@ -120,7 +120,9 @@ enum MateTranscript {
     static func pathMarker(for url: URL) -> String { pathMarkerPrefix + url.path + "]" }
 
     /// Splits Clawban's path markers out of a message: the remaining text, and the images they name.
+    /// Also drops the inbox note Clawban appends to the user's messages (`InboxActions.busyNote`).
     static func extractPathImages(_ text: String) -> (text: String, images: [TranscriptImage]) {
+        let text = stripInboxNote(text)
         guard text.contains(pathMarkerPrefix) else { return (text, []) }
         var kept: [Substring] = []
         var images: [TranscriptImage] = []
@@ -135,6 +137,15 @@ enum MateTranscript {
             }
         }
         return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), images)
+    }
+
+    /// `text` without the inbox note Clawban appended (it's for the mate, not the user's bubble).
+    static func stripInboxNote(_ text: String) -> String {
+        guard let r = text.range(of: "\n\n" + InboxActions.busyNoteMarker) else { return text }
+        let kept = String(text[..<r.lowerBound])
+        // Image markers go before the note; keep any that follow it.
+        let after = text[r.upperBound...].split(separator: "\n").filter { $0.hasPrefix(pathMarkerPrefix) }
+        return ([kept] + after.map(String.init)).joined(separator: "\n")
     }
 
     // MARK: Parsing
@@ -261,10 +272,19 @@ enum MateTranscript {
     static func requestText(type: String, payload p: [String: Any]) -> String {
         switch type {
         case "user_input_request":
+            // Once answered, T3 keeps the answer on the item: `questionAnswer.answers`, question id to a string (or a
+            // list for multi-select). Picked options get a check; anything else is what the user typed.
+            let answers = (p["questionAnswer"] as? [String: Any])?["answers"] as? [String: Any] ?? [:]
             let qs = (p["questions"] as? [[String: Any]] ?? []).compactMap { q -> String? in
                 guard let text = q["question"] as? String else { return nil }
                 let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
-                return opts.isEmpty ? text : text + "\n" + opts.map { "• " + $0 }.joined(separator: "\n")
+                let answer = (q["id"] as? String).flatMap { answers[$0] }
+                let given = ((answer as? [String]) ?? (answer as? String).map { [$0] } ?? [])
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                let typed = given.filter { !opts.contains($0) }
+                var lines = [text] + opts.map { (given.contains($0) ? "✓ " : "• ") + $0 }
+                lines += typed.map { "✎ You wrote: " + $0 }
+                return lines.joined(separator: "\n")
             }
             return qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")
         case "approval_request":

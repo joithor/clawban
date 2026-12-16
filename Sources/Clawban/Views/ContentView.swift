@@ -122,6 +122,10 @@ struct ContentView: View {
             Task { await agents.refreshOnActivation(boardID: boardID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
+        .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in
+            // BoardView handles ⌘N; with no board to put a session on, the only thing to make is a board.
+            if store.board(store.selectedBoardID) == nil { showingNewBoard = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
         }
@@ -185,16 +189,25 @@ struct AgentRow: View {
     @Environment(AgentMonitor.self) private var agents
     var cardID: UUID
     @State private var hovering = false
+    @State private var picking = false
 
     var body: some View {
         if let card = store.card(cardID) { rowContent(card) }
     }
 
-    /// Click opens the thread in T3 Code; the board view is one right-click away. To Review rows also get a
-    /// trailing Review button, a sibling of the row's button so its click doesn't open T3.
+    /// Click opens the thread in T3 Code; the board view is one right-click away. A To Review row's click opens its
+    /// PR in Linear instead (several: a popover to pick one), with a trailing button for the thread, a sibling of
+    /// the row's button so its click doesn't open the PR.
     private func rowContent(_ card: Card) -> some View {
-        HStack(spacing: 4) {
-            Button { Self.open(card, store: store) } label: {
+        let prs = reviewablePRs(card)
+        return HStack(spacing: 4) {
+            Button {
+                switch prs.count {
+                case 0: Self.open(card, store: store)
+                case 1: PROpener.openInLinear(prs[0].url)
+                default: picking.toggle()
+                }
+            } label: {
                 let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
@@ -210,13 +223,6 @@ struct AgentRow: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
-                    if store.agentGroup(card) == .recentlyFinished {
-                        Spacer(minLength: 2)
-                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                            .help(card.agent?.effectiveRuntime == .rex
-                                  ? "Finished since you last opened it in Rex"
-                                  : "Finished since you last opened it in T3")
-                    }
                     if let status = reviewStatus(card) {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status, runtime: card.agent?.effectiveRuntime ?? .t3)
@@ -227,9 +233,15 @@ struct AgentRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(agentHelp(card))
-            if store.isToReview(card), let prs = card.agent?.pullRequests {
-                PRReviewButton(pullRequests: prs, style: .compact)
+            .help(agentHelp(card, prs: prs))
+            .popover(isPresented: $picking, arrowEdge: .bottom) {
+                PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
+            }
+            if !prs.isEmpty, card.agent?.link != nil {
+                Button { Self.open(card, store: store) } label: { T3Logo(size: 14) }
+                    .buttonStyle(CompactIconButtonStyle())
+                    .help("Open the agent session in T3 Code")
+                    .accessibilityLabel("Open the agent session in T3 Code")
             }
         }
         .padding(.horizontal, 8)
@@ -237,6 +249,10 @@ struct AgentRow: View {
         .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .contextMenu {
+            if prs.count == 1 {
+                Button("Open PR in Linear") { PROpener.openInLinear(prs[0].url) }
+                Button("Open PR on GitHub") { PROpener.openOnGitHub(prs[0].url) }
+            }
             if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
                 Button(agent.effectiveRuntime == .rex ? "Open in Rex" : "Open in T3 Code") {
                     Self.open(card, store: store)
@@ -260,16 +276,24 @@ struct AgentRow: View {
         }
     }
 
+    /// The open PRs a To Review row's click offers, most urgent first; empty for other rows.
+    private func reviewablePRs(_ card: Card) -> [PullRequestRef] {
+        guard store.isToReview(card), let prs = card.agent?.pullRequests else { return [] }
+        return PRLogic.reviewable(prs.map { ($0, agents.prs.box($0.url).details) })
+    }
+
     /// PR status for a To Review row, from the details the PR cache already fetched (no extra gh calls).
     private func reviewStatus(_ card: Card) -> PRLogic.ReviewStatus? {
         guard store.isToReview(card), let prs = card.agent?.pullRequests else { return nil }
         return PRLogic.reviewStatus(prs.map { ($0, agents.prs.box($0.url).details) })
     }
 
-    private func agentHelp(_ card: Card) -> String {
+    private func agentHelp(_ card: Card, prs: [PullRequestRef]) -> String {
         let canOpen = card.agent.map(AgentOpener.canOpen(agent:)) == true
         let runtimeName = card.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
-        let action = !canOpen ? "Show on the board"
+        let action = prs.count == 1 ? "Open the PR in Linear"
+            : prs.count > 1 ? "Choose which of \(prs.count) open PRs to open in Linear"
+            : !canOpen ? "Show on the board"
             : "Open in \(runtimeName) (right-click to show it on the board)"
         if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
         if store.hasFailedAgent(card) {
@@ -291,6 +315,7 @@ struct BoardRow: View {
     @Binding var confirmCompletion: Board?
     @State private var hovering = false
     @State private var dropTargeted = false
+    @State private var renaming = false
 
     private var isSelected: Bool { store.selectedBoardID == boardID }
 
@@ -298,38 +323,43 @@ struct BoardRow: View {
         if let board = store.board(boardID) { rowContent(board) }
     }
 
-    @ViewBuilder
-    private func rowContent(_ board: Board) -> some View {
+    /// The icon, name and badges; only badges that ask something of the user get a color or an icon.
+    /// Just the board icon and a text field while renaming.
+    private func rowLabel(_ board: Board) -> some View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
         let waiting = summary.needingUserIDs.count
-        Button {
-            store.selectedBoardID = board.id
-        } label: {
-            HStack(spacing: 7) {
-                BoardIconView(board: board, size: 15)
-                    .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
-                    .frame(width: 16)
+        return HStack(spacing: 7) {
+            BoardIconView(board: board, size: 15)
+                .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
+                .frame(width: 16)
+            if renaming {
+                InlineNameField(placeholder: "Board name", name: board.name) { name in
+                    renaming = false
+                    if let name { store.renameBoard(board.id, to: name) }
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.sidebarText)
+                .padding(.vertical, -3)  // Same row height as the plain name.
+                .padding(.leading, -5)
+            } else {
                 Text(board.name)
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(Theme.sidebarText)
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
-                if board.mate != nil {
-                    Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help(board.mate?.effectiveRuntime == .rex ? "This board has a Rex mate" : "This board has a mate T3 thread")
-                }
                 if board.linear?.lastSyncError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
-                if board.openInboxCount > 0 {
-                    Text("\(board.openInboxCount)")
+                let inbox = board.inboxNeedsUserCount
+                if inbox > 0 {
+                    Text("\(inbox)")
                         .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.onColor(Theme.amber))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
-                        .help("\(board.openInboxCount) inbox item(s) from the minion")
+                        .help("\(inbox) inbox item(s) from the minion need you")
                 }
                 if waiting > 0 {
                     Image(systemName: "questionmark.bubble.fill").font(.caption2).foregroundStyle(.orange)
@@ -342,32 +372,52 @@ struct BoardRow: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Theme.ink.opacity(isSelected ? 0.12 : 0.06), in: Capsule())
+                        .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
-                        in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
-            .overlay(alignment: .top) {
-                if dropTargeted {
-                    Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
+                    in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7)
+            .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
+        .overlay(alignment: .top) {
+            if dropTargeted {
+                Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
+            }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 7))
+    }
+
+    @ViewBuilder
+    private func rowContent(_ board: Board) -> some View {
+        Group {
+            if renaming {
+                rowLabel(board)
+            } else {
+                Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
+                    .buttonStyle(.plain)
+                    .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
+                    .overlay(alignment: .trailing) {
+                        if hovering {
+                            HeaderIconButton(symbol: "pencil", help: "Rename board") { renaming = true }
+                                .accessibilityLabel("Rename board")
+                                .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                                .padding(.trailing, 5)
+                        }
+                    }
+            }
+        }
         .onHover { hovering = $0 }
-        .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
         .dropDestination(for: String.self) { items, _ in
             dropTargeted = false
             guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag,
-                  moving != board.id else { return false }
+                  moving != board.id, !board.isCompleted else { return false }
             store.moveBoard(moving, toSection: sectionID, before: board.id)
             return true
-        } isTargeted: { dropTargeted = $0 }
+        } isTargeted: { dropTargeted = $0 && !board.isCompleted }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
             Menu("Move to Section") {
@@ -396,6 +446,10 @@ struct SidebarView: View {
     @Binding var prefillBoard: BoardPrefill?
     var onOpenRexOnboarding: () -> Void = {}
     @AppStorage(SuggestedMates.collapsedKey) private var suggestionsCollapsed = false
+    @AppStorage(BoardCompletion.collapsedKey) private var completedCollapsed = true
+    /// The natural height of the pinned sections' content.
+    @State private var pinnedHeight: CGFloat = 0
+    private static let pinnedMaxHeight: CGFloat = 240
     @State private var confirmDelete: Board?
     /// The board whose Complete Board… or Reopen Board… waits for confirmation.
     @State private var confirmCompletion: Board?
@@ -420,7 +474,12 @@ struct SidebarView: View {
         .scrollIndicators(.automatic)
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { IntegrationsFooter(onOpenRexOnboarding: onOpenRexOnboarding) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                pinnedSections
+                IntegrationsFooter(onOpenRexOnboarding: onOpenRexOnboarding)
+            }
+        }
         // Rows scroll out of sight below the window buttons, not behind them.
         .safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.sidebar, ignoresSafeAreaEdges: .top)
@@ -487,7 +546,7 @@ struct SidebarView: View {
         }
     }
 
-    /// The sidebar's rows: boards, Linear boards, the user's sections, agents, then suggestions. Apart from `body`,
+    /// The sidebar's rows: boards, Linear boards, the user's sections, then agents. Apart from `body`,
     /// which is too slow to type-check with them inline.
     @ViewBuilder
     private var listContent: some View {
@@ -543,38 +602,45 @@ struct SidebarView: View {
 
             ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
         }
-
-        suggestedSection
     }
 
-    /// Linear projects the user is on that have no board yet.
+    /// Pinned under the scrolling rows: completed boards, then Linear projects the user is on that have no board yet.
+    /// Both fold up. Expanded, they scroll past `pinnedMaxHeight` so they never crowd out the open boards.
     @ViewBuilder
-    private var suggestedSection: some View {
+    private var pinnedSections: some View {
+        let completed = store.completedBoardIDs
         let suggestions = suggested.visible(linkedProjectIDs: store.linkedLinearProjectIDs)
-        if !suggestions.isEmpty {
-            Button {
-                withAnimation(Theme.springy) { suggestionsCollapsed.toggle() }
-            } label: {
-                HStack(spacing: 5) {
-                    Text("Suggested Mates · \(suggestions.count)")
-                        .font(.system(size: 11, weight: .semibold))
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .rotationEffect(.degrees(suggestionsCollapsed ? 0 : 90))
-                    Spacer(minLength: 0)
+        if !completed.isEmpty || !suggestions.isEmpty {
+            VStack(spacing: 0) {
+                Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !completed.isEmpty {
+                            FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
+                                       help: "Boards you completed. Right-click one to reopen it.")
+                            if !completedCollapsed {
+                                ForEach(completed, id: \.self) { id in
+                                    BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                                             confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+                                }
+                            }
+                        }
+                        if !suggestions.isEmpty {
+                            FoldHeader(title: "Suggested Mates · \(suggestions.count)", collapsed: $suggestionsCollapsed,
+                                       help: "Linear projects you're on that have no board yet.")
+                            if !suggestionsCollapsed {
+                                ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pinnedHeight = $0 }
                 }
-                .foregroundStyle(Theme.sidebarMuted)
-                .contentShape(Rectangle())
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(pinnedHeight, Self.pinnedMaxHeight))
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 3)
-            .help("Linear projects you're on that have no board yet. Click to \(suggestionsCollapsed ? "show" : "hide") them.")
-            .accessibilityValue(suggestionsCollapsed ? "Collapsed" : "Expanded")
-            if !suggestionsCollapsed {
-                ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
-            }
+            .background(Theme.sidebar)
         }
     }
 
@@ -582,6 +648,34 @@ struct SidebarView: View {
     /// (reordering them before this one).
     private func dropHeader(_ title: String, section: UUID?) -> some View {
         DropHeader(title: title, section: section)
+    }
+}
+
+/// The header of a section that folds up when clicked.
+private struct FoldHeader: View {
+    let title: String
+    @Binding var collapsed: Bool
+    let help: String
+
+    var body: some View {
+        Button {
+            withAnimation(Theme.springy) { collapsed.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.sidebarMuted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(help) Click to \(collapsed ? "show" : "hide") them.")
+        .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
     }
 }
 

@@ -219,8 +219,8 @@ struct SettingsView: View {
         .onAppear {
             keyDraft = linear.apiKey ?? ""
             showKey = linear.apiKey != nil
-            t3ProjectCount = T3Client.isInstalled ? T3Client.projects().count : 0
         }
+        .task { t3ProjectCount = await Task.detached { T3Client.isInstalled ? T3Client.projects().count : 0 }.value }
         .task {
             if T3Client.isInstalled || !rexEnabled {
                 await agents.refreshT3Control()

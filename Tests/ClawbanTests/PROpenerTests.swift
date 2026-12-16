@@ -38,6 +38,13 @@ final class PROpenerTests: XCTestCase {
         XCTAssertEqual(out, "myapp://open?o=acme&r=widgets&n=42&u=https%3A%2F%2Fgithub%2Ecom%2Facme%2Fwidgets%2Fpull%2F42")
     }
 
+    func testLinearReviewURL() {
+        for u in [pr, pr + "/files?x=1#y"] {
+            XCTAssertEqual(PROpener.linearURL(for: u)?.absoluteString, "https://linear.review/acme/widgets/pull/42", u)
+        }
+        XCTAssertNil(PROpener.linearURL(for: "https://gitlab.com/a/b/pull/1"))
+    }
+
     func testEmptyCustomTemplateFallsBack() {
         XCTAssertEqual(PROpener.destination(for: pr, target: .custom, template: "  ", hasHandler: yes)?.absoluteString, pr)
     }

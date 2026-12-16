@@ -59,7 +59,7 @@ struct IntegrationsFooter: View {
             rexInstalled: rexInstalled,
             rexReachable: agents.rexReachable,
             linearConfigured: linear.isConfigured,
-            linearNeeded: !store.boardIDs(linked: true).isEmpty,
+            linearNeeded: store.hasLinearBoards,
             linearSyncing: linear.isSyncing,
             linearError: linear.lastError,
             linearSyncedAt: linear.lastSyncedAt,
@@ -94,7 +94,8 @@ struct IntegrationsFooter: View {
             }
             Button { showing.toggle() } label: {
                 HStack(spacing: 7) {
-                    IntegrationDot(level: summary.level)
+                    // Only for trouble; the popover's rows show a dot for every state.
+                    if summary.level.needsAttention { IntegrationDot(level: summary.level) }
                     Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
                         .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
                     Spacer(minLength: 4)

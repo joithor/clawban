@@ -2,8 +2,8 @@
 
 ## Merging to `main` ships to every installed copy
 
-A push or merge to `main` is a release. After the tests pass on GitHub's Mac, the build Mac's self-hosted runner
-(job `release` in `.github/workflows/ci.yml`) runs `scripts/publish-update.sh`, and installed copies offer the
+A push or merge to `main` is a release. CI runs on Sid's Mac (self-hosted runner `clawban-build-mac`, never
+GitHub-hosted runners): after the tests pass, job `release` in `.github/workflows/ci.yml` runs `scripts/publish-update.sh`, and installed copies offer the
 update within 30 min. It only ships when something the app is built from changed since the last release
 (`scripts/ci-release-plan.sh -v` shows the plan); docs, tests and CI changes ship nothing.
 

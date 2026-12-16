@@ -7,10 +7,11 @@ struct T3Logo: View {
     var size: CGFloat = 15
 
     private static let icon: NSImage? = {
-        for path in ["/Applications/T3 Code (Beta).app", "/Applications/T3 Code.app",
-                     NSHomeDirectory() + "/Applications/T3 Code (Beta).app", NSHomeDirectory() + "/Applications/T3 Code.app"]
-        where FileManager.default.fileExists(atPath: path) {
-            return NSWorkspace.shared.icon(forFile: path)
+        for folder in ["/Applications/", NSHomeDirectory() + "/Applications/"] {
+            for name in ["T3 Code (Beta).app", "T3 Code.app", "T3 Code (Nightly).app"]
+            where FileManager.default.fileExists(atPath: folder + name) {
+                return NSWorkspace.shared.icon(forFile: folder + name)
+            }
         }
         return nil
     }()

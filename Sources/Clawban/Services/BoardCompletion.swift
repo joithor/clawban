@@ -3,6 +3,8 @@ import Foundation
 /// Complete Board: which T3 threads it settles, what the confirmation says, and the check the sidebar shows
 /// instead of the board's icon while it's completed.
 enum BoardCompletion {
+    /// Whether the sidebar's Completed section is folded up (it is until the user opens it).
+    static let collapsedKey = "completedBoards.collapsed"
     static let checkIcon = BoardIcon.emoji("✅")
 
     /// The icon the sidebar row draws: a green check while the board is completed, else its own (which is kept).

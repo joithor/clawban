@@ -397,3 +397,20 @@ enum DemoAgentChurn {
         }
     }
 }
+
+/// `-demo -demo-hang <seconds>`, a diagnostics check: 5 s after launch, blocks the main thread for that long, so the
+/// hang watchdog's report (`~/Library/Logs/Clawban/hangs.log`, `log show --predicate 'subsystem == "Clawban"'`)
+/// can be checked end to end. Demo-only.
+@MainActor
+enum DemoHang {
+    static func startIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-hang"), i + 1 < args.count,
+              let seconds = Double(args[i + 1]), seconds > 0 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            HangWatchdog.mark("DemoHang (on purpose)")
+            Thread.sleep(forTimeInterval: seconds)
+        }
+    }
+}

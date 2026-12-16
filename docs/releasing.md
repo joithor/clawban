@@ -6,8 +6,12 @@
 
 `.github/workflows/ci.yml`:
 
-1. **build-and-test** (GitHub-hosted `macos-15`): builds and runs the tests, signed ad hoc. The same job runs on PRs.
-2. **release** (self-hosted runner `clawban-build-mac` on the build Mac), only after the tests pass:
+Both jobs run on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothing uses GitHub-hosted runners.
+
+1. **build-and-test**: builds and runs the tests (about a minute when the build is warm), signed ad hoc. The same
+   job runs on PRs from branches of this repo. PRs from forks get no CI: the repo is public, and their code would
+   run on Sid's Mac.
+2. **release**, only after the tests pass:
    - **Plan**: `scripts/ci-release-plan.sh` compares `main` with the commit the latest GitHub release was built from
      (its body says ``Built from `sha` ``). If only docs, tests, `design/`, `.github/`, `*.md` or the tooling scripts
      changed, it prints `none` and nothing ships.

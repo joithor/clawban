@@ -483,8 +483,12 @@ struct BoardSettingsSheet: View {
                 }
             }
             .onChange(of: t3ProjectID) { _, new in
-                if let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot,
-                   let detected = Git.defaultBranch(root) { baseBranch = detected }
+                guard let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot else { return }
+                // git runs off the main thread.
+                Task {
+                    if let detected = await Task.detached(operation: { Git.defaultBranch(root) }).value,
+                       t3ProjectID == new { baseBranch = detected }
+                }
             }
             Toggle("Give each agent its own worktree", isOn: $useWorktrees)
             Text(useWorktrees
@@ -1239,16 +1243,22 @@ enum Git {
         return run(["-C", repo, "rev-parse", "--abbrev-ref", "HEAD"])
     }
 
-    private static func run(_ args: [String]) -> String? {
+    /// Runs git and waits for it: call off the main thread. Killed after `timeout` (a hung git, or the
+    /// command line tools' install prompt standing in for /usr/bin/git), which counts as a failure.
+    private static func run(_ args: [String], timeout: TimeInterval = 10) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         p.arguments = args
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = Pipe()
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return nil }
+        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        killer.cancel()
         guard p.terminationStatus == 0 else { return nil }
         let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? nil : s

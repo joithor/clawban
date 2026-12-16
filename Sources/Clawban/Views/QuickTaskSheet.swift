@@ -34,6 +34,7 @@ struct T3ProjectPicker: View {
 
 /// New T3 Session: a chat-style composer that starts a T3 Code thread from any board, with the project picker
 /// and the project's skills and commands after `/`. Makes a card for the session and starts its agent.
+/// Opened for the whole board (⌘N), it can make a new board instead.
 struct QuickTaskSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -43,6 +44,11 @@ struct QuickTaskSheet: View {
     var boardID: UUID
     /// The column the card goes in; nil means In Progress.
     var columnID: UUID? = nil
+    enum NewItem: String, CaseIterable, Identifiable {
+        case session = "T3 Session", board = "Board"
+        var id: String { rawValue }
+    }
+    @State private var item: NewItem = .session
     @State private var prompt = ""
     @State private var images: [ComposerImage] = []
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
@@ -121,6 +127,100 @@ struct QuickTaskSheet: View {
     }
 
     var body: some View {
+        // The session's state lives out here, so a look at the board form doesn't lose the prompt or its images.
+        VStack(spacing: 0) {
+            // A column's "New T3 Session…" is only ever about that column.
+            if columnID == nil {
+                Picker("New", selection: $item) {
+                    ForEach(NewItem.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .padding(.top, 14)
+            }
+            switch item {
+            case .session: sessionForm
+            case .board: BoardSettingsSheet(existing: nil)
+            }
+        }
+        // The board form keeps the system sheet background, as in New Board.
+        .background(item == .session ? Theme.column : Color.clear)
+        .task {
+            let board = store.board(boardID)
+            selectedRuntime = RuntimeRegistry.interactiveRuntime(for: board)
+            localRepos = await Task.detached { LocalRepoDefaults.load() }.value
+            if let r = board?.rex {
+                rexLink = r
+                useWorktree = r.usesWorktrees
+                rexCLI = r.models?.agent?.cli ?? CLIModelCatalog.defaultCLI(for: .card)
+                rexModel = r.models?.agent?.model ?? ""
+            } else {
+                rexCLI = CLIModelCatalog.defaultCLI(for: .card)
+                if let lastPath = board?.lastTaskProjectID, let match = localRepos.first(where: { $0.repoPath == lastPath }) {
+                    pickRexRepo(match)
+                } else if let first = localRepos.first {
+                    pickRexRepo(first)
+                }
+            }
+            if T3Client.isInstalled && board?.rex == nil {
+                projects = await Task.detached { T3Client.projects() }.value
+                if let board,
+                   let id = AppStore.quickTaskProjectID(board: board, projects: projects),
+                   let p = projects.first(where: { $0.id == id }) {
+                    pick(p)
+                }
+            }
+        }
+        .onChange(of: selectedRuntime) { _, rt in
+            if rt == .rex {
+                useWorktree = rexLink?.usesWorktrees ?? true
+            } else {
+                if projects.isEmpty && T3Client.isInstalled {
+                    Task { projects = await Task.detached { T3Client.projects() }.value }
+                }
+                useWorktree = link?.usesWorktrees ?? true
+            }
+        }
+        .task(id: "\(selectedRuntime.rawValue)|\(effectiveWorkspaceRoot ?? "")") {
+            let rt = selectedRuntime
+            let root = effectiveWorkspaceRoot
+            skills = await Task.detached {
+                SkillCatalog.discover(for: rt, workspaceRoot: root)
+            }.value
+            highlighted = 0
+            refreshMatches()
+        }
+        .onChange(of: slash) { refreshMatches() }
+        .task(id: prompt) {
+            // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
+            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                suggestions = []
+                dismissedSuggestions = []
+                linkableRef = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            // The matching walks every card title, so it runs off the main thread on a snapshot.
+            let text = prompt
+            let order = store.sessionSearchOrder()
+            let cards = store.data.cards
+            let (found, ref) = await Task.detached(priority: .userInitiated) {
+                (AgentSearch.sessionSuggestions(prompt: text, cards: order),
+                 AgentSearch.unattachedLinearReference(in: text, cards: cards))
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestions = found
+            linkableRef = ref
+        }
+        .onDisappear {
+            // Images never sent are copies in Clawban's attachments folder.
+            if !started { images.forEach(MateAttachments.discard) }
+        }
+    }
+
+    private var sessionForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
                 SheetHeader(
@@ -212,79 +312,6 @@ struct QuickTaskSheet: View {
         }
         .padding(18)
         .frame(width: 560)
-        .background(Theme.column)
-        .task {
-            let board = store.board(boardID)
-            selectedRuntime = RuntimeRegistry.interactiveRuntime(for: board)
-            localRepos = LocalRepoDefaults.load()
-            if let r = board?.rex {
-                rexLink = r
-                useWorktree = r.usesWorktrees
-                rexCLI = r.models?.agent?.cli ?? CLIModelCatalog.defaultCLI(for: .card)
-                rexModel = r.models?.agent?.model ?? ""
-            } else {
-                rexCLI = CLIModelCatalog.defaultCLI(for: .card)
-                if let lastPath = board?.lastTaskProjectID, let match = localRepos.first(where: { $0.repoPath == lastPath }) {
-                    pickRexRepo(match)
-                } else if let first = localRepos.first {
-                    pickRexRepo(first)
-                }
-            }
-            if T3Client.isInstalled && board?.rex == nil {
-                projects = T3Client.projects()
-                if let board,
-                   let id = AppStore.quickTaskProjectID(board: board, projects: projects),
-                   let p = projects.first(where: { $0.id == id }) {
-                    pick(p)
-                }
-            }
-        }
-        .onChange(of: selectedRuntime) { _, rt in
-            if rt == .rex {
-                useWorktree = rexLink?.usesWorktrees ?? true
-            } else {
-                if projects.isEmpty && T3Client.isInstalled {
-                    projects = T3Client.projects()
-                }
-                useWorktree = link?.usesWorktrees ?? true
-            }
-        }
-        .task(id: "\(selectedRuntime.rawValue)|\(effectiveWorkspaceRoot ?? "")") {
-            let rt = selectedRuntime
-            let root = effectiveWorkspaceRoot
-            skills = await Task.detached {
-                SkillCatalog.discover(for: rt, workspaceRoot: root)
-            }.value
-            highlighted = 0
-            refreshMatches()
-        }
-        .onChange(of: slash) { refreshMatches() }
-        .task(id: prompt) {
-            // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
-            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                suggestions = []
-                dismissedSuggestions = []
-                linkableRef = nil
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            // The matching walks every card title, so it runs off the main thread on a snapshot.
-            let text = prompt
-            let order = store.sessionSearchOrder()
-            let cards = store.data.cards
-            let (found, ref) = await Task.detached(priority: .userInitiated) {
-                (AgentSearch.sessionSuggestions(prompt: text, cards: order),
-                 AgentSearch.unattachedLinearReference(in: text, cards: cards))
-            }.value
-            guard !Task.isCancelled else { return }
-            suggestions = found
-            linkableRef = ref
-        }
-        .onDisappear {
-            // Images never sent are copies in Clawban's attachments folder.
-            if !started { images.forEach(MateAttachments.discard) }
-        }
     }
 
     private static let composerMinHeight: CGFloat = 96

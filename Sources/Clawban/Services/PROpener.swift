@@ -66,6 +66,16 @@ enum PROpener {
         if let dest { NSWorkspace.shared.open(dest) }
     }
 
+    /// The PR's review page in Linear (`linear.review` redirects to it); nil when `url` isn't a GitHub PR.
+    static func linearURL(for url: String) -> URL? {
+        parse(url).flatMap { URL(string: "https://linear.review/\($0.owner)/\($0.repo)/pull/\($0.number)") }
+    }
+
+    /// Opens a PR in Linear, or its own page when it isn't a GitHub PR.
+    static func openInLinear(_ url: String) {
+        if let u = linearURL(for: url) ?? URL(string: url) { NSWorkspace.shared.open(u) }
+    }
+
     /// Always the GitHub page.
     static func openOnGitHub(_ url: String) {
         if let u = URL(string: url) { NSWorkspace.shared.open(u) }

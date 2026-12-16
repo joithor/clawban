@@ -51,9 +51,11 @@ The mate's thread is a T3 thread, so you can open it on any device T3 reaches ([
 
 - **Personal boards** stay on this Mac.
 - **Linear boards** mirror a team or project, both ways: create, edit, move, delete (archives in Linear). A full pass runs every 60 s and 1.5 s after a local edit. Cards with unpushed edits are never overwritten; otherwise the newer `updatedAt` wins. Card and column order stay local.
-- **Suggested mates**: the bottom of the sidebar lists active Linear projects you're a member or the lead of that have no board yet. Click one to make its board and start its mate; × hides it, and the header folds the list.
+- **Suggested mates**: pinned to the bottom of the sidebar, lists active Linear projects you're a member or the lead of that have no board yet. Click one to make its board and start its mate; × hides it, and the header folds the list.
+- **Completed boards** (right-click a board > Complete Board…) move to a Completed section at the bottom of the sidebar, folded until you open it. Reopening puts a board back where it was.
+- **Edit on the board**: hover a card for its status menu and a pencil that edits the title in place (Return saves, Esc cancels). Column headers and the sidebar's boards have the same pencil for their names. Card edits sync to Linear; board names are Clawban's own, and a Linear board's column names come from Linear.
 - **Local-only cards** on a Linear board (Create Linear ticket off) never sync.
-- **New T3 Session** (⌘N): a chat-style composer. `/` lists the project's Claude skills. **Import T3 Session** (⇧⌘T) adds a thread you started in T3 as a hands-off card.
+- **New T3 Session** (⌘N): a chat-style composer. `/` lists the project's Claude skills. Switch to **Board** at the top to make a new board instead. **Import T3 Session** (⇧⌘T) adds a thread you started in T3 as a hands-off card.
 - **Hands-off cards**: the mate and minion stay out of them. You get macOS notifications instead.
 - **Pull requests**: every agent PR with review state, checks, merge queue and line counts. Optional auto-labels per board.
 - **Find** (⌘K) any agent by title, Linear id, board or PR. **Menu bar**: quick-add a card, see who's running or waiting.
@@ -61,7 +63,7 @@ The mate's thread is a T3 thread, so you can open it on any device T3 reaches ([
 
 | Shortcut | |
 |---|---|
-| ⌘N / ⌥⌘N / ⇧⌘N | New T3 session / card / board |
+| ⌘N / ⌥⌘N / ⇧⌘N | New T3 session or board / card / board |
 | ⇧⌘I / ⇧⌘T | Import Linear issue / T3 session |
 | ⌥⌘M | Mate panel |
 | ⌘K | Find an agent |

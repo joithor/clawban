@@ -125,7 +125,7 @@ final class AgentMonitor {
     @ObservationIgnored private var lastDigestCheck: Date?
     /// When each board's mate last got (or was sent and failed to get) an inbox digest.
     @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
-    nonisolated static let digestCheckInterval: TimeInterval = 60
+    nonisolated static let digestCheckInterval: TimeInterval = 15
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let mateTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
@@ -428,7 +428,7 @@ final class AgentMonitor {
     }
 
     /// Replaced in tests.
-    @ObservationIgnored var isGitRepo: (String) -> Bool = Git.isRepo
+    @ObservationIgnored var isGitRepo: @Sendable (String) -> Bool = { Git.isRepo($0) }
 
     /// Refused (returns why) while the card's agent is live or already starting; nil once started or on other errors
     /// (see `lastError`).
@@ -498,7 +498,10 @@ final class AgentMonitor {
         let follows = card.titleFollowsThread == true
         let generate = follows && canRetitle()
         let base = follows ? card.title : (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
-        let worktree = Self.usesWorktree(requested: useWorktree, link: t3, isRepo: isGitRepo)
+        // git runs off the main thread (it's a process; a slow or hung one would freeze the app).
+        let isGitRepo = isGitRepo
+        let isRepo = await Task.detached { isGitRepo(t3.workspaceRoot) }.value
+        let worktree = Self.usesWorktree(requested: useWorktree, link: t3, isRepo: { _ in isRepo })
         let request = StartRequest(
             projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
@@ -899,6 +902,7 @@ final class AgentMonitor {
     }
 
     func pollOnce() async {
+        HangWatchdog.mark("AgentMonitor.pollOnce")
         syncRexEventStreamState()
         let allWithAgents = store.cardsWithAgents
         let t3Cards = allWithAgents.filter { $0.agent?.effectiveRuntime == .t3 }
@@ -1180,6 +1184,7 @@ final class AgentMonitor {
 
     private func performRefresh(cardID: UUID, expectedGeneration: UInt64) async {
         guard let card = store.card(cardID), let old = card.agent else { return }
+        HangWatchdog.mark("AgentMonitor.refresh(card)")
         lastRefreshAt[cardID] = now()
 
         if old.effectiveRuntime == .rex {
@@ -1622,12 +1627,13 @@ final class AgentMonitor {
     /// tell the user when it turns green and ready for review, and the mate when it does or when its checks start failing.
     /// Hands-off cards keep the mate out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
+        HangWatchdog.mark("AgentMonitor.prDetailsChanged")
         prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
         reportPRChanges(old: old, new: new)
         syncRexPRState(from: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
-              let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
+              let card = store.cardWithPR(new.url),
               let agent = card.agent else { return }
         let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
         let event: MateEvent
@@ -1676,7 +1682,7 @@ final class AgentMonitor {
     private func reportPRChanges(old: PRDetails?, new: PRDetails) {
         let set = PRChange.between(old: old, new: new)
         guard set.merged || !set.changes.isEmpty,
-              let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
+              let card = store.cardWithPR(new.url),
               let agent = card.agent,
               let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
               !isWatched(new.url, by: mate) else { return }
@@ -1725,7 +1731,7 @@ final class AgentMonitor {
         guard !readySince.isEmpty else { return }
         let at = now()
         for (url, since) in readySince where at.timeIntervalSince(since) >= readySettle {
-            guard let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == url } == true }),
+            guard let card = store.cardWithPR(url),
                   let agent = card.agent else { readySince[url] = nil; continue }
             guard !agent.isWorking else { continue }
             readySince[url] = nil

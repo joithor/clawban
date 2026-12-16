@@ -90,7 +90,7 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                BoardStatsBar(board: board, openPRs: { prPanelOpen = true })
+                BoardStatsBar(board: board)
                 banners
             }
         }
@@ -112,55 +112,18 @@ struct BoardView: View {
         }
         .searchable(text: searchBinding, placement: .toolbar, prompt: "Filter")
         .toolbar {
-            ToolbarItemGroup {
-                ToolbarGuideButton(board: board, hasPRButton: showsPRButton)
-                Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
-                    .help("Show Done: show or hide the Done column")
-                if let url = linearURL {
-                    Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
-                        .help("Open in Linear")
-                }
-                if board.isLinear {
-                    Button { Task { await linear.sync(boardID: board.id) } } label: {
-                        Label {
-                            Text("Sync")
-                        } icon: {
-                            if linear.isSyncing {
-                                Spinner(color: Theme.textDim, size: 12)
-                            } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                            }
-                        }
-                    }
-                    .disabled(!linear.isConfigured || linear.isSyncing)
-                    .help("Sync with Linear (⌘R)")
-                }
-                if board.dueToday != nil {
-                    Button { resyncOpen = true } label: { Label("Resync", systemImage: "arrow.triangle.2.circlepath") }
-                        .help("Check Linear for tickets due that day that aren't on this board, including ones you deleted")
-                }
-                if showsPRButton {
-                    BoardPRButton(board: board, isPresented: $prPanelOpen)
-                }
-                BoardCanvasButton(board: board) { canvasSheetOpen = true }
-                let sessionRuntime = RuntimeRegistry.interactiveRuntime(for: board)
-                Button { quickTaskOpen = true } label: {
-                    Label(sessionRuntime == .rex ? (board.rex != nil ? "New Rex Session" : "New Agent Session") : "New T3 Session",
-                          systemImage: "bolt.fill")
-                }
-                .help(sessionRuntime == .rex
-                      ? "New Rex Session: start a coding agent in Rex on its own card (⌘N)"
-                      : "New T3 Session: start a coding agent on its own card (⌘N)")
-                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
-                    Label("Mate", systemImage: board.mate == nil ? "sailboat" : "sailboat.fill")
-                }
-                .help("Mate: chat with the agent that runs this board (⌥⌘M)")
-                .keyboardShortcut("m", modifiers: [.command, .option])
+            // Left to right: everything about the board itself, its PRs, the main action, then the side panel.
+            ToolbarItem { boardMenu }
+            if showsPRButton {
+                ToolbarItem { BoardPRButton(board: board, isPresented: $prPanelOpen) }
             }
-            // Next to the board's name: the settings belong to the board, not to the actions on the right.
-            ToolbarItem(placement: .navigation) {
-                Button { editingBoard = board } label: { Label("Board Settings", systemImage: "slider.horizontal.3") }
-                    .help("Board Settings: name, repo, columns and agent options (⇧⌘,)")
+            ToolbarItem { newMenu }
+            ToolbarItem {
+                Toggle(isOn: Binding(get: { store.matePanelOpen }, set: { v in withAnimation(Theme.springy) { store.matePanelOpen = v } })) {
+                    MateToolbarLabel(board: board)
+                }
+                .help("Mate: show or hide the chat with the agent that runs this board (⌥⌘M)")
+                .keyboardShortcut("m", modifiers: [.command, .option])
             }
         }
         // These handlers exist once, so they only ever act on the selected board.
@@ -209,6 +172,56 @@ struct BoardView: View {
             switchThreadTarget = PRLabelsTarget(cardID: id)
         }
         .sheet(item: $switchThreadTarget) { target in ThreadSwitchSheet(cardID: target.cardID) }
+    }
+
+    /// "⋯": what you do to the board as a whole, and rarely.
+    private var boardMenu: some View {
+        Menu {
+            Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Text("Show Done Column") }
+            Divider()
+            if board.isLinear {
+                Button { Task { await linear.sync(boardID: board.id) } } label: {
+                    Label(linear.isSyncing ? "Syncing with Linear…" : "Sync with Linear", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(!linear.isConfigured || linear.isSyncing)
+            }
+            if let url = linearURL {
+                Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
+            }
+            if board.dueToday != nil {
+                Button { resyncOpen = true } label: { Label("Check Linear for Missing Tickets…", systemImage: "arrow.triangle.2.circlepath") }
+            }
+            BoardCanvasMenu(board: board) { canvasSheetOpen = true }
+            Divider()
+            Button { editingBoard = board } label: { Label("Board Settings…", systemImage: "slider.horizontal.3") }
+        } label: {
+            Label("Board Options", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Board options: Done column, Linear, canvases and settings")
+    }
+
+    /// The main action: a click starts a session, the arrow has the other ways to add a card.
+    private var newMenu: some View {
+        let isRexBoard = RuntimeRegistry.interactiveRuntime(for: board) == .rex
+        let showMixedImport = isRexBoard && T3Client.isInstalled && !board.hasAgentWorkspace
+        return Menu {
+            Button(isRexBoard ? "New Rex Session…" : "New T3 Session…") { quickTaskOpen = true }
+            Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
+            Divider()
+            Button(isRexBoard ? "Import Rex Session…" : "Import T3 Session…") { t3ImportTarget = ColumnTarget(columnID: nil) }
+            if showMixedImport {
+                Button("Import T3 Session…") { forceT3ImportTarget = ColumnTarget(columnID: nil) }
+            }
+            Button("Import Linear Issue…") { importTarget = ColumnTarget(columnID: nil) }
+        } label: {
+            Label("New Session", systemImage: "plus").labelStyle(.titleAndIcon)
+        } primaryAction: {
+            quickTaskOpen = true
+        }
+        .help(isRexBoard
+              ? "New Rex Session: start a coding agent in Rex on its own card, or make a new board (⌘N)"
+              : "New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
     }
 
     /// The pull request button shows once the board can have agent PRs.
@@ -352,8 +365,6 @@ struct BoardStatsBar: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(ThemeStore.self) private var themes
     var board: Board
-    /// Opens the board's PR panel.
-    var openPRs: () -> Void = {}
 
     var body: some View {
         let summary = store.summary(for: board.id)
@@ -385,7 +396,6 @@ struct BoardStatsBar: View {
             }
             Text("\(open) open").foregroundStyle(Theme.textDim)
                 .contentTransition(.numericText())
-            PRStatsItem(board: board, onOpen: openPRs)
 
             if let l = board.linear {
                 Divider().frame(height: 14)
@@ -398,7 +408,6 @@ struct BoardStatsBar: View {
                         Text("Sync failed").foregroundStyle(Theme.amber)
                             .help(l.lastSyncError ?? "")
                     } else {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green.opacity(0.8))
                         if let at = l.lastSyncedAt {
                             TimelineView(.periodic(from: .now, by: 15)) { _ in
                                 Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
@@ -417,7 +426,7 @@ struct BoardStatsBar: View {
                     Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.textDim)
                     Text(t.projectTitle).foregroundStyle(Theme.text)
                     Chip(text: t.baseBranch, mono: true, symbol: "arrow.triangle.branch")
-                    if t.autoMoveCards { Chip(text: "auto-move", tint: Theme.green) }
+                    if t.autoMoveCards { Chip(text: "auto-move") }
                 }
             } else if let r = board.rex {
                 Divider().frame(height: 14)
@@ -431,14 +440,6 @@ struct BoardStatsBar: View {
             if !board.linkedCanvases.isEmpty {
                 Divider().frame(height: 14)
                 BoardCanvasChips(board: board)
-            }
-            if board.mate != nil {
-                Divider().frame(height: 14)
-                Button { withAnimation(Theme.springy) { store.matePanelOpen.toggle() } } label: {
-                    MateStatusLabel(board: board)
-                }
-                .buttonStyle(.plain)
-                .help("Open the mate chat")
             }
         }
         // Every item keeps its natural width on one line; when the window is too narrow the
@@ -461,6 +462,7 @@ struct BoardStatsBar: View {
         }
         .animation(Theme.springy, value: running)
         .animation(Theme.springy, value: waiting.count)
+        .modifier(MateStatusPolling(threadID: board.mate?.threadID))
     }
 }
 
@@ -486,6 +488,8 @@ struct ColumnView: View {
 
     @State private var adding = false
     @State private var newTitle = ""
+    /// Non-nil while the column's name is edited: the store to save to (see `CardTitle.editing`).
+    @State private var renaming: AppStore?
     @FocusState private var fieldFocused: Bool
 
     private var accent: Color { Theme.accent(for: column) }
@@ -551,11 +555,24 @@ struct ColumnView: View {
     private var header: some View {
         HStack(spacing: 7) {
             Circle().fill(accent).frame(width: 7, height: 7)
-            Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            if let target = renaming {
+                InlineNameField(placeholder: "Column name", name: column.name) { name in
+                    renaming = nil
+                    if let name { target.renameColumn(column.id, boardID: board.id, to: name) }
+                }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                .padding(.vertical, -3)  // Same header height as the plain name.
+            } else {
+                Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            }
             Text("\(cardIDs.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
+            // A Linear board's columns are the team's workflow states: their names come from Linear.
+            if !board.isLinear, renaming == nil {
+                HoverPencil(help: "Rename column") { renaming = store }
+            }
             let isRexBoard = RuntimeRegistry.interactiveRuntime(for: board) == .rex
             let showMixedImport = isRexBoard && T3Client.isInstalled && !board.hasAgentWorkspace
             HeaderIconButton(symbol: "plus",
@@ -579,7 +596,7 @@ struct ColumnView: View {
         .padding(.horizontal, 12)
         .padding(.top, 13)
         .padding(.bottom, 10)
-        .contentShape(Rectangle())
+        .modifier(HoverScope())
         .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
         .gesture(columnDrag)
         .contextMenu { columnMenu }
@@ -589,6 +606,7 @@ struct ColumnView: View {
     private var columnDrag: some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
             .onChanged { value in
+                guard renaming == nil else { return }  // Dragging inside the name field selects text.
                 drag.columnDragChanged(column.id, shown: shownColumnIDs, start: value.startLocation, location: value.location)
             }
             .onEnded { _ in
@@ -716,7 +734,7 @@ struct CardRowView: View {
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
                                         removal: .scale(scale: 0.94).combined(with: .opacity)))
-                .onTapGesture { store.selectedCardID = cardID }
+                .onTapGesture { if store.editingTitleCardID != cardID { store.selectedCardID = cardID } }
                 // The card's details open as a popover on the card itself; Esc or a click elsewhere closes it.
                 .popover(isPresented: floating ? .constant(false) : Binding(
                     get: { store.selectedCardID == cardID },
@@ -727,6 +745,8 @@ struct CardRowView: View {
                 .gesture(
                     DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
                         .onChanged { value in
+                            // Dragging inside the title field selects text.
+                            guard store.editingTitleCardID != cardID else { return }
                             if !drag.isDragging, let card = store.card(cardID) {
                                 drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
                             }
@@ -899,20 +919,9 @@ struct CardView: View, Equatable {
 
     private var titleRow: some View {
         HStack(alignment: .top, spacing: 6) {
-            Group {
-                if let l = card.linearIssue {
-                    Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
-                } else {
-                    Text(card.title)
-                }
-            }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(isDone ? Theme.textDim : Theme.text)
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            CardTitle(card: card, board: board, isDone: isDone)
             if card.isHandsOff {
-                Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
+                Chip(text: "You", symbol: "hand.raised")
                     .help("Hands-off: you handle this card; the mate leaves it alone")
             }
             if card.agent != nil && !card.movesWithAgent && autoMove {
@@ -1095,6 +1104,7 @@ private struct CardChrome: ViewModifier {
     func body(content: Content) -> some View {
         let lift = hovering && !floating
         content
+            .environment(\.rowHovered, lift)
             .background {
                 RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
                     .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
@@ -1370,6 +1380,6 @@ struct ReviewButton: View {
     var pullRequests: [PullRequestRef]
 
     var body: some View {
-        PRReviewButton(pullRequests: pullRequests, style: .card)
+        PRReviewButton(pullRequests: pullRequests)
     }
 }

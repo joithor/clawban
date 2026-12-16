@@ -545,7 +545,7 @@ final class PullRequestCache {
         cards.flatMap { c in (c.agent?.pullRequests ?? []).map { PRItem(cardID: c.id, ref: $0, details: details($0.url)) } }
     }
 
-    /// The same, from a board summary's PR refs (what the toolbar button and stats bar read).
+    /// The same, from a board summary's PR refs (what the toolbar button reads).
     func items(for refs: [BoardSummary.PRRef]) -> [PRItem] {
         refs.map { PRItem(cardID: $0.cardID, ref: $0.ref, details: details($0.ref.url)) }
     }
@@ -642,6 +642,7 @@ final class PullRequestCache {
         requestCount += 1
         let out = await runner(gh, ["api", "graphql", "-f", "query=\(batch.query)"])
         let now = clock()
+        HangWatchdog.mark("PullRequestCache.fetch (apply)")
         let result = PRQuery.parse(Data(out.stdout.utf8), batch: batch)
         if let rl = result?.rateLimit, let until = PRPolling.pause(after: rl, now: now) {
             pause(until: until, reason: "\(rl.remaining) GraphQL points left")
