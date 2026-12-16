@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 15
+    static let currentVersion = 16
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -62,6 +62,12 @@ enum MateUpdates {
               text: "**Don't double up with the mate.** " + MateSession.minionSkipsWhatMateHandles),
         // Big jobs run as missions: plan with the user first, then build.
         Entry(version: 15, applies: { _, role in role != .minion }, text: MateSession.missions),
+        // Agents' questions to the user go to the mate, which asks them in its chat and passes the answer on.
+        Entry(version: 16, applies: { _, role in role != .minion }, text: MateSession.relayAgentQuestions
+              + " This replaces the old rule of sending the user to T3 to answer."),
+        Entry(version: 16, applies: { _, role in role == .minion },
+              text: "**Agents' questions go to the mate.** When a card's agent asks the user something, Clawban now sends "
+                  + "it to the mate, who asks the user and passes their answer on. Don't file it in the Inbox."),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.

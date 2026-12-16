@@ -999,6 +999,10 @@ final class AgentMonitor {
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
+            } else if case .needsInput = event, let talker = store.board(card.boardID)?.mate?.threadID, talker != mate {
+                // The agent's question goes to the thread that talks with the user (the mate, not the minion): it
+                // asks the user and passes their answer on.
+                mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
             } else {
                 lines.append(MateNotifications.line(for: card, event))
             }

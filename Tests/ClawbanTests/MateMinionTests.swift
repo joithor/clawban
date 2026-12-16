@@ -140,6 +140,22 @@ final class MateMinionTests: XCTestCase {
         XCTAssertTrue(MateNotifications.minionReminder.contains("never your built-in question tool"))
     }
 
+    func testMatesAskTheUserAnAgentsQuestionAndTheMinionLeavesItToThem() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        let solo = MateSession.prompt(for: board)
+        XCTAssertTrue(solo.contains(MateSession.relayAgentQuestions))
+        XCTAssertTrue(solo.contains("`clawban_answer_agent` {card, answers}"))
+        XCTAssertFalse(solo.contains("the user answers it themselves in T3"))
+        board.minion = MateLink(threadID: "minion-1")
+        let mate = MateSession.prompt(for: board)
+        XCTAssertTrue(mate.contains(MateSession.relayAgentQuestions))
+        XCTAssertTrue(mate.contains("The one `[Clawban]` event you do get"))
+        let minion = MateSession.prompt(for: board, role: .minion)
+        XCTAssertFalse(minion.contains(MateSession.relayAgentQuestions))
+        XCTAssertTrue(minion.contains("Clawban sends it to the mate"))
+        XCTAssertFalse(minion.contains("the user answers it in T3 themselves"))
+    }
+
     func testOlderBoardsDecodeWithoutAMinion() throws {
         let board = Board(name: "B", columns: Board.personalColumns())
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])

@@ -37,7 +37,8 @@ enum MateSession {
         - `clawban_import_t3_thread` {thread, board?, column?}: add a T3 thread the user started (id or link) as a hands-off card.
         - `clawban_start_agent` {card, instructions?}: start a T3 agent on a card in its own worktree.
         - `clawban_send_to_agent` {card, message}: message the agent working on a card (give feedback, steer it). Never to answer its questions to the user.
-        - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.
+        - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent, and the questions it asked the user.
+        - `clawban_answer_agent` {card, answers}: pass on the user's answer to a question a card's agent asked them.
         Anywhere a `card` is asked for, a GitHub PR URL (`https://github.com/o/r/pull/12`, or `o/r#12`) or branch URL finds the card whose agent opened it.
         - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
         - `clawban_settle_thread` {card, settled?}: settle a finished card's T3 thread (files it away as done in T3); settled: false unsettles.
@@ -106,7 +107,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
-        if role != .minion { p += "\n\n" + missions }
+        if role != .minion { p += "\n\n" + missions + "\n\n" + relayAgentQuestions }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -122,22 +123,23 @@ enum MateSession {
             4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
             PR merged, finishes, fails, or when a PR's checks turn green or start failing. Respond to each: read the agent \
             with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
-            agent's question to the user.** When an agent needs input, the user answers it in T3 themselves: note it on \
-            the canvas and move on. `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
+            agent's question to the user.** When an agent asks the user something, Clawban sends it to the mate, who \
+            asks the user and passes their answer on: don't file it in the Inbox; note it on the canvas and move on. `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
             Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
             **Subtasks.** \(subtasksGuidance)
             """
         case .mateWithMinion:
             return """
             3. **You and your minion.** You talk with the user; the minion runs the board. It gets every `[Clawban]` \
-            event (agents needing input, PRs opened, merged, green or failing, agents finishing or failing), plans and \
+            event (PRs opened, merged, green or failing, agents finishing or failing), plans and \
             starts work, steers agents and keeps the canvas current. You don't get those events, so the user's chat with \
             you stays free of board noise. Pass the user's requests, priorities and answers to the minion with \
             `clawban_tell_minion` rather than driving cards and agents yourself, unless the user asks you to do \
             something directly. \(mateInbox) Clawban itself notifies the user when an agent needs their input and \
             when a PR is green and ready for review, so don't repeat those. **Ask when you're not sure** what the user \
             wants rather than guessing. For status questions, call `clawban_board_status` and read the canvas instead \
-            of asking the minion. \(askWithOptions)
+            of asking the minion. \(askWithOptions) The one `[Clawban]` event you do get is a card's agent asking the \
+            user a question: you ask it, as below.
             4. Your job with the user: understand what they want, turn it into direction for the minion, keep them \
             up to date through the canvas, and help them decide the Inbox items they bring you. Your replies stay short.
             """
@@ -308,6 +310,19 @@ enum MateSession {
     """
 
     /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v15.
+    /// The mate puts an agent's question to the user in its own chat and passes the answer on. `MateUpdates` v16.
+    static let relayAgentQuestions = """
+        **Agents' questions go through you.** When a card's agent asks the user something, Clawban messages you. Read \
+        it with `clawban_read_agent` (`pending_questions` has each question's id, text and options), then ask the user \
+        the same questions with your built-in question tool: the agent's wording and options, nothing added, nothing \
+        picked for them (up to 4 per ask; more go in a second ask). Add a line of context in chat only if the question \
+        needs it. When they answer, pass on exactly what they picked or typed with `clawban_answer_agent` {card, \
+        answers: {question id: answer}}. Never answer it yourself, and don't send them to T3 or the agent's thread to \
+        answer. Approvals (a command or change to allow) and secrets are theirs alone: tell them to use the card's \
+        Answer button in Clawban. Clawban already notified them, so skip `clawban_notify_user`. If an Inbox item is \
+        about the same question, hold it while you ask and resolve it once you've passed their answer on.
+        """
+
     static let missions = """
     **Missions for big jobs.** When a job is too big to hold in your head (many cards, many decisions, days of work), \
     propose a mission with `clawban_start_mission` {goal}. Don't use one for a small job, and never propose a mission \
@@ -406,11 +421,10 @@ enum MateSession {
         unseen, so notify. Skip routine progress.
         4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
         PR merged, finishes, fails, or when a PR's checks turn green or start failing. Respond to each: read the agent \
-        with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
-        agent's question to the user.** When an agent needs input, the user answers it themselves in T3: tell them it \
-        is waiting (with the card link) and stop. `clawban_send_to_agent` refuses while an agent waits on the user. \
-        Once they answer, Clawban messages you what they said: note it, update the board and canvas if it changes \
-        anything, and don't repeat it to the agent. \(outsideSignals)
+        with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. When an agent \
+        asks the user something, you ask them (see **Agents' questions go through you**). `clawban_send_to_agent` \
+        refuses while an agent waits on the user. Once they've answered, Clawban messages you what they said: note it, \
+        update the board and canvas if it changes anything, and don't repeat it to the agent. \(outsideSignals)
         **Subtasks.** \(subtasksGuidance)
         """
 

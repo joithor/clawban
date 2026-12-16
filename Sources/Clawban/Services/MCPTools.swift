@@ -48,6 +48,15 @@ final class ToolRouter {
     var t3Conversation: (_ threadID: String, _ messages: Int) async throws -> (snapshot: T3ThreadSnapshot, messages: [T3Message]) = {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
+    /// The requests (questions, approvals, secrets) an agent's thread waits on; nil when T3's database can't be read.
+    var t3Requests: (_ threadID: String) async -> [T3PendingRequest]? = { id in
+        if ClawbanApp.isDemo { return DemoRequests.requests(threadID: id) }
+        return await Task.detached { T3WaitingRequests.requests(threadID: id) }.value
+    }
+    /// Answers a question an agent's thread waits on (`answers` keyed by question id), as the card's Answer form does.
+    var t3Answer: (_ threadID: String, _ requestID: String, _ answers: [String: Any]) async throws -> Void = {
+        try await T3RequestResponder.current.answer($0, $1, $2)
+    }
     var opener: (DeepLink) -> Bool
     /// Builds the board of tickets due today; nil in tests that don't need it.
     var dueToday: DueTodayAutomation?
@@ -121,6 +130,7 @@ final class ToolRouter {
             case "clawban_unlink_canvas": return try unlinkCanvas(arguments, context: context)
             case "clawban_send_to_agent": return try await sendToAgent(arguments)
             case "clawban_read_agent": return try await readAgent(arguments)
+            case "clawban_answer_agent": return try await answerAgent(arguments, context: context)
             case "clawban_detach_agent": return try detachAgent(arguments)
             case "clawban_settle_thread": return try await settleThread(arguments)
             case "clawban_canvas_publish": return try await canvasPublish(arguments, context: context)
@@ -321,8 +331,9 @@ final class ToolRouter {
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
                  + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
-                 + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (steer a card's "
-                 + "agent; never answer its questions to the user), clawban_settle_thread and clawban_detach_agent.",
+                 + "with clawban_read_agent (an agent's status, PRs, recent messages and questions to the user), "
+                 + "clawban_send_to_agent (steer a card's agent), clawban_answer_agent (pass on the user's answer to an "
+                 + "agent's question), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_show_board",
                  "Draw the board as a page the user can see in this thread from any device with T3 Code (their phone, another "
@@ -334,8 +345,8 @@ final class ToolRouter {
                  "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
                  + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
                  + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
-                 + "clawban_send_to_agent (never to answer an agent's question to the user) and read more with "
-                 + "clawban_read_agent.",
+                 + "clawban_send_to_agent (never to answer an agent's question to the user: ask the user, then "
+                 + "clawban_answer_agent) and read more with clawban_read_agent.",
                  ["board": boardArg, "thread_id": str("T3 thread id. Omit to use the calling thread."),
                   "clear": ["type": "boolean", "description": "Remove the board's mate instead."]],
                  required: ["board"]),
@@ -626,9 +637,9 @@ final class ToolRouter {
                  "Unlink a canvas from a board. The canvas itself is left alone.",
                  ["board": boardArg, "canvas": str("Canvas link or id.")], required: ["canvas"]),
             tool("clawban_send_to_agent",
-                 "Send a message to the T3 agent working on a card: give feedback or ask for changes. Never answers the "
-                 + "agent's questions to the user: refused while the agent is waiting for the user's answer (the user "
-                 + "answers in T3 themselves). Errors if the card has no agent. Refused on hands-off cards.",
+                 "Send a message to the T3 agent working on a card: give feedback or ask for changes. Refused while the "
+                 + "agent waits on the user's answer to its question: ask the user, then pass their answer on with "
+                 + "clawban_answer_agent. Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread."),
                   "deliver": enumStr(["queue", "now"], "queue (default): the message waits for the agent's current turn "
@@ -639,11 +650,28 @@ final class ToolRouter {
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
-                 + "(role and text, each cut to about 2,000 characters). Refused on hands-off cards.",
+                 + "(role and text, each cut to about 2,000 characters). When it asked the user something, "
+                 + "`pending_questions` has each question's id, text and options (answer with clawban_answer_agent once "
+                 + "the user has), and `other_requests` lists approvals and secrets it waits on (the user answers those "
+                 + "with the card's Answer button in Clawban). Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "messages": ["type": "integer", "minimum": 1, "maximum": 50,
                                "description": "How many recent messages to return. Default 10, at most 50."]],
                  required: ["card"]),
+            tool("clawban_answer_agent",
+                 "Pass the user's answer to a question a card's agent asked them (`pending_questions` in "
+                 + "clawban_read_agent). Only ever the user's own answer: put the agent's questions and options to them "
+                 + "with your question tool first, then send exactly what they picked or typed. Never pick an answer "
+                 + "yourself. Approvals and secrets can't be answered here; the user answers those with the card's Answer "
+                 + "button in Clawban. Refused for the minion and on hands-off cards.",
+                 ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
+                  "answers": ["type": "object",
+                              "description": "Question id (from pending_questions) to the user's answer: an option's label "
+                                  + "or their own words, or a list of labels for a multi-select question. Every question "
+                                  + "of the request needs an answer.",
+                              "additionalProperties": ["anyOf": [["type": "string"],
+                                                                 ["type": "array", "items": ["type": "string"]]]]]],
+                 required: ["card", "answers"]),
             tool("clawban_detach_agent",
                  "Stop tracking a card's T3 agent in Clawban. The thread itself keeps going in T3 Code (Clawban can't "
                  + "stop threads); a new agent can then be started on the card. Refused on hands-off cards.",
@@ -1990,10 +2018,10 @@ final class ToolRouter {
             waitingOnUser = waitingOnUser || snap.status == .waiting || snap.pendingRequestCount > 0
         }
         if waitingOnUser {
-            throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question. Don't answer "
-                            + "or steer it: the user answers in T3 themselves, and Clawban tells you what they said once they "
-                            + "have. Tell the user it is waiting for them (clawban_read_agent shows the question). "
-                            + DeepLink.card(card.id).markdown)
+            throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question, so it can't "
+                            + "take messages now. Read the question with clawban_read_agent, ask the user it with your "
+                            + "question tool (same questions and options), then pass on exactly what they answer with "
+                            + "clawban_answer_agent. Never answer it yourself. " + DeepLink.card(card.id).markdown)
         }
         var how = ""
         if (args["deliver"] as? String) == "now" {
@@ -2620,8 +2648,98 @@ final class ToolRouter {
         ]
         if let branch = snap.branch ?? agent.branch { data["branch"] = branch }
         if let link = snap.link ?? agent.link { data["t3_link"] = link }
+        let requests = await t3Requests(agent.threadID) ?? []
+        data.merge(Self.requestInfo(requests)) { _, new in new }
+        var asks = ""
+        if requests.contains(where: { if case .question = $0.form { return true }; return false }) {
+            asks = " It asked the user a question (pending_questions): ask them it with your question tool, then pass on "
+                + "their answer with clawban_answer_agent."
+        }
         return result("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : ""), "
-                      + "\(messages.count) message(s). \(DeepLink.card(card.id).markdown)", data)
+                      + "\(messages.count) message(s).\(asks) \(DeepLink.card(card.id).markdown)", data)
+    }
+
+    /// `pending_questions` (each question of every open question request) and `other_requests` (approvals, secrets,
+    /// links) for `clawban_read_agent`.
+    static func requestInfo(_ requests: [T3PendingRequest]) -> [String: Any] {
+        var d: [String: Any] = [:]
+        let questions = requests.flatMap { r -> [UserQuestions.Question] in
+            if case .question(let q) = r.form { return q.questions }
+            return []
+        }
+        if !questions.isEmpty {
+            d["pending_questions"] = questions.map { q -> [String: Any] in
+                ["id": q.id, "question": q.text, "multi_select": q.multiSelect,
+                 "options": q.options.map { o -> [String: Any] in
+                     o.detail.map { ["label": o.label, "description": $0] } ?? ["label": o.label]
+                 }]
+            }
+        }
+        let others = requests.filter { if case .question = $0.form { return false }; return true }
+        if !others.isEmpty {
+            d["other_requests"] = others.map { ["kind": $0.kind.rawValue, "title": $0.title] }
+        }
+        return d
+    }
+
+    private func answerAgent(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let (card, agent) = try agentCard(args, tool: "clawban_answer_agent")
+        if let caller = context.t3ThreadID, store.board(card.boardID)?.minion?.threadID == caller {
+            throw ToolError("The minion doesn't answer agents' questions to the user: the mate asks the user and passes "
+                            + "their answer on.")
+        }
+        guard let given = args["answers"] as? [String: Any], !given.isEmpty else {
+            throw ToolError("Missing `answers`: question id (from clawban_read_agent's pending_questions) to the user's answer.")
+        }
+        guard let requests = await t3Requests(agent.threadID) else {
+            throw ToolError("Couldn't read the agent's questions from T3. Is T3 Code running?")
+        }
+        let link = DeepLink.card(card.id).markdown
+        let asked = requests.compactMap { r -> UserQuestions? in
+            if case .question(let q) = r.form { return q }
+            return nil
+        }
+        guard !asked.isEmpty else {
+            if let other = requests.first {
+                throw ToolError("The agent on \"\(card.title)\" waits on \(other.kind.headline.lowercased()) (\(other.title)), "
+                                + "not a question. Only the user can answer that, with the card's Answer button in Clawban. \(link)")
+            }
+            throw ToolError("The agent on \"\(card.title)\" isn't waiting on a question (it may have been answered already). \(link)")
+        }
+        let ids = Set(given.keys)
+        guard let request = asked.first(where: { ids.isSubset(of: Set($0.questions.map(\.id))) }) else {
+            let known = asked.flatMap { $0.questions.map(\.id) }.joined(separator: ", ")
+            throw ToolError("Unknown question id(s) \(ids.subtracting(asked.flatMap { $0.questions.map(\.id) }).sorted().joined(separator: ", ")). "
+                            + "The agent's questions: \(known). Use the ids from clawban_read_agent's pending_questions.")
+        }
+        var answers: [String: Any] = [:]
+        for q in request.questions {
+            let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let values: [String]
+            if let s = given[q.id] as? String {
+                values = trim(s).isEmpty ? [] : [trim(s)]
+            } else if let list = given[q.id] as? [Any] {
+                values = list.compactMap { ($0 as? String).map(trim) }.filter { !$0.isEmpty }
+            } else {
+                values = []
+            }
+            guard !values.isEmpty else {
+                throw ToolError("No answer for \(q.id) (\"\(q.text)\"). Ask the user every question of the request, then "
+                                + "send all their answers together.")
+            }
+            answers[q.id] = q.multiSelect ? values : values.joined(separator: ", ")
+        }
+        do {
+            try await t3Answer(agent.threadID, request.requestID, answers)
+        } catch {
+            throw ToolError("Couldn't send the answer to T3: \(error.localizedDescription). Is T3 Code running?")
+        }
+        let summary = request.questions.map { q -> String in
+            let a = answers[q.id].map { ($0 as? [String])?.joined(separator: ", ") ?? "\($0)" } ?? ""
+            return "\(q.text) → \(a)"
+        }.joined(separator: "; ")
+        return result("Sent the user's answer to the agent on \"\(card.title)\": \(summary). It carries on from here. \(link)",
+                      ["card": card.id.uuidString, "request_id": request.requestID, "answers": answers])
     }
 
     private func detachAgent(_ args: [String: Any]) throws -> ToolResult {
