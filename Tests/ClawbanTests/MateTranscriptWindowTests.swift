@@ -156,12 +156,16 @@ final class MateTranscriptLayoutTests: XCTestCase {
         (s.documentView?.frame.height ?? 0) - s.contentView.bounds.maxY
     }
 
-    /// Moves the clip view. Synthetic wheel events don't work: SwiftUI's scroll view ignores them whether they go to the
-    /// scroll view or through the window. A clip-view move is seen by `onScrollGeometryChange` (so the transcript
-    /// unpins), but SwiftUI doesn't record it as its own scroll position and puts it back on the next content change.
+    /// Moves the clip view inside a live scroll, as a trackpad does. The live-scroll notifications matter: without
+    /// them SwiftUI can put its own offset back on the next content change. Synthetic wheel events don't work, since
+    /// they're dropped when the window isn't visible (a locked Mac).
     private func scroll(_ s: NSScrollView, to y: CGFloat) {
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: s)
         s.contentView.scroll(to: NSPoint(x: 0, y: y))
         s.reflectScrolledClipView(s.contentView)
+        center.post(name: NSScrollView.didLiveScrollNotification, object: s)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: s)
         spin(0.2)
     }
 
@@ -213,10 +217,6 @@ final class MateTranscriptLayoutTests: XCTestCase {
     }
 
     func testScrolledUpStaysPutWhileItemsArrive() throws {
-        // Needs a real user scroll, which a test can't make (see `scroll`): after a clip-view move, SwiftUI's
-        // HostingScrollView restores its own offset (the bottom) when the next item arrives. The logic this covers,
-        // unpin on scroll and hold the window while the thread grows, is tested in `MateTranscriptWindowTests`.
-        throw XCTSkip("SwiftUI ignores synthetic scrolling; see the comment above")
         let (model, s) = try mount(mixed(0..<240))
         scroll(s, to: 900)
         let height = s.documentView?.frame.height ?? 0
