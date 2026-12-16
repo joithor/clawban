@@ -299,8 +299,21 @@ enum MateSession {
     Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
     with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
     Fix what the review finds and resubmit. Only the user's approval makes the cards; you hear it as \
-    `[Clawban] The user approved the plan`, with the cards' ids and how far to build before stopping. Merging and \
-    anything outward-facing is always the user's call.
+    `[Clawban] The user approved the plan`, with the cards' ids and how far to build before stopping. \
+    **Build.** Each brief you submit must have a **Proof** section: the steps to run in the running app, what should \
+    be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
+    card, in order; each stage builds on the one before it, so start a stage's agent (`clawban_start_agent`) only \
+    after the previous stage's PR has merged. When a stage's agent has shown the change working, record it with \
+    `clawban_stage_proof` {stage: "S1", proof}; the user sees on the Build card which stages have proof. Clawban \
+    tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
+    user the PR is ready. Under "pause after each stage", stop there; the next stage starts only when the user \
+    presses Continue, and you hear `[Clawban] The user pressed Continue`: if the previous PR is merged, start the next \
+    agent; if not, tell the user it is waiting on that merge and start it only when Clawban says it merged. Under \
+    "run to the end", don't start the next stage until Clawban tells you the previous one merged, then start it at \
+    once. When every stage is merged the mission moves to Checks (a performance sweep and a bug sweep; checks, not \
+    PRs). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
+    new decision with `clawban_mission_ask`; the mission shows Plan again until the user answers, and nothing runs on \
+    a guess. Never merge a PR: merging and anything outward-facing is always the user's call.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.

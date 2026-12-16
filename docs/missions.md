@@ -216,10 +216,31 @@ each PR needs proof in the running app, and never to merge. **Keep planning**
 (with an optional note) sends it back to Plan with its stages kept. A BLOCKED
 verdict disables Approve. The review is one pass, not yet five lenses.
 
-The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: build
-tracking per stage, closing checks, the full view, board filtering and Linear
-sync. `-demo -demo-missions` seeds Trailhead with three missions to look at;
-add `-demo-approve` to open on the one waiting for approval.
+Step 7, Build, is built in a first form. Stage briefs must carry a **Proof**
+section (steps to run in the app, what to see, a screenshot path) or
+`clawban_submit_plan` refuses them. Each stage's status comes from its card
+(not started, agent working, PR open, merged), and the mate records the proof
+with `clawban_stage_proof`. The Build card in the mission tray lists S1..Sn with
+status, proof (or "no proof") and PR number. Stages build on top of each other
+and `clawban_start_agent` has no base branch, so **the next stage never starts
+before the previous stage's PR is merged**. Clawban tells the mate once per
+stage when its PR is up (record proof if missing, tell the user). With *pause
+after each stage* the mate then stops, the Build card offers **Continue to S<n>**
+once the previous PR is up, and the Continue message tells the mate to start the
+next agent only after the previous PR has merged (if it hasn't, the mate says it
+is waiting on that merge; if the user already pressed Continue, Clawban tells it
+when the merge lands). With *run to the end* the mate is told once when a stage
+has merged and starts the next one then. When every stage is merged the mission
+moves to Checks and the mate is told once. Merging is never automated. If the
+build shows the plan is wrong, the mate stops the card and asks a new decision
+with `clawban_mission_ask`; the stepper shows Plan and the Build card says
+"Waiting on your decision" until it is answered. `-demo-build` seeds a mission in
+Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started).
+
+The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: closing
+checks, the full view, board filtering and Linear sync. `-demo -demo-missions` seeds Trailhead with three missions to look at;
+add `-demo-approve` to open on the one waiting for approval, or `-demo-build`
+for one in Build.
 
 ## Suggested first version
 

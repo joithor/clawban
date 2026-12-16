@@ -71,7 +71,8 @@ enum DemoData {
     }
 
     /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
-    /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval.
+    /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
+    /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it.
     static func addMissions(to store: AppStore, boardID: UUID) {
         store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
@@ -93,7 +94,8 @@ enum DemoData {
         sharing.plan = "Links first (D1), then the public page, then expiry (D2). Each stage ships alone behind the sharing flag."
         let brief = { (goal: String) in
             "**Goal** \(goal)\n**Context** Mission Trail sharing, decisions D1 and D2.\n**Steps** 1. Write it. 2. Test it.\n"
-                + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts."
+                + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts.\n"
+                + "**Proof** Run the app, open a shared link in a private window, and save a screenshot of the page to /tmp/proof.png."
         }
         sharing.stages = [MissionStage(title: "Share links: create and store", brief: brief("Create a share link for a trail.")),
                           MissionStage(title: "Public trail page", brief: brief("A page that shows a shared trail without an account.")),
@@ -102,10 +104,51 @@ enum DemoData {
                                        findings: ["S2 doesn't say what a revoked or expired link shows.",
                                                   "S1 and S3 both touch ShareLink.swift; keep them in order."],
                                        by: "minion")
-        store.updateMissions(boardID: boardID) { $0 = [offline, search, sharing] }
-        let open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
+        var missions = [offline, search, sharing]
+        var open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
+        if ProcessInfo.processInfo.arguments.contains("-demo-build") {
+            let build = addBuildMission(to: store, boardID: boardID, brief: brief)
+            missions.append(build)
+            open = build.id
+        }
+        store.updateMissions(boardID: boardID) { $0 = missions }
         store.setLiveMission(open, boardID: boardID)
         store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = open }
+    }
+
+    /// A mission in Build on Trailhead with its three cards: S1 merged (proof recorded), S2 with its PR open and no proof,
+    /// S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
+    private static func addBuildMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
+        var m = Mission(title: "Trail export", goal: "Export a saved trail as GPX, shareable from the trail page")
+        m.phase = .build
+        m.autonomy = .pauseEachStage
+        m.decisions = [MissionDecision(number: 1, question: "Which formats?", answer: "GPX only for now.")]
+        m.stages = [MissionStage(title: "GPX writer for a trail", brief: brief("Write a trail as a GPX file.")),
+                    MissionStage(title: "Export button on the trail page", brief: brief("Add an Export button that saves the GPX.")),
+                    MissionStage(title: "Share the exported file", brief: brief("Let the user share the exported GPX file."))]
+        m.stages[0].proof = "Opened Trail 4, pressed Export, opened the file in a GPX viewer: the route matched. Screenshot: /tmp/gpx-s1.png"
+        m.stages[0].provedAt = .now.addingTimeInterval(-3000)
+        m.stages[0].checkpointAt = .now.addingTimeInterval(-2900)
+        m.stages[0].mergedNoteAt = .now.addingTimeInterval(-1000)
+        guard let board = store.board(boardID) else { return m }
+        let col = Dictionary(uniqueKeysWithValues: board.columns.map { ($0.role, $0.id) })
+        func agent(_ status: AgentStatus, ago: TimeInterval, pr: PullRequestRef) -> CardAgent {
+            CardAgent(threadID: UUID().uuidString, link: nil, status: status, pendingRequestCount: 0, branch: "clawban/trl",
+                      pullRequests: [pr], startedAt: .now.addingTimeInterval(-ago), updatedAt: .now.addingTimeInterval(-ago / 3))
+        }
+        func pr(_ n: Int, _ s: String) -> PullRequestRef { PullRequestRef(number: n, url: "https://github.com/demo/trailhead/pull/\(n)", state: s) }
+        var cards: [Card] = []
+        for (i, spec) in [(M: ColumnRole.done, A: agent(.completed, ago: 5000, pr: pr(41, "merged")) as CardAgent?),
+                          (.review, agent(.completed, ago: 900, pr: pr(42, "open"))),
+                          (.todo, nil)].enumerated() {
+            var c = Card(boardID: boardID, columnID: col[spec.M]!, title: m.stages[i].title, notes: m.stages[i].brief,
+                         sortOrder: Double(100 + i), agent: spec.A)
+            c.missionID = m.id
+            m.stages[i].cardID = c.id
+            cards.append(c)
+        }
+        store.syncMutate { $0.cards += cards }
+        return m
     }
 
     /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.

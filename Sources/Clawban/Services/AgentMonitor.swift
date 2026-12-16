@@ -39,6 +39,8 @@ final class AgentMonitor {
     @ObservationIgnored private var seenUserMessage: [String: String] = [:]
     /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
     @ObservationIgnored private var answeredAt: [String: Date] = [:]
+    /// Mission build notes being sent right now, so a slow send isn't repeated by the next poll.
+    @ObservationIgnored private var missionNotesSending: Set<String> = []
     /// The latest message the user typed into each thread themselves; replaced in tests.
     @ObservationIgnored var userMessages: @Sendable (_ threadIDs: [String]) -> [String: T3UserMessages.Message] = {
         T3UserMessages.latest(threadIDs: $0)
@@ -611,6 +613,7 @@ final class AgentMonitor {
         labeler.retryDue()
         announceSettledReady()
         await deliverWatchedPRs()
+        await deliverMissionBuildNotes()
         await reportUserMessages()
         await reconcileMateTitles()
         await sendInstructionUpdates()
@@ -1133,6 +1136,39 @@ final class AgentMonitor {
                 store.updatePRWatches(boardID: item.boardID) { list in
                     guard let i = list.firstIndex(where: { $0.url == item.watch.url && $0.threadID == thread }) else { return }
                     if item.snapshot.isFinal { list.remove(at: i) } else { list[i].lastReported = item.snapshot }
+                }
+            }
+        }
+    }
+
+    /// Missions in Build: tell the board's mate once when a stage's PR is up (a checkpoint), once when a stage has merged and
+    /// the next can start, and once when every stage has merged (the mission moves to Checks). Reads the cards' own agent and column
+    /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll.
+    func deliverMissionBuildNotes() async {
+        for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .build }) {
+            guard let mate = board.mate?.threadID else { continue }
+            for note in Missions.buildNotes(board: board, cards: store.cards(in: board.id)) {
+                let key = "\(note.missionID)|\(note.kind)"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                do { try await sendToThread(mate, note.message) } catch {
+                    Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == note.missionID }) else { return }
+                    switch note.kind {
+                    case .checkpoint(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) { list[i].stages[k].checkpointAt = now() }
+                    case .merged(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) {
+                            list[i].stages[k].mergedNoteAt = now()
+                            list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
+                        }
+                    case .allMerged:
+                        list[i].phase = .checks
+                    }
+                    list[i].updatedAt = now()
                 }
             }
         }

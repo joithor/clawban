@@ -191,7 +191,8 @@ final class MissionTests: XCTestCase {
     private static let goodBrief = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, D1.\n"
         + "**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save. "
         + "3. Read from it when the network is down.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n"
-        + "**Verify** Run the app, save a trail, turn on airplane mode, open it.\n**Out of scope** Sync."
+        + "**Verify** Run the app, save a trail, turn on airplane mode, open it.\n**Out of scope** Sync.\n"
+        + "**Proof** Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png."
 
     private func planning(minion: Bool) -> (AppStore, Board, ToolRouter, Sent, Mission) {
         let (store, b, r) = setup()
@@ -338,9 +339,307 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(m.autonomy, .pauseEachStage)
     }
 
+    // MARK: Build
+
+    private final class Recorder: @unchecked Sendable {
+        var items: [(thread: String, text: String)] = []
+        var failing = false
+        struct Down: Error {}
+    }
+
+    @MainActor private struct Build {
+        let store: AppStore, board: UUID, router: ToolRouter, monitor: AgentMonitor, rec: Recorder, mission: UUID
+        var current: Mission { store.board(board)!.allMissions[0] }
+        var cards: [Card] { store.cards(in: board) }
+        func card(_ i: Int) -> Card { Missions.card(for: current.stages[i], in: cards)! }
+        func pr(_ i: Int, _ state: String, status: AgentStatus = .completed) {
+            store.setAgent(CardAgent(threadID: "t-\(i)", status: status,
+                                     pullRequests: [PullRequestRef(number: 40 + i, url: "https://github.com/demo/trailhead/pull/\(40 + i)", state: state)]),
+                           for: card(i).id)
+        }
+        func deliver() async { await monitor.deliverMissionBuildNotes() }
+    }
+
+    /// A 3-stage mission in Build with its cards, and a monitor whose sends are recorded.
+    private func building(_ autonomy: MissionAutonomy = .pauseEachStage) async throws -> Build {
+        let (store, b, r, _, _) = planning(minion: false)
+        _ = await submit(r, stages: 3)
+        let id = try XCTUnwrap(store.board(b.id)?.allMissions.first?.id)
+        XCTAssertNotNil(store.approveMission(id, boardID: b.id))
+        store.updateMissions(boardID: b.id) { $0[0].autonomy = autonomy }
+        let rec = Recorder()
+        let monitor = AgentMonitor(store: store)
+        monitor.sendToThread = { thread, text in
+            if rec.failing { throw Recorder.Down() }
+            rec.items.append((thread, text))
+        }
+        monitor.now = { Date(timeIntervalSince1970: 2_000_000) }
+        return Build(store: store, board: b.id, router: r, monitor: monitor, rec: rec, mission: id)
+    }
+
+    func testStageStatusFollowsItsCard() async throws {
+        let t = try await building()
+        let board = t.store.board(t.board)!
+        func statuses() -> [StageStatus] { Missions.statuses(of: t.current, cards: t.cards, board: t.store.board(t.board)!) }
+        XCTAssertEqual(statuses(), [.notStarted, .notStarted, .notStarted])
+        t.pr(0, "open", status: .running)
+        t.store.setAgent(CardAgent(threadID: "t-1", status: .running), for: t.card(1).id)
+        XCTAssertEqual(statuses(), [.prOpen, .working, .notStarted])
+        t.pr(0, "merged")
+        XCTAssertEqual(statuses()[0], .merged)
+        t.store.moveCard(t.card(2).id, toRole: .done)
+        XCTAssertEqual(statuses()[2], .merged, "A card in Done counts as merged")
+        XCTAssertEqual(Missions.pullRequest(of: t.card(0))?.number, 40)
+        XCTAssertNil(Missions.pullRequest(of: t.card(1)))
+        XCTAssertEqual(Missions.currentStage(of: t.current, cards: t.cards, board: board), 1)
+    }
+
+    func testSubmitRefusesBriefsWithoutAProofSection() async throws {
+        let (store, b, r, _, _) = planning(minion: false)
+        let noProof = String(Self.goodBrief[..<Self.goodBrief.range(of: "**Proof**")!.lowerBound])
+        let res = await r.call(name: "clawban_submit_plan", arguments: [
+            "summary": "s", "stages": [["title": "A", "brief": Self.goodBrief], ["title": "B", "brief": noProof]]], context: mate)
+        XCTAssertTrue(res.isError)
+        XCTAssertTrue(res.text.contains("S2") && !res.text.contains("S1,"), res.text)
+        XCTAssertTrue(res.text.contains("Proof"))
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.phase, .planning)
+        let empty = Self.goodBrief.replacingOccurrences(of: "Run the app, save a trail, go offline, open it; save a screenshot of the trail open to /tmp/offline.png.", with: "")
+        XCTAssertFalse(CardBrief.hasProof(empty), "A heading with nothing under it isn't proof")
+        XCTAssertTrue(CardBrief.hasProof(Self.goodBrief))
+        XCTAssertTrue(CardBrief.hasProof("## Proof\nOpen the app and save a screenshot of the new page to /tmp/x.png\n\n## Verify\nrun tests"))
+    }
+
+    func testStageProofIsMateOnlyBuildOnlyAndStored() async throws {
+        let t = try await building()
+        let args: [String: Any] = ["stage": "S2", "proof": "  Opened the trail, pressed Export; GPX opened. /tmp/s2.png  "]
+        let other = await t.router.call(name: "clawban_stage_proof", arguments: args.merging(["board": "Trailhead"]) { a, _ in a },
+                                        context: ToolContext(t3ThreadID: "some-card-agent"))
+        XCTAssertTrue(other.isError, "Only the mate records proof")
+        XCTAssertFalse(t.current.stages[1].hasProof)
+
+        let ok = await t.router.call(name: "clawban_stage_proof", arguments: args, context: mate)
+        XCTAssertFalse(ok.isError, ok.text)
+        XCTAssertEqual(t.current.stages[1].proof, "Opened the trail, pressed Export; GPX opened. /tmp/s2.png")
+        XCTAssertNotNil(t.current.stages[1].provedAt)
+        XCTAssertFalse(t.current.stages[0].hasProof)
+        XCTAssertTrue(ok.text.contains("pr") || ok.text.contains("proof"), ok.text)
+
+        let byCard = await t.router.call(name: "clawban_stage_proof",
+                                         arguments: ["card": t.card(0).id.uuidString, "proof": "Saw it work, /tmp/s1.png"], context: mate)
+        XCTAssertFalse(byCard.isError, byCard.text)
+        XCTAssertTrue(t.current.stages[0].hasProof)
+        let bad = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S9", "proof": "x"], context: mate)
+        XCTAssertTrue(bad.isError)
+        let none = await t.router.call(name: "clawban_stage_proof", arguments: ["proof": "x"], context: mate)
+        XCTAssertTrue(none.isError, "Which stage?")
+
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .planning }
+        let early = await t.router.call(name: "clawban_stage_proof", arguments: args, context: mate)
+        XCTAssertTrue(early.isError, "Only in Build")
+    }
+
+    func testCheckpointIsSentOncePerStageAndPausesTheMate() async throws {
+        let t = try await building(.pauseEachStage)
+        await t.deliver()
+        XCTAssertTrue(t.rec.items.isEmpty, "No PR yet")
+        t.pr(0, "open")
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1, "Once per stage")
+        let text = t.rec.items[0].text
+        XCTAssertEqual(t.rec.items[0].thread, "mate-1")
+        XCTAssertTrue(text.contains("S1") && text.contains("PR #40") && text.contains("STOP") && text.contains("Continue"), text)
+        XCTAssertTrue(text.contains("No proof is recorded") && text.contains("clawban_stage_proof"), text)
+        XCTAssertTrue(text.contains("Never merge"))
+        XCTAssertNotNil(t.current.stages[0].checkpointAt)
+        XCTAssertNil(t.current.stages[1].checkpointAt)
+
+        _ = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S2", "proof": "Saw it, /tmp/s2.png"], context: mate)
+        t.pr(1, "open")
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 2)
+        XCTAssertTrue(t.rec.items[1].text.contains("S2") && t.rec.items[1].text.contains("proof is recorded"), t.rec.items[1].text)
+        XCTAssertFalse(t.rec.items[1].text.contains("No proof"))
+    }
+
+    func testCheckpointWaitsWhileTheAgentIsStillRunningOrADecisionIsPending() async throws {
+        let t = try await building()
+        t.pr(0, "open", status: .running)
+        await t.deliver()
+        XCTAssertTrue(t.rec.items.isEmpty, "Its agent is mid-run")
+        t.pr(0, "open")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Which format?")] }
+        await t.deliver()
+        XCTAssertTrue(t.rec.items.isEmpty, "A decision waits on the user")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [] }
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+    }
+
+    func testCheckpointTextDiffersByAutonomy() async throws {
+        let pause = try await building(.pauseEachStage), run = try await building(.runToEnd)
+        pause.pr(0, "open"); run.pr(0, "open")
+        await pause.deliver(); await run.deliver()
+        let p = try XCTUnwrap(pause.rec.items.first?.text), r = try XCTUnwrap(run.rec.items.first?.text)
+        XCTAssertNotEqual(p, r)
+        XCTAssertTrue(p.contains("pause after each stage") && p.contains("STOP"), p)
+        XCTAssertTrue(r.contains("run to the end") && r.contains("ready for them to merge") && !r.contains("STOP"), r)
+        XCTAssertTrue(r.contains("don't start it yet"), "S2 builds on S1: not before S1 merges")
+    }
+
+    func testContinueAsksTheMateToStartTheNextStageAfterTheMerge() async throws {
+        let t = try await building(.pauseEachStage)
+        XCTAssertNil(Missions.continuable(t.current, cards: t.cards, board: t.store.board(t.board)!), "S1 has no PR yet")
+        t.pr(0, "open")
+        XCTAssertEqual(Missions.continuable(t.current, cards: t.cards, board: t.store.board(t.board)!), 1, "Offered once S1's PR is up")
+        await t.deliver()
+
+        let message = try XCTUnwrap(t.store.continueMission(t.mission, boardID: t.board))
+        XCTAssertTrue(message.contains("S2") && message.contains("only after S1"), message)
+        XCTAssertTrue(message.contains("waiting on that merge") && message.contains(t.card(1).id.uuidString), message)
+        XCTAssertNotNil(t.current.stages[1].continuedAt)
+        XCTAssertNil(t.store.continueMission(t.mission, boardID: t.board), "Continue is pressed once per stage")
+
+        // Not merged: nothing more to say. Merged: the mate hears it once, because the user already pressed Continue.
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+        t.pr(0, "merged")
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 2)
+        XCTAssertTrue(t.rec.items[1].text.contains("S1") && t.rec.items[1].text.contains("is merged") && t.rec.items[1].text.contains("Start S2"),
+                      t.rec.items[1].text)
+        XCTAssertEqual(Missions.continuable(t.current, cards: t.cards, board: t.store.board(t.board)!), 1, "S2 hasn't started yet")
+
+        // When S1 was already merged, Continue says to start right away.
+        let t2 = try await building(.pauseEachStage)
+        t2.pr(0, "merged")
+        let now = try XCTUnwrap(t2.store.continueMission(t2.mission, boardID: t2.board))
+        XCTAssertTrue(now.contains("S1 is merged: start S2's agent now"), now)
+    }
+
+    func testPauseDoesNotStartTheNextStageOnItsOwnAfterAMerge() async throws {
+        let t = try await building(.pauseEachStage)
+        t.pr(0, "open")
+        await t.deliver()
+        t.pr(0, "merged")
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1, "The user hasn't pressed Continue: the mate isn't told to start S2")
+    }
+
+    func testRunToEndStartsTheNextStageOnlyAfterTheMergeAndOnce() async throws {
+        let t = try await building(.runToEnd)
+        t.pr(0, "open")
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+        XCTAssertFalse(t.rec.items[0].text.contains("Start S2"))
+        t.pr(0, "merged")
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 2, "One note when S1 merges")
+        let text = t.rec.items[1].text
+        XCTAssertTrue(text.contains("S1") && text.contains("is merged") && text.contains("Start S2") && text.contains("clawban_start_agent"), text)
+        XCTAssertTrue(text.contains(t.card(1).id.uuidString))
+        XCTAssertNotNil(t.current.stages[0].mergedNoteAt)
+
+        // A stage that merged before its PR was ever seen up gets just the merge note.
+        let u = try await building(.runToEnd)
+        u.pr(0, "merged")
+        await u.deliver()
+        await u.deliver()
+        XCTAssertEqual(u.rec.items.count, 1)
+        XCTAssertTrue(u.rec.items[0].text.contains("Start S2"))
+        XCTAssertNotNil(u.current.stages[0].checkpointAt)
+    }
+
+    func testEveryStageMergedMovesToChecksWithOneMessage() async throws {
+        let t = try await building(.runToEnd)
+        for i in 0..<3 { t.pr(i, "merged") }
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+        XCTAssertEqual(t.current.phase, .checks)
+        let text = t.rec.items[0].text
+        XCTAssertTrue(text.contains("moves to Checks") && text.contains("performance sweep") && text.contains("bug sweep"), text)
+        XCTAssertTrue(text.contains("checks, not PRs"), text)
+    }
+
+    func testAFailedSendIsRetriedWithoutDuplicates() async throws {
+        let t = try await building(.runToEnd)
+        t.pr(0, "open")
+        t.rec.failing = true
+        await t.deliver()
+        XCTAssertTrue(t.rec.items.isEmpty)
+        XCTAssertNil(t.current.stages[0].checkpointAt, "Not marked sent, so it is tried again")
+        t.rec.failing = false
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 1)
+        XCTAssertNotNil(t.current.stages[0].checkpointAt)
+
+        // The move to Checks is also retried, and happens once.
+        for i in 0..<3 { t.pr(i, "merged") }
+        t.rec.failing = true
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .build)
+        t.rec.failing = false
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .checks)
+        XCTAssertEqual(t.rec.items.count, 2)
+    }
+
+    func testAskIsAllowedInBuildAndTheStepperShowsPlanWhileItIsPending() async throws {
+        let t = try await building()
+        XCTAssertEqual(t.current.shownPhase, .build)
+        let res = await t.router.call(name: "clawban_mission_ask",
+                                      arguments: ["question": "The cache can't hold 50 trails: raise the cap?", "blocks": "S2"], context: mate)
+        XCTAssertFalse(res.isError, res.text)
+        let m = t.current
+        XCTAssertEqual(m.phase, .build, "The cards already exist, so the stored phase stays")
+        XCTAssertEqual(m.questions.count, 1)
+        XCTAssertTrue(m.isReplanning)
+        XCTAssertEqual(m.shownPhase, .planning)
+        t.pr(0, "open")
+        XCTAssertNil(Missions.continuable(m, cards: t.cards, board: t.store.board(t.board)!), "No Continue while a decision waits")
+        let q = try XCTUnwrap(m.questions.first)
+        t.store.updateMissions(boardID: t.board) { _ = $0[0].answer(q.id, with: "Raise it") }
+        XCTAssertEqual(t.current.shownPhase, .build)
+
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .checks }
+        let late = await t.router.call(name: "clawban_mission_ask", arguments: ["question": "Another?"], context: mate)
+        XCTAssertTrue(late.isError, "Not once the build is over")
+    }
+
+    func testMissionInfoShowsStageStatusPrAndProof() async throws {
+        let t = try await building()
+        t.pr(0, "open")
+        let res = await t.router.call(name: "clawban_update_mission", arguments: [:], context: mate)
+        XCTAssertFalse(res.isError, res.text)
+        let info = try XCTUnwrap(res.data as? [String: Any])
+        let stages = try XCTUnwrap(info["stages"] as? [[String: Any]])
+        XCTAssertEqual(stages[0]["status"] as? String, "prOpen")
+        XCTAssertEqual(stages[0]["pr"] as? Int, 40)
+        XCTAssertEqual(stages[0]["proof"] as? String, "missing", "No proof yet: the mate sees it is missing")
+        XCTAssertEqual(stages[2]["status"] as? String, "notStarted")
+    }
+
+    func testOldSavedStagesWithoutBuildFieldsStillDecode() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Offline","goal":"g","phase":"build","stages":[{"id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","title":"S","brief":"b","cardID":"8F9619FF-8B86-D011-B42D-00C04FC964FF"}]}"#
+        let m = try JSONDecoder().decode(Mission.self, from: Data(json.utf8))
+        XCTAssertEqual(m.stages.count, 1)
+        XCTAssertNil(m.stages[0].proof)
+        XCTAssertNil(m.stages[0].checkpointAt)
+        XCTAssertNil(m.stages[0].continuedAt)
+        XCTAssertNil(m.stages[0].mergedNoteAt)
+        XCTAssertFalse(m.stages[0].hasProof)
+    }
+
     func testMateGetsTheMissionRules() {
         XCTAssertTrue(MateSession.missions.contains("clawban_start_mission"))
         XCTAssertTrue(MateSession.missions.contains("clawban_submit_plan"))
+        XCTAssertTrue(MateSession.missions.contains("clawban_stage_proof") && MateSession.missions.contains("Proof"))
+        XCTAssertTrue(MateSession.missions.contains("Continue") && MateSession.missions.contains("has merged"))
         XCTAssertTrue(MateUpdates.entries.contains { $0.version == 14 })
     }
 }

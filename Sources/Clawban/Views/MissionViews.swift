@@ -63,6 +63,7 @@ struct MissionTray: View {
                     if let mission, mission.phase != .proposed {
                         MissionHeader(board: board, mission: mission)
                         if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
+                        if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
                         ForEach(mission.questions) { q in
                             DecisionCard(board: board, mission: mission, question: q, send: send)
                         }
@@ -176,9 +177,9 @@ private struct MissionHeader: View {
             HStack(spacing: 4) {
                 ForEach(MissionPhase.steps, id: \.self) { phase in
                     Text(phase.label).font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(phase == mission.phase ? Theme.accentForeground : Theme.textFaint)
+                        .foregroundStyle(phase == mission.shownPhase ? Theme.accentForeground : Theme.textFaint)
                         .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(phase == mission.phase ? Theme.accent : Theme.cardHover))
+                        .background(RoundedRectangle(cornerRadius: 5).fill(phase == mission.shownPhase ? Theme.accent : Theme.cardHover))
                 }
             }
             Text(mission.goal).font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -357,5 +358,94 @@ private struct ApproveCard: View {
         let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
         note = ""
         send(Missions.keepPlanningMessage(back, note: text.isEmpty ? nil : text))
+    }
+}
+
+
+/// Build: each stage with where its card stands, whether its proof is recorded and its PR. With "pause after each stage"
+/// the user presses Continue to start the next stage once the one before it has its PR up; merging stays theirs.
+private struct BuildCard: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var send: (String) -> Void
+
+    var body: some View {
+        let cards = store.cards(in: board.id)
+        let statuses = Missions.statuses(of: mission, cards: cards, board: board)
+        let next = Missions.continuable(mission, cards: cards, board: board)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Building").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Text(mission.autonomy.label).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
+                    row(i, st, statuses[i], pr: Missions.pullRequest(of: Missions.card(for: st, in: cards)))
+                }
+            }
+            if mission.isReplanning {
+                Label("Waiting on your decision", systemImage: "questionmark.bubble")
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.amber)
+            } else if let i = next {
+                continueRow(i, previous: statuses[i - 1])
+            }
+            Text("Merging stays your call.").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+    }
+
+    private func row(_ i: Int, _ st: MissionStage, _ status: StageStatus, pr: PullRequestRef?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(Mission.stageTag(i)).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent)
+                .frame(width: 22, alignment: .leading)
+            Text(st.title).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
+            Spacer(minLength: 4)
+            if let pr { Text("#\(pr.number)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.textDim) }
+            if st.hasProof {
+                Label("proof", systemImage: "checkmark").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.green)
+                    .help(st.proof ?? "")
+            } else if status == .prOpen || status == .merged {
+                Text("no proof").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.red)
+            }
+            chip(status)
+        }
+        .help(st.brief)
+    }
+
+    private func chip(_ status: StageStatus) -> some View {
+        let color: Color = switch status {
+        case .merged: Theme.green
+        case .prOpen: Theme.accent
+        case .working: Theme.amber
+        case .notStarted: Theme.textFaint
+        }
+        return Text(status.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+    }
+
+    @ViewBuilder private func continueRow(_ i: Int, previous: StageStatus) -> some View {
+        let tag = Mission.stageTag(i)
+        if mission.stages[i].continuedAt != nil {
+            Text("Asked the mate to start \(tag)"
+                 + (previous == .merged ? "." : "; it starts after \(Mission.stageTag(i - 1)) merges."))
+                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                Button("Continue to \(tag)") {
+                    if let message = store.continueMission(mission.id, boardID: board.id) { send(message) }
+                }
+                .buttonStyle(CardButtonStyle(prominent: true))
+                if previous != .merged {
+                    Text("\(tag) builds on \(Mission.stageTag(i - 1)), so it starts once that PR is merged.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                }
+            }
+        }
     }
 }

@@ -64,6 +64,32 @@ struct MissionStage: Codable, Hashable, Identifiable {
     var brief: String
     /// The card made from this stage when the user approved the plan.
     var cardID: UUID?
+    /// What was shown working in the running app before this stage's PR (steps, what was seen, a screenshot path).
+    /// Recorded by the mate with `clawban_stage_proof`. Optional so older saved missions decode.
+    var proof: String?
+    var provedAt: Date?
+    /// When Clawban told the mate this stage's PR is up (once per stage), so the checkpoint isn't repeated.
+    var checkpointAt: Date?
+    /// When the user pressed Continue to start this stage (autonomy: pause after each stage).
+    var continuedAt: Date?
+    /// When Clawban told the mate this stage merged and the next stage can start (once per stage).
+    var mergedNoteAt: Date?
+
+    var hasProof: Bool { !(proof ?? "").isEmpty }
+}
+
+/// Where a stage's card stands in the build, derived from the card (nothing extra is stored).
+enum StageStatus: String {
+    case notStarted, working, prOpen, merged
+
+    var label: String {
+        switch self {
+        case .notStarted: "Not started"
+        case .working: "Agent working"
+        case .prOpen: "PR open"
+        case .merged: "Merged"
+        }
+    }
 }
 
 enum MissionVerdict: String, Codable, CaseIterable {
@@ -114,6 +140,12 @@ struct Mission: Codable, Hashable, Identifiable {
 
     var isOpen: Bool { phase.isOpen }
     var isWaitingOnUser: Bool { phase == .proposed || phase == .approve || !questions.isEmpty }
+
+    /// The build found something the plan didn't settle: the mate asked a new decision, so the mission shows Plan again
+    /// until the user answers. The stored phase stays Build (the cards already exist).
+    var isReplanning: Bool { phase == .build && !questions.isEmpty }
+    /// The step the stepper highlights.
+    var shownPhase: MissionPhase { isReplanning ? .planning : phase }
 
     /// The user can approve the plan: it has stages and the vet pass didn't block it.
     var canApprove: Bool { phase == .approve && !stages.isEmpty && review?.verdict != .blocked }
@@ -202,7 +234,160 @@ enum Missions {
         return (mine.filter { doneColumns.contains($0.columnID) }.count, mine.count)
     }
 
+    // MARK: Build
+
+    /// The card behind stage `stage`.
+    static func card(for stage: MissionStage, in cards: [Card]) -> Card? {
+        stage.cardID.flatMap { id in cards.first { $0.id == id && !$0.pendingArchive } }
+    }
+
+    /// A stage's status, from its card: in a Done column (or all its PRs merged) is merged; an open PR is PR open;
+    /// an agent on the card is working; otherwise not started.
+    static func stageStatus(_ stage: MissionStage, card: Card?, board: Board) -> StageStatus {
+        guard let card else { return .notStarted }
+        if board.columns.first(where: { $0.id == card.columnID })?.role == .done || card.agent?.allPRsDone == true { return .merged }
+        guard let agent = card.agent else { return .notStarted }
+        return agent.hasOpenPR ? .prOpen : .working
+    }
+
+    /// The PR to show for a stage: its open one, else the latest.
+    static func pullRequest(of card: Card?) -> PullRequestRef? {
+        let prs = card?.agent?.pullRequests ?? []
+        return prs.last { $0.state == "open" } ?? prs.last
+    }
+
+    static func statuses(of mission: Mission, cards: [Card], board: Board) -> [StageStatus] {
+        mission.stages.map { stageStatus($0, card: card(for: $0, in: cards), board: board) }
+    }
+
+    /// The first stage that isn't merged yet.
+    static func currentStage(of mission: Mission, cards: [Card], board: Board) -> Int? {
+        statuses(of: mission, cards: cards, board: board).firstIndex { $0 != .merged }
+    }
+
+    /// With autonomy "pause after each stage", the stage the user can start now: not started, and the one before it has
+    /// its PR up or merged (or it's the first).
+    static func continuable(_ mission: Mission, cards: [Card], board: Board) -> Int? {
+        guard mission.phase == .build, mission.autonomy == .pauseEachStage, mission.questions.isEmpty else { return nil }
+        let st = statuses(of: mission, cards: cards, board: board)
+        guard let i = st.firstIndex(of: .notStarted), i > 0, st[i - 1] == .prOpen || st[i - 1] == .merged,
+              st[..<i].allSatisfy({ $0 == .prOpen || $0 == .merged }) else { return nil }
+        return i
+    }
+
+    /// What Clawban owes the mate about a mission's build right now: a stage's PR just came up, a stage merged and the next
+    /// can start, or every stage merged.
+    struct BuildNote: Equatable {
+        enum Kind: Equatable { case checkpoint(stageID: UUID), merged(stageID: UUID), allMerged }
+        var missionID: UUID
+        var kind: Kind
+        var message: String
+    }
+
+    /// Pure: the notes due for `board`'s missions in Build. Each is due once.
+    /// - Checkpoint: a stage's PR is up (its agent isn't mid-run). Pause: stop for the user. Run to the end: record proof and
+    ///   tell the user the PR is ready to merge.
+    /// - Merged: a stage's card is merged and the next hasn't started. Run to the end: start the next stage now. Pause: only
+    ///   when the user already pressed Continue for it (the mate was told to wait for this merge).
+    /// - All merged: one note, and the mission moves to Checks.
+    /// None while a decision waits on the user. Merging itself is never automated.
+    static func buildNotes(board: Board, cards: [Card]) -> [BuildNote] {
+        var notes: [BuildNote] = []
+        for m in board.allMissions where m.phase == .build && !m.stages.isEmpty && m.stages.allSatisfy({ $0.cardID != nil }) {
+            let st = statuses(of: m, cards: cards, board: board)
+            if st.allSatisfy({ $0 == .merged }) {
+                notes.append(BuildNote(missionID: m.id, kind: .allMerged, message: allMergedMessage(m)))
+                continue
+            }
+            guard m.questions.isEmpty else { continue }
+            for (i, stage) in m.stages.enumerated() {
+                let card = card(for: stage, in: cards)
+                let next: MissionStage? = i + 1 < m.stages.count ? m.stages[i + 1] : nil
+                let nextStatus: StageStatus? = i + 1 < st.count ? st[i + 1] : nil
+                // The next stage can start: the user pressed Continue (pause) or the mission runs to the end.
+                let goesOn = m.autonomy == .runToEnd || next?.continuedAt != nil
+                if st[i] == .merged, stage.mergedNoteAt == nil, nextStatus == .notStarted, goesOn {
+                    notes.append(BuildNote(missionID: m.id, kind: .merged(stageID: stage.id),
+                                           message: mergedMessage(m, stageIndex: i, card: card)))
+                } else if stage.checkpointAt == nil, st[i] == .prOpen || st[i] == .merged {
+                    if st[i] == .prOpen, card?.agent?.status.isActive == true { continue }
+                    // A stage found already merged only needs a checkpoint when the user must press Continue for the next one.
+                    if st[i] == .merged, !(m.autonomy == .pauseEachStage && nextStatus == .notStarted) { continue }
+                    notes.append(BuildNote(missionID: m.id, kind: .checkpoint(stageID: stage.id),
+                                           message: checkpointMessage(m, stageIndex: i, card: card, merged: st[i] == .merged)))
+                }
+            }
+        }
+        return notes
+    }
+
     // MARK: Messages to the mate
+
+    /// The proof line of a note to the mate: recorded, or record it now.
+    private static func proofLine(_ stage: MissionStage, tag: String) -> String {
+        stage.hasProof
+            ? "Its proof is recorded. "
+            : "No proof is recorded for \(tag) yet: record it now with `clawban_stage_proof` (stage \(tag): the steps run in the "
+                + "running app, what was seen, and a screenshot path; ask its agent if you don't have them). The user sees it missing "
+                + "on the Build card. "
+    }
+
+    /// A stage's PR is up (or merged): record proof if it's missing, then stop or wait, by the mission's autonomy. The next
+    /// stage builds on this one, so it never starts before this PR has merged.
+    static func checkpointMessage(_ m: Mission, stageIndex i: Int, card: Card?, merged: Bool) -> String {
+        let tag = Mission.stageTag(i), stage = m.stages[i]
+        let pr = pullRequest(of: card)
+        var s = "[Clawban] Mission \"\(m.title)\": \(tag) \"\(stage.title)\" "
+        if let pr { s += "has PR #\(pr.number) \(merged ? "merged" : "up") (\(pr.url)). " } else { s += merged ? "is merged. " : "has its PR up. " }
+        s += proofLine(stage, tag: tag)
+        let next = i + 1 < m.stages.count ? Mission.stageTag(i + 1) : nil
+        switch (m.autonomy, next) {
+        case (.pauseEachStage, let next?):
+            s += "Autonomy is pause after each stage: STOP here and tell the user \(tag) is ready for them"
+                + (merged ? "" : " to review and merge")
+                + ". Don't start \(next) until they press Continue (you'll get a [Clawban] message)."
+        case (.runToEnd, let next?):
+            s += "Autonomy is run to the end: tell the user \(tag)'s PR is ready for them to merge. \(next) builds on \(tag), so "
+                + "don't start it yet; Clawban tells you when \(tag) is merged."
+        default:
+            s += "That is the last stage: tell the user it is ready for them to merge. The closing checks start once every stage is merged."
+        }
+        return s + " Never merge; merging is the user's call."
+    }
+
+    /// Run to the end (or Continue already pressed): a stage merged, so the next one can start.
+    static func mergedMessage(_ m: Mission, stageIndex i: Int, card: Card?) -> String {
+        let tag = Mission.stageTag(i), next = Mission.stageTag(i + 1), stage = m.stages[i]
+        var s = "[Clawban] Mission \"\(m.title)\": \(tag) \"\(stage.title)\" is merged. "
+        if !stage.hasProof { s += proofLine(stage, tag: tag) }
+        s += "Start \(next) \"\(m.stages[i + 1].title)\"'s agent now with `clawban_start_agent`"
+        s += m.stages[i + 1].cardID.map { " (card \($0.uuidString)). " } ?? ". "
+        s += "It must show the change working in the running app before its PR, and you record that with `clawban_stage_proof`. "
+            + "Clawban tells you when its PR is up. Never merge."
+        return s
+    }
+
+    /// The user pressed Continue: start the next stage, but only once the one before it has merged.
+    static func continueMessage(_ m: Mission, stageIndex i: Int, cardID: UUID?, previousMerged: Bool) -> String {
+        let tag = Mission.stageTag(i), prev = Mission.stageTag(i - 1)
+        var s = "[Clawban] The user pressed Continue on mission \"\(m.title)\" for \(tag) \"\(m.stages[i].title)\". "
+        let start = "`clawban_start_agent`" + (cardID.map { " (card \($0.uuidString))" } ?? "")
+        if previousMerged {
+            s += "\(prev) is merged: start \(tag)'s agent now with \(start). "
+        } else {
+            s += "\(tag) builds on \(prev), and \(prev)'s PR hasn't merged yet. Start \(tag)'s agent with \(start) only after \(prev) "
+                + "has merged. Until then tell the user \(tag) is waiting on that merge (merging is their call). Clawban tells you once "
+                + "\(prev) merges. "
+        }
+        s += "Show the change working in the running app before its PR, and record it with `clawban_stage_proof`. Never merge."
+        return s
+    }
+
+    static func allMergedMessage(_ m: Mission) -> String {
+        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Closing checks come next: "
+            + closingChecks.joined(separator: " and ").lowercased() + " (they are checks, not PRs; don't open cards or PRs for them yet). "
+            + "Tell the user the build is merged."
+    }
 
     /// Tells the mate the user turned a proposal into a plan.
     static func startedMessage(_ m: Mission) -> String {
@@ -260,6 +445,7 @@ enum Missions {
         var s = "[Clawban] The user approved the plan for mission \"\(m.title)\". Its cards now exist: "
             + list.joined(separator: "; ") + ". Build phase: one PR per card, in order. "
             + "Each card's agent must show the change working in the running app before it opens its PR; green tests alone don't count. "
+            + "Record what was shown with `clawban_stage_proof`. Clawban tells you when each stage's PR is up. "
         s += m.autonomy == .pauseEachStage
             ? "Autonomy is pause after each stage: start S1's agent with `clawban_start_agent`, and when its PR is up, stop and "
                 + "tell the user before starting the next."
@@ -293,6 +479,20 @@ enum Missions {
 }
 
 extension AppStore {
+    /// The user pressed Continue: marks the stage and returns the message for the mate, or nil when nothing can continue.
+    @discardableResult
+    func continueMission(_ missionID: UUID, boardID: UUID) -> String? {
+        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }),
+              let i = Missions.continuable(m, cards: cards(in: boardID), board: b), m.stages[i].continuedAt == nil else { return nil }
+        updateMissions(boardID: boardID) { list in
+            guard let k = list.firstIndex(where: { $0.id == missionID }), i < list[k].stages.count else { return }
+            list[k].stages[i].continuedAt = .now
+            list[k].updatedAt = .now
+        }
+        let st = Missions.statuses(of: m, cards: cards(in: boardID), board: b)
+        return Missions.continueMessage(m, stageIndex: i, cardID: m.stages[i].cardID, previousMerged: st[i - 1] == .merged)
+    }
+
     /// The user approved `missionID`'s plan: one card per stage, in the board's first open column, linked to the
     /// mission, and the mission moves to Build. Returns the mission and its new cards, or nil when it can't be approved.
     @discardableResult
