@@ -4,11 +4,9 @@ Status: proposal. Nothing here is built yet. This doc captures the design and
 the mockups so we can agree on it before writing code. The mockups are drawn on
 top of real screenshots of the app, so they use the real layout and colors.
 
-Watch the 27-second walkthrough on the mockups: [missions-quick.mp4](missions/missions-quick.mp4).
-
-The older 80-second explainer is [missions-explainer.mp4](missions/missions-explainer.mp4).
-(It predates three decisions below: the mate starting missions, missions as
-slices of the board, and missions living in the mate chat.)
+Videos: [missions-quick.mp4](missions/missions-quick.mp4) (27 s) and the older
+[missions-explainer.mp4](missions/missions-explainer.mp4). Both predate the
+plan-first flow below.
 
 ## The problem
 
@@ -26,13 +24,17 @@ progress.
 
 A mission has:
 
+- **Phase**: Plan, Approve, Build or Closing checks.
 - **Goal**: one sentence.
 - **Cards**: the board's cards that make up the work. The mate can add cards to
   the board for the mission as it goes. A card belongs to at most one mission.
 - **Waiting on**: what the mission is blocked on (a PR review, an answer from
   you). Clawban watches this and wakes the mate when it changes.
-- **Decisions**: a short list the mate reads first, every time ("squash-merge
-  only", "ask before touching the sync server").
+- **Decisions**: numbered (D1, D2, ...), each tagged *owner decision* (your
+  words) or *agent default*. The mate reads them first, every time. Untagged
+  assumptions go to open questions, never into the plan.
+- **Closing checks**: the performance and bug sweeps that must pass before the
+  mission is done.
 - **Autonomy**: how much the mate may do without asking.
 - **A thread in the mate chat**: where you talk to the mate about this mission,
   and where its updates and questions show up.
@@ -50,19 +52,41 @@ are the mission's cards. The milestone's owner shows on the mission, because not
 every milestone is engineering work. Boards without Linear still get missions,
 made by the mate from the board's own cards.
 
-## The mate starts missions
+## How a mission runs: plan first, then build
 
-You don't fill in a form. You talk to the board's mate, and when a job is big
-enough it proposes a mission in the chat. You can also say "make this a
-mission".
+This copies the workflow Joi built and uses day to day (`system-design`,
+`autoplan`, `specToProvenPR` in
+[jthorare/agentic-workflow](https://github.com/jthorare/agentic-workflow)):
+build a big plan, grill it, then build autonomously. A mission has four phases.
 
-The mate calls a new tool, `clawban_start_mission`, with the goal, the cards it
-would use (existing ones, plus new ones it would add), an optional Linear
-milestone, and the autonomy it suggests. Clawban shows that as a confirm card.
-Nothing starts until you press **Start mission**. **Edit first** lets you change
-any of it, and **Not now** drops it.
+1. **Plan.** You talk to the board's mate. When a job is big, it offers a
+   mission (`clawban_start_mission`, shown as a confirm card). Nothing is built.
+   The mate asks one decision at a time, with background, a concrete example
+   and options, and records each answer in your words as **D1, D2, ...**. Every
+   number or rule it has to assume is tagged **agent default** and listed as an
+   open question until you decide it. No cards exist yet.
+2. **Approve.** Five reviews run on the plan in parallel (product,
+   architecture, design, developer experience, security) and merge into one
+   verdict (PASS, NEEDS_WORK, BLOCKED) that names where the lenses disagree.
+   You approve the plan. **Only then are the cards created**, one per stage.
+3. **Build.** One PR per card. Each card's agent proves the change in the
+   running app before it opens its PR; green tests alone don't count. The
+   mission stops at each stage or runs on, per its autonomy setting, and always
+   stops for you to merge.
+4. **Closing checks.** A performance sweep and a bug sweep. They are checks,
+   not PRs. The mission is done when its cards are done **and** both pass.
 
 ![The mate proposes a mission](missions/mate-proposes.png)
+
+![Planning: one decision at a time, agent defaults kept apart](missions/mate-plan.png)
+
+![Approve: the review verdict, the stages, the closing checks](missions/mate-approve.png)
+
+**Autonomy** is asked once, up front: *pause after each stage* (the default) or
+*run to the end*. Merging, and anything outward-facing, is always your call.
+
+A mission can start from a Linear project or milestone. Its decisions, plan and
+notes sync to a Linear document so teammates can read them (see open questions).
 
 ## Missions live in the mate chat
 
@@ -126,13 +150,14 @@ mission waits on are held and replayed when you switch back to it.
 - **A mission is a slice of its board**: a goal and a set of the board's cards.
   Done when its cards are done.
 - **Linear milestones map to missions**, with their issues as the cards.
-- **The mate starts missions**, with a confirm card. No manual form.
+- **Plan first, then build** (from Joi's workflow): decisions, then an
+  approved plan, then cards. The mate starts missions, with a confirm card.
 - **Missions live in the mate chat.** Each mission is a thread with a pinned
   header, its questions answered in place. The board and the canvas are views
   of the same mission, not separate places you have to go.
 - **One mate per board, clean switching.** One mission is live per board. No
   parallel threads.
-- **Ask first by default.** Merging and anything outward-facing is always the
+- **Ask first by default**: pause after each stage. Merging and anything outward-facing is always the
   user's call, whatever the autonomy setting is.
 
 ## Inbox
@@ -163,19 +188,21 @@ does today.
 
 ## Suggested first version
 
-1. Mission model per board: goal, cards, waiting on, decisions, autonomy.
-2. `clawban_start_mission` and the confirm card in the mate chat.
-3. Mission threads in the mate chat: tabs when docked, a pinned header,
-   updates as rows, and questions answered in place.
-4. The mate's full view (threads, chat, the mission's cards) and filtering the
-   board to one mission.
-5. The canvas behind each thread, written by the mate, and the switch (pause,
-   resume).
-6. Wake-ups when a mission's cards or PRs change.
-7. Linear milestone to mission mapping.
+1. Mission model per board: goal, phase, decisions (tagged), cards, autonomy.
+2. `clawban_start_mission` and the confirm card; the planning thread with
+   decision cards answered in place.
+3. Approve step: the five-lens review, then creating the cards.
+4. Mission threads in the mate chat: tabs when docked, a pinned header with
+   the phase, updates as rows.
+5. The mate's full view, and filtering the board to one mission.
+6. The canvas behind each thread, written by the mate, and the switch.
+7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
+8. Closing checks, then Linear project and milestone mapping and sync.
 
 Not in the first version: mission templates, mate-to-mate handoffs between
-boards, parallel live missions.
+boards, parallel live missions. Later, from Joi's workflow: a check that two
+cards that aren't ordered don't write the same files (so a mission's cards can
+run in parallel), and a token and time budget per card.
 
 ## Open questions
 
@@ -185,3 +212,12 @@ boards, parallel live missions.
 - What happens to a mission's cards when the mission is cancelled?
 - Should the full view be the default when you open a board that has missions,
   or should the board stay the default?
+- Where should the mission live for teammates: a Linear project (Joi), a
+  milestone (Tanner), or either? The plan and decisions would sync there so it
+  works for more than one person.
+- **Should missions be mates that talk to each other on a message board?** Each
+  mission would have its own mate (and context), and mates would post to a
+  shared board to hand off or ask each other. It fixes context limits and
+  allows parallel missions, but it breaks "one mate per board, one mission
+  live", and it needs rules for who may ask whom and what a human sees. This
+  doc keeps one mate per board for the first version and revisits this after.
