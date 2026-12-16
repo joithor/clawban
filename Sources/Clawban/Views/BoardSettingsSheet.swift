@@ -888,9 +888,17 @@ struct BoardSettingsSheet: View {
     }
 
     private func load() async {
-        t3Projects = T3Client.isInstalled ? T3Client.projects() : []
-        providers = T3Client.isInstalled ? T3Models.load() : []
-        localRepos = LocalRepoDefaults.load()
+        // Offload T3 SQLite/file discovery off the main thread so Board Settings opens smoothly.
+        let loaded = await Task.detached(priority: .userInitiated) {
+            let t3Installed = T3Client.isInstalled
+            let t3Projs = t3Installed ? T3Client.projects() : []
+            let t3Provs = t3Installed ? T3Models.load() : []
+            let repos = LocalRepoDefaults.load()
+            return (t3Projs, t3Provs, repos)
+        }.value
+        t3Projects = loaded.0
+        providers = loaded.1
+        localRepos = loaded.2
         if let b = existing {
             models = b.models ?? BoardModels()
             name = b.name

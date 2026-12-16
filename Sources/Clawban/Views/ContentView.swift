@@ -93,7 +93,7 @@ struct ContentView: View {
             RexImportSheet(boardID: nil, onboardingMode: true)
         }
         .background { PastedLinkRouter(store: store) { text in
-            guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch else { return }
+            guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch, !showingRexOnboarding else { return }
             searchSeed = text
             showingAgentSearch = true
         } }
@@ -115,7 +115,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .findAgent)) { _ in
             // ⌘K toggles; it waits while another sheet is up.
             if showingAgentSearch { showingAgentSearch = false }
-            else if !showingNewBoard && editingBoard == nil { showingAgentSearch = true }
+            else if !showingNewBoard && editingBoard == nil && !showingRexOnboarding { showingAgentSearch = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             let boardID = store.selectedBoardID
@@ -326,7 +326,7 @@ struct BoardRow: View {
                 }
                 if board.openInboxCount > 0 {
                     Text("\(board.openInboxCount)")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.black)
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.onColor(Theme.amber))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
                         .help("\(board.openInboxCount) inbox item(s) from the minion")
@@ -477,10 +477,12 @@ struct SidebarView: View {
             }
         } message: { b in
             if b.isCompleted {
-                Text(b.coordinatorThreadIDs.isEmpty ? "The board shows its own icon again."
+                let hasT3Coord = [b.mate, b.minion].compactMap { $0 }.contains { $0.effectiveRuntime == .t3 }
+                Text(!hasT3Coord ? "The board shows its own icon again."
                      : "Unsettles the mate and minion so they hear the board's updates again. Card threads stay as they are.")
             } else {
-                Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id))))
+                Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id)),
+                                                     runtime: b.effectiveRuntime))
             }
         }
     }

@@ -84,38 +84,36 @@ struct IntegrationsFooter: View {
                             .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background(Theme.sidebarRowHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
                 .buttonStyle(.plain)
-                .onHover { hovering = $0 }
                 .help("Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions.")
                 .accessibilityLabel("Rex detected. Enable Rex Runtime.")
-                .padding(6)
-            } else {
-                Button { showing.toggle() } label: {
-                    HStack(spacing: 7) {
-                        IntegrationDot(level: summary.level)
-                        Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
-                            .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                .padding(.horizontal, 6).padding(.top, 6)
+            }
+            Button { showing.toggle() } label: {
+                HStack(spacing: 7) {
+                    IntegrationDot(level: summary.level)
+                    Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                        .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
                 }
-                .buttonStyle(.plain)
-                .onHover { hovering = $0 }
-                .help("Integrations")
-                .padding(6)
-                .popover(isPresented: $showing, arrowEdge: .top) {
-                    IntegrationsPopover(statuses: all, onEnableRex: {
-                        showing = false
-                        onOpenRexOnboarding()
-                    }) { showing = false }
-                }
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .help("Integrations")
+            .padding(6)
+            .popover(isPresented: $showing, arrowEdge: .top) {
+                IntegrationsPopover(statuses: all, onEnableRex: {
+                    showing = false
+                    onOpenRexOnboarding()
+                }) { showing = false }
             }
         }
         .background(Theme.sidebar)
@@ -239,6 +237,8 @@ private struct IntegrationsPopover: View {
             }
         case .enableRex:
             onEnableRex()
+        case .retryRex:
+            Task { await agents.refreshRexReachability() }
         case .syncLinear:
             guard !ClawbanApp.isDemo else { return }
             Task { await linear.syncAll() }

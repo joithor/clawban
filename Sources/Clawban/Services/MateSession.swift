@@ -435,7 +435,7 @@ enum MateSession {
                 throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex mate.")
             }
             let oldMate = board.mate
-            var mate = try await runtime.startCoordinator(role: .mate, board: board, prompt: prompt(for: board, role: .mate))
+            var mate = try await runtime.startCoordinator(role: .mate, board: board, prompt: prompt(for: board))
             if let oldMate, oldMate.effectiveRuntime == .rex {
                 runtime.revokeCoordinator(oldMate)
             }

@@ -22,6 +22,7 @@ struct CardDetailView: View {
     @State private var showingStartOptions = false
     @State private var rexRepoError: String?
     @State private var localRepos: [LocalRepo] = []
+    @State private var startRuntimeOverride: AgentRuntimeKind? = nil
 
     static let width: CGFloat = 340
 
@@ -63,6 +64,7 @@ struct CardDetailView: View {
                 .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
                 .lineLimit(1...3)
+                .accessibilityLabel("Card title")
             Menu {
                 cardMenuItems(card, board)
             } label: {
@@ -171,28 +173,37 @@ struct CardDetailView: View {
     private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board) -> some View {
         let yourTurn = board.awaitsUser(card)
         let isRex = a.effectiveRuntime == .rex
+        let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
         HStack(spacing: 8) {
-            Button {
-                let store = store
-                Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                close()
-            } label: {
-                Label(isRex ? "Open in Rex" : "Open agent chat",
-                      systemImage: isRex ? "terminal.fill" : "bubble.left.and.text.bubble.right.fill")
-                    .frame(maxWidth: .infinity)
+            if !rexPaneGone {
+                Button {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                    close()
+                } label: {
+                    Label(isRex ? "Open in Rex" : "Open agent chat",
+                          systemImage: isRex ? "terminal.fill" : "bubble.left.and.text.bubble.right.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CardButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
+                .accessibilityLabel(isRex ? "Open in Rex" : "Open agent chat")
+            } else {
+                Spacer(minLength: 0)
             }
-            .buttonStyle(CardButtonStyle(prominent: true))
-            .keyboardShortcut(.defaultAction)
-            .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
-            .accessibilityLabel(isRex ? "Open in Rex" : "Open agent chat")
             AgentPill(agent: a, awaitingUser: yourTurn)
         }
         if isRex, let rex = a.rex {
             HStack(spacing: 6) {
                 Chip(text: rex.cli.rawValue, mono: true)
                 Chip(text: rex.blockID, mono: true)
+                if let panes = rex.paneCount, panes > 1 {
+                    Chip(text: "\(panes) panes", tint: Theme.amber)
+                        .accessibilityLabel("\(panes) panes in this Rex window")
+                }
                 Spacer(minLength: 0)
-                if let updated = a.updatedAt {
+                if !rexPaneGone, let updated = a.updatedAt {
                     TimelineView(.periodic(from: .now, by: 15)) { ctx in
                         let secs = Int(ctx.date.timeIntervalSince(updated))
                         Text(secs < 60 ? "Live status · updated <1m ago"
@@ -233,18 +244,25 @@ struct CardDetailView: View {
         if a.status == .failed || (isRex && a.status == .missing) {
             VStack(alignment: .leading, spacing: 6) {
                 Label(a.status == .missing ? "Rex pane no longer exists."
-                      : (a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage),
+                      : (a.failure ?? T3Failures.genericMessage),
                       systemImage: "xmark.octagon.fill")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.red)
                     .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 if isRex {
-                    HStack(spacing: 6) {
+                    FlowLayout(spacing: 6) {
+                        if let wt = a.worktreePath, !wt.isEmpty {
+                            Button("Open Worktree") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: wt))
+                            }
+                            .buttonStyle(CardButtonStyle())
+                            .accessibilityLabel("Open Rex worktree in Finder")
+                        }
                         Button("Detach pane") { agents.detach(cardID: card.id) }
                             .buttonStyle(CardButtonStyle())
                         if (card.rex ?? board.rex) != nil {
                             Button("Restart in Rex") {
-                                agents.detach(cardID: card.id)
                                 Task { await agents.startAgent(cardID: card.id) }
                             }
                             .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
@@ -255,18 +273,23 @@ struct CardDetailView: View {
         }
         if !a.pullRequests.isEmpty { PullRequestList(pullRequests: a.pullRequests) }
         if let msg = a.lastMessage, !msg.isEmpty {
-            Text(String(msg.prefix(600)))
-                .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                .lineLimit(replyExpanded ? 12 : 3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { replyExpanded.toggle() }
-                .help("Latest reply — click to \(replyExpanded ? "collapse" : "expand")")
+            Button { replyExpanded.toggle() } label: {
+                Text(String(msg.prefix(600)))
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    .lineLimit(replyExpanded ? 12 : 3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .help("Latest reply — click to \(replyExpanded ? "collapse" : "expand")")
+            .accessibilityLabel("Latest agent reply")
+            .accessibilityHint("Click to \(replyExpanded ? "collapse" : "expand")")
         }
         if let settleError {
             VStack(alignment: .leading, spacing: 6) {
                 Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
                 if isRex {
+                    let isMultiPane = (a.rex?.paneCount ?? 1) > 1
                     FlowLayout(spacing: 6) {
                         if Self.isForkRefusalError(settleError) {
                             Button("Delete with --keep-forks") {
@@ -275,7 +298,7 @@ struct CardDetailView: View {
                             .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                             .disabled(settlingAction)
                         }
-                        if a.worktreePath != nil, a.rex?.worktreeKind != .none {
+                        if !isMultiPane, a.worktreePath != nil, a.rex?.worktreeKind != .none {
                             Button("Retry worktree removal") {
                                 Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: false) }
                             }
@@ -303,7 +326,25 @@ struct CardDetailView: View {
 
     @ViewBuilder
     private func startBlock(_ card: Card, _ board: Board) -> some View {
-        let runtime = card.rex != nil ? .rex : (card.t3 != nil ? .t3 : RuntimeRegistry.interactiveRuntime(for: board))
+        let canPickRuntime = RuntimeRegistry.rexEnabled() && T3Client.isInstalled
+            && !board.hasAgentWorkspace && card.rex == nil && card.t3 == nil
+        let runtime = card.rex != nil ? .rex
+            : (card.t3 != nil ? .t3
+               : (canPickRuntime ? (startRuntimeOverride ?? RuntimeRegistry.interactiveRuntime(for: board))
+                  : RuntimeRegistry.interactiveRuntime(for: board)))
+        if canPickRuntime {
+            Picker("Runtime", selection: Binding(
+                get: { runtime },
+                set: { startRuntimeOverride = $0 }
+            )) {
+                Text("Rex").tag(AgentRuntimeKind.rex)
+                Text("T3 Code").tag(AgentRuntimeKind.t3)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityLabel("Agent runtime")
+        }
         if runtime == .rex {
             rexStartBlock(card, board)
         } else {
@@ -337,9 +378,14 @@ struct CardDetailView: View {
                         Text("Choose a Rex repo…").foregroundStyle(Theme.amber)
                         MenuChevron()
                     }
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
                 .menuStyle(.borderlessButton)
-                .buttonStyle(CardButtonStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .accessibilityLabel("Choose Rex repository for card")
             }
         }
@@ -526,36 +572,65 @@ struct CardDetailView: View {
 
     private func statusPicker(_ card: Card, _ board: Board) -> some View {
         let col = board.columns.first { $0.id == card.columnID }
-        return Button {
-            MenuChoice.popUp(board.columns.map { c in
-                MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
-                           checked: c.id == card.columnID) {
+        return Menu {
+            ForEach(board.columns) { c in
+                Button {
                     if c.id != card.columnID { store.moveCard(cardID, toColumn: c.id, byUser: true) }
+                } label: {
+                    if c.id == card.columnID {
+                        Label(c.name, systemImage: "checkmark")
+                    } else {
+                        Text(c.name)
+                    }
                 }
-            })
+            }
         } label: {
             HStack(spacing: 5) {
                 Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
                 Text(col?.name ?? "None")
                 MenuChevron()
             }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         }
-        .buttonStyle(CardButtonStyle())
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Card column")
+        .accessibilityValue(col?.name ?? "None")
     }
 
     private func priorityPicker(_ card: Card) -> some View {
-        Button {
-            MenuChoice.popUp(Priority.allCases.map { p in
-                MenuChoice(title: p.label, image: .tinted(p.symbol, p.tint), checked: p == card.priority) { set(\.priority, p) }
-            })
+        Menu {
+            ForEach(Priority.allCases) { p in
+                Button { set(\.priority, p) } label: {
+                    if p == card.priority {
+                        Label(p.label, systemImage: "checkmark")
+                    } else {
+                        Label(p.label, systemImage: p.symbol)
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: card.priority.symbol).foregroundStyle(card.priority.tint)
                 Text(card.priority == .none ? "Priority" : card.priority.label)
                 MenuChevron()
             }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         }
-        .buttonStyle(CardButtonStyle())
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Card priority")
+        .accessibilityValue(card.priority.label)
     }
 
     @ViewBuilder
@@ -569,6 +644,8 @@ struct CardDetailView: View {
                     }
                 }
                 .buttonStyle(CardButtonStyle(tint: DueFormat.isOverdue(due) ? Theme.red : nil))
+                .accessibilityLabel("Due date")
+                .accessibilityValue(DueFormat.text(due))
                 .popover(isPresented: $showingDuePicker, arrowEdge: .bottom) {
                     DatePicker("Due", selection: Binding(
                         get: { store.card(cardID)?.dueDate ?? .now },
@@ -583,6 +660,7 @@ struct CardDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Remove due date")
+                .accessibilityLabel("Remove due date")
             }
         } else {
             Button {
@@ -592,6 +670,7 @@ struct CardDetailView: View {
                 Label("Due", systemImage: "calendar")
             }
             .buttonStyle(CardButtonStyle())
+            .accessibilityLabel("Set due date")
         }
     }
 

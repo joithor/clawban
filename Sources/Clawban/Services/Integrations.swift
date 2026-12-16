@@ -36,6 +36,7 @@ struct IntegrationStatus: Identifiable, Equatable {
         /// Give Clawban its T3 session, right there.
         case connectT3
         case enableRex
+        case retryRex
         case syncLinear
         /// Open Settings at the service's section.
         case setUp
@@ -91,7 +92,9 @@ struct IntegrationStatus: Identifiable, Equatable {
         case true?:
             return .init(kind: .rex, level: .ok, detail: "Connected")
         case false?:
-            return .init(kind: .rex, level: .failing, detail: "Rex server not reachable. Open Rex.app or start an agent.")
+            return .init(kind: .rex, level: .failing,
+                         detail: "Rex server not reachable. Open Rex.app or start an agent.",
+                         action: .retryRex, actionTitle: "Retry")
         case nil:
             return .init(kind: .rex, level: .busy, detail: "Checking…")
         }

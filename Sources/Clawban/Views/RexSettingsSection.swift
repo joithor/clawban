@@ -285,6 +285,7 @@ struct RexSettingsSection: View {
                 .font(.caption)
                 .foregroundStyle(color)
                 .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)

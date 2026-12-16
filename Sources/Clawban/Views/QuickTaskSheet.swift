@@ -371,7 +371,7 @@ struct QuickTaskSheet: View {
             .frame(width: 524, height: min(CGFloat(matches.count) * 26 + 8, 232))
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+            .shadow(color: .black.opacity(Theme.shadowOpacity(0.5)), radius: 12, y: 6)
             .onChange(of: highlighted) { _, i in
                 if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
             }
@@ -544,9 +544,14 @@ struct QuickTaskSheet: View {
                             .foregroundStyle(rexLink == nil ? Theme.amber : Theme.text)
                         MenuChevron()
                     }
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
                 .menuStyle(.borderlessButton)
-                .buttonStyle(CardButtonStyle())
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .accessibilityLabel("Rex repository")
                 .accessibilityValue(rexLink?.repoTitle ?? "None")
 

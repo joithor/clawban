@@ -30,7 +30,11 @@ enum BoardCompletion {
 
     /// What completing `board` settles. Already-settled threads and threads T3 no longer has aren't counted.
     static func plan(board: Board, cards: [Card]) -> Plan {
-        var plan = Plan(coordinatorThreads: board.coordinatorThreadIDs)
+        let t3Coordinators = [board.mate, board.minion]
+            .compactMap { $0 }
+            .filter { $0.effectiveRuntime == .t3 }
+            .map(\.threadID)
+        var plan = Plan(coordinatorThreads: t3Coordinators)
         for card in cards where card.boardID == board.id {
             guard let agent = card.agent, !agent.isSettled, agent.status != .missing,
                   !board.isCoordinator(agent.threadID) else { continue }
@@ -40,7 +44,8 @@ enum BoardCompletion {
     }
 
     /// The confirmation's text for completing a board.
-    static func completeMessage(_ plan: Plan) -> String {
+    static func completeMessage(_ plan: Plan, runtime: AgentRuntimeKind = .t3) -> String {
+        let noun = runtime == .rex ? "Rex pane" : "T3 thread"
         var parts: [String] = []
         if plan.settleCount > 0 {
             var what: [String] = []
@@ -48,9 +53,9 @@ enum BoardCompletion {
                 what.append(plan.coordinatorThreads.count == 1 ? "the mate" : "the mate and minion")
             }
             if !plan.cardIDs.isEmpty { what.append("\(plan.cardIDs.count) finished agent\(plan.cardIDs.count == 1 ? "" : "s")") }
-            parts.append("Settles \(plan.settleCount) T3 thread\(plan.settleCount == 1 ? "" : "s") (\(what.joined(separator: " and "))).")
+            parts.append("Settles \(plan.settleCount) \(noun)\(plan.settleCount == 1 ? "" : "s") (\(what.joined(separator: " and "))).")
         } else {
-            parts.append("No T3 threads to settle.")
+            parts.append("No \(noun)s to settle.")
         }
         if plan.skipped > 0 {
             parts.append("Skips \(plan.skipped) agent\(plan.skipped == 1 ? "" : "s") still running, waiting on you, failed, or with an open PR.")

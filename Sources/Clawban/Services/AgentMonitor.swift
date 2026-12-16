@@ -408,8 +408,12 @@ final class AgentMonitor {
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
     /// or a start is already in flight. A second thread would compete for the same branch.
     func startRefusal(cardID: UUID) -> String? {
-        if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in T3 once it's up." }
-        if store.card(cardID)?.agent?.isLive == true { return "This card's agent is already running; open it in T3." }
+        let card = store.card(cardID)
+        let board = card.flatMap { store.board($0.boardID) }
+        let isRex = (card?.effectiveRuntime ?? board?.effectiveRuntime) == .rex
+        let target = isRex ? "Rex" : "T3"
+        if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in \(target) once it's up." }
+        if card?.agent?.isLive == true { return "This card's agent is already running; open it in \(target)." }
         return nil
     }
 
@@ -462,11 +466,19 @@ final class AgentMonitor {
                 rexModel: rexModel ?? rexWorkspace.models?.agent?.model,
                 allowSlashPassthrough: card.allowSlashPassthrough == true
             )
+            let previousRex = card.agent?.effectiveRuntime == .rex ? card.agent?.rex : nil
+            let previousPRs = card.agent?.pullRequests ?? []
             do {
                 let result = try await runtime.start(req)
+                if let previousRex, let rexRT = runtime as? RexRuntime {
+                    rexRT.tokenStore.revokeToken(agentID: previousRex.agentID)
+                    CLIModelCatalog.deletePromptFile(agentID: previousRex.agentID, promptsDirectory: rexRT.promptsDirectory)
+                    rexRT.telemetry.deleteStateFiles(agentID: previousRex.agentID)
+                    rexRT.telemetry.clearRecordedExit(for: previousRex.blockID)
+                }
                 var agent = CardAgent(threadID: result.threadID, link: result.link, status: .starting,
                                       branch: result.branch, worktreePath: result.worktreePath,
-                                      runtime: .rex, rex: result.rex)
+                                      pullRequests: previousPRs, runtime: .rex, rex: result.rex)
                 agent.startedAt = now()
                 store.setAgent(agent, for: cardID)
                 mateState.setBaseline(cardID: cardID, agent: agent)
@@ -534,6 +546,7 @@ final class AgentMonitor {
                     updated.waitingRequest = nil
                     updated.waitingKind = nil
                     updated.turnDismissed = nil
+                    updated.updatedAt = now()
                     store.setAgent(updated, for: cardID)
                 }
                 lastError = nil
@@ -541,7 +554,6 @@ final class AgentMonitor {
                    let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
                     queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
                 }
-                await refresh(cardID: cardID)
             } catch {
                 lastError = error.localizedDescription
             }
@@ -587,6 +599,7 @@ final class AgentMonitor {
         }
         do {
             _ = try await rexRT.rexClient.listSessions()
+            if rexReachable == false { lastError = nil }
             rexReachable = true
         } catch {
             rexReachable = false
@@ -610,9 +623,14 @@ final class AgentMonitor {
                 return message
             }
             let threadID = old.threadID
+            let approveCloveSteps: Bool = {
+                guard let card = store.card(cardID), let board = store.board(card.boardID) else { return false }
+                return AppStore.effectiveRex(card, board)?.approvesCloveSteps ?? false
+            }()
             do {
                 if let rexRT = runtime as? RexRuntime {
-                    try await rexRT.settle(agent: old, settled: true, removeWorktree: removeWorktree, keepForks: keepForks)
+                    try await rexRT.settle(agent: old, settled: true, removeWorktree: removeWorktree,
+                                           keepForks: keepForks, approveCloveSteps: approveCloveSteps)
                 } else {
                     try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
                 }
@@ -1284,6 +1302,7 @@ final class AgentMonitor {
                             rexReachable = false
                             lastError = error.localizedDescription
                         case .success(let snap):
+                            if rexReachable == false { lastError = nil }
                             rexReachable = true
                             if let outcome = commitRexSnapshot(card: item.card, old: item.old, snap: snap,
                                                                expectedGeneration: item.gen) {
@@ -1334,9 +1353,15 @@ final class AgentMonitor {
             && (snap.status == .running || snap.status == .waiting)
             && snap.updatedAt.flatMap { snapAt in agent.lastFinishedAt.map { snapAt > $0 } } == true
 
+        // Ignore a pre-send stale `.completed` hook snapshot while optimistically `.running` after `send(cardID:message:)`.
+        let isStalePreSendCompleted: Bool = sameBlock && !hasRecordedExit
+            && agent.status == .running && snap.status == .completed
+            && snap.updatedAt.flatMap { snapAt in agent.updatedAt.map { snapAt <= $0 } } == true
+
         let keepSticky: Bool = sameBlock && !isLiveNextTurn && (
             (agent.status == .failed && snap.status != .failed)
                 || (agent.status == .completed && snap.status != .completed && snap.status != .failed)
+                || isStalePreSendCompleted
         )
         var newFailure = false
 
@@ -1451,6 +1476,7 @@ final class AgentMonitor {
         let snap: AgentSnapshot
         do {
             snap = try await runtime.snapshot(for: old)
+            if rexReachable == false { lastError = nil }
             rexReachable = true
         } catch {
             rexReachable = false

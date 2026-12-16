@@ -235,14 +235,15 @@ struct SettingsView: View {
         }
         LabeledContent("Projects") { Text("\(t3ProjectCount)").foregroundStyle(.secondary) }
         LabeledContent("Status") {
-            Text(agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
+            Text(!T3Client.isInstalled ? "Not installed"
+                 : agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
                 .foregroundStyle(.secondary)
         }
         LabeledContent("Thread control") {
             HStack(spacing: 8) {
                 if t3Connecting { ProgressView().controlSize(.small) }
-                Text(agents.t3Control?.label ?? "Checking…")
-                    .foregroundStyle(agents.t3Control == .connected ? .green : .secondary)
+                Text(!T3Client.isInstalled ? "Unavailable" : (agents.t3Control?.label ?? "Checking…"))
+                    .foregroundStyle(T3Client.isInstalled && agents.t3Control == .connected ? .green : .secondary)
                 if case .rejected? = agents.t3Control {
                     Button("Reconnect") { Task { await connectT3() } }.disabled(t3Connecting)
                 }

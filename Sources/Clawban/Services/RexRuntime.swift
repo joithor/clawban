@@ -131,7 +131,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             case .dirtyWorktree(let path):
                 return "Worktree at \(path) has uncommitted changes; not removing automatically."
             case .multiPaneWindow(let count):
-                return "Rex window has \(count) panes; settle manually in Rex or confirm closing all panes."
+                return "Rex window has \(count) panes; close the extra panes in Rex or detach this card."
             }
         }
     }
@@ -689,7 +689,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         try await settle(agent: agent, settled: settled, removeWorktree: removeWorktree, keepForks: false)
     }
 
-    func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool, keepForks: Bool) async throws {
+    func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool, keepForks: Bool,
+                approveCloveSteps: Bool = false) async throws {
         guard settled else { throw RuntimeError.unsettleUnsupported }
         guard let rex = agent.rex else { throw RuntimeError.missingRexRef }
 
@@ -720,7 +721,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
         // Remove worktree first when requested (if Clove refuses forks, pane stays alive and card stays open for recovery).
         if let mainRoot = resolvedRepoRoot, let wtPath = agent.worktreePath {
-            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, false, keepForks)
+            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, approveCloveSteps, keepForks)
         }
 
         // Close the pane in Rex if it still exists and revoke credentials/prompt/state files.

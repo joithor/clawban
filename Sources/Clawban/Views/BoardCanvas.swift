@@ -57,6 +57,7 @@ struct BoardCanvas: View, Equatable {
     var onImport: (UUID) -> Void
     var onNewSession: (UUID) -> Void
     var onImportSession: (UUID) -> Void
+    var onImportT3Session: (UUID) -> Void = { _ in }
 
     /// The last size this canvas had while active. A hidden canvas keeps it as a fixed frame, so the
     /// window or the mate panel changing the board's width never re-lays out its columns.
@@ -136,7 +137,8 @@ struct BoardCanvas: View, Equatable {
                                 let isDragged = drag.columnID == column.id
                                 ColumnView(board: board, column: column, cardIDs: cardIDs(column.id), drag: drag,
                                            visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
-                                           onImport: onImport, onNewSession: onNewSession, onImportSession: onImportSession)
+                                           onImport: onImport, onNewSession: onNewSession,
+                                           onImportSession: onImportSession, onImportT3Session: onImportT3Session)
                                     .opacity(isDragged ? 0 : 1)
                                     .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
                             }

@@ -6,7 +6,8 @@ import Foundation
 enum AppDefaults {
     static let demoSuite = "app.clawban.demo"
     static let current: UserDefaults = {
-        guard ProcessInfo.processInfo.arguments.contains("-demo"),
+        let args = ProcessInfo.processInfo.arguments
+        guard (args.contains("-demo") || args.contains("-demo-rex")),
               let d = UserDefaults(suiteName: demoSuite) else { return .standard }
         return d
     }()

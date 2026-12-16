@@ -61,7 +61,12 @@ final class MateChat {
     @ObservationIgnored private var rexRuntime: RexRuntime?
     @ObservationIgnored private var rexTranscriptSource: (any MateTranscriptSource)?
     @ObservationIgnored private var rexSender: (@Sendable (String) async throws -> Void)?
-    @ObservationIgnored private var confirmedRexSends: [(item: TranscriptItem, sourceCountAtSend: Int)] = []
+    private struct ConfirmedRexSend {
+        var item: TranscriptItem
+        var afterOrdinal: Int
+        var captureTextAtSend: String?
+    }
+    @ObservationIgnored private var confirmedRexSends: [ConfirmedRexSend] = []
     @ObservationIgnored private var lastRexSourceItems: [TranscriptItem] = []
     private(set) var snapshot: T3ThreadSnapshot?
     private(set) var rexStatus: AgentStatus?
@@ -109,7 +114,7 @@ final class MateChat {
         var changed = false
         if let rex, rex != self.rexRef { self.rexRef = rex; changed = true }
         if let workspaceRoot, workspaceRoot != self.rexWorkspaceRoot { self.rexWorkspaceRoot = workspaceRoot; changed = true }
-        if let rexRuntime, self.rexRuntime == nil { self.rexRuntime = rexRuntime; changed = true }
+        if self.rexRuntime !== rexRuntime { self.rexRuntime = rexRuntime; changed = true }
         if changed || self.rexTranscriptSource == nil {
             self.rexTranscriptSource = Self.makeRexTranscriptSource(rex: self.rexRef, workspaceRoot: self.rexWorkspaceRoot, rexRuntime: self.rexRuntime)
         }
@@ -171,7 +176,11 @@ final class MateChat {
     }
 
     private func refreshRex() async {
-        guard let rex = rexRef, let rexRuntime else { return }
+        guard let rex = rexRef else { return }
+        guard let rexRuntime else {
+            self.error = "Rex runtime is disabled in Settings."
+            return
+        }
         let synthetic = CardAgent(threadID: threadID, status: rexStatus ?? .running,
                                   worktreePath: rexWorkspaceRoot, runtime: .rex, rex: rex)
         do {
@@ -227,20 +236,26 @@ final class MateChat {
     }
 
     private func applyRexTranscript(sourceItems: [TranscriptItem]) {
-        // Drop confirmed optimistic sends once the backing transcript has recorded a newer matching user message
-        // (or any new capture/JSONL message containing the sent text).
+        // Drop confirmed optimistic sends once either:
+        // (a) a capture item (`rex-capture-*`) changed since send (and contains the sent text or reflects a newer capture), or
+        // (b) a JSONL item with `ordinal > afterOrdinal` contains the sent text (works even when capped at 300 items).
         confirmedRexSends.removeAll { pending in
-            guard sourceItems.count > pending.sourceCountAtSend else { return false }
-            let tail = sourceItems.dropFirst(pending.sourceCountAtSend)
-            if case .message(_, let sentText, _, _) = pending.item.kind, !sentText.isEmpty {
-                return tail.contains { item in
-                    if case .message(_, let txt, _, _) = item.kind {
-                        return txt.contains(sentText)
-                    }
-                    return false
+            guard case .message(_, let sentText, _, _) = pending.item.kind, !sentText.isEmpty else {
+                return true
+            }
+            if let captureItem = sourceItems.first(where: { $0.id.hasPrefix("rex-capture-") }),
+               case .message(_, let captureText, _, _) = captureItem.kind {
+                if captureText != pending.captureTextAtSend && captureText.contains(sentText) {
+                    return true
                 }
             }
-            return true
+            return sourceItems.contains { item in
+                guard item.ordinal > pending.afterOrdinal, !item.id.hasPrefix("rex-capture-") else { return false }
+                if case .message(_, let txt, _, _) = item.kind {
+                    return txt.contains(sentText)
+                }
+                return false
+            }
         }
         var merged = sourceItems
         var nextOrd = (merged.last?.ordinal ?? 0) + 1
@@ -338,7 +353,7 @@ final class MateChat {
                         try await customSender(message)
                     } else {
                         guard let rex = rexRef, let rexRuntime else {
-                            throw RexClient.ClientError.rexUnavailable
+                            throw T3Error(message: "Rex runtime is disabled in Settings.")
                         }
                         let link = MateLink(threadID: threadID, link: nil, startedAt: .now, runtime: .rex, rex: rex)
                         try await rexRuntime.sendToCoordinator(link, message: message, automated: false)
@@ -359,7 +374,16 @@ final class MateChat {
                         updatedAt: "",
                         kind: .message(isUser: true, text: trimmed, images: sentImages, fromAgent: false)
                     )
-                    confirmedRexSends.append((item: sentItem, sourceCountAtSend: lastRexSourceItems.count))
+                    let maxSourceOrdinal = lastRexSourceItems.map(\.ordinal).max() ?? 0
+                    let captureText: String? = lastRexSourceItems.first(where: { $0.id.hasPrefix("rex-capture-") }).flatMap { item in
+                        if case .message(_, let txt, _, _) = item.kind { return txt }
+                        return nil
+                    }
+                    confirmedRexSends.append(ConfirmedRexSend(
+                        item: sentItem,
+                        afterOrdinal: maxSourceOrdinal,
+                        captureTextAtSend: captureText
+                    ))
                     applyRexTranscript(sourceItems: lastRexSourceItems)
                     return true
                 } catch {
@@ -682,7 +706,7 @@ struct MatePanel: View {
                     Task { await startMate() }
                 } label: {
                     HStack(spacing: 6) {
-                        if starting { Spinner(color: .white, size: 10) } else { Image(systemName: "sparkles") }
+                        if starting { Spinner(color: Theme.onColor(Theme.amber), size: 10) } else { Image(systemName: "sparkles") }
                         Text(starting ? "Starting…" : "Start mate session")
                     }
                 }
@@ -700,7 +724,7 @@ struct MatePanel: View {
                     Task { await startMate() }
                 } label: {
                     HStack(spacing: 6) {
-                        if starting { Spinner(color: .white, size: 10) } else { Image(systemName: "sparkles") }
+                        if starting { Spinner(color: Theme.onColor(Theme.amber), size: 10) } else { Image(systemName: "sparkles") }
                         Text(starting ? "Starting…" : "Start mate session")
                     }
                 }
@@ -1104,7 +1128,7 @@ struct MateConversation: View {
                     if chat.draft.isEmpty {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the images"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
-                             : chat.isActive ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
+                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
@@ -1366,7 +1390,12 @@ struct ThreadPicker: View {
                     HStack { Spinner(); Text("Loading threads…").foregroundStyle(.secondary) }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error {
-                    Text(error).foregroundStyle(.red).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 10) {
+                        Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
+                        Button("Retry") { Task { await load() } }
+                            .buttonStyle(CardButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if threads.isEmpty {
                     Text("No threads in this project yet.").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1399,15 +1428,19 @@ struct ThreadPicker: View {
         }
         .padding(16)
         .frame(width: 460)
-        .task {
-            guard let t3 = board.t3 else {
-                error = "Link the board to a T3 Code project first."
-                loading = false
-                return
-            }
-            do { threads = try await T3Client.threads(projectID: t3.projectID) } catch { self.error = error.localizedDescription }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        guard let t3 = board.t3 else {
+            error = "Link the board to a T3 Code project first."
             loading = false
+            return
         }
+        do { threads = try await T3Client.threads(projectID: t3.projectID) } catch { self.error = error.localizedDescription }
+        loading = false
     }
 }
 
@@ -1433,7 +1466,12 @@ struct RexMatePicker: View {
                     HStack { Spinner(); Text("Inspecting Rex panes…").foregroundStyle(.secondary) }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error {
-                    Text(error).foregroundStyle(.red).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 10) {
+                        Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
+                        Button("Retry") { Task { await load() } }
+                            .buttonStyle(CardButtonStyle())
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if panes.isEmpty {
                     Text("No active Rex panes found. Start a session in Rex.app first.").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1489,15 +1527,19 @@ struct RexMatePicker: View {
         }
         .padding(16)
         .frame(width: 480)
-        .task {
-            let client = agents.rexRuntime?.rexClient ?? RexClient()
-            do {
-                panes = try await RexImportLogic.discoverPanes(client: client)
-            } catch {
-                self.error = error.localizedDescription
-            }
-            loading = false
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        let client = agents.rexRuntime?.rexClient ?? RexClient()
+        do {
+            panes = try await RexImportLogic.discoverPanes(client: client)
+        } catch {
+            self.error = error.localizedDescription
         }
+        loading = false
     }
 }
 

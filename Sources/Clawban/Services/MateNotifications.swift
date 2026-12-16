@@ -124,7 +124,13 @@ struct MateNotifications {
         let msg = new.lastMessage ?? ""
 
         if new.needsInput && !old.needsInput {
-            candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", String(msg.hashValue))))
+            let dedupDetail: String
+            if new.effectiveRuntime == .rex {
+                dedupDetail = "\(msg)|\(new.waitingRequest ?? "")|\(new.updatedAt?.timeIntervalSince1970 ?? 0)"
+            } else {
+                dedupDetail = String(msg.hashValue)
+            }
+            candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", dedupDetail)))
         }
         if old.needsInput && !new.needsInput && new.status != .failed && new.status != .missing {
             candidates.append((.answered(nil), key("answered", String(old.lastMessage?.hashValue ?? 0))))

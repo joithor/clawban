@@ -237,8 +237,6 @@ struct RexImportSheet: View {
                     .onSubmit {
                         if let current = currentSelection { importCandidate(current) }
                     }
-                    .onKeyPress(.downArrow) { moveHighlight(by: 1); return .handled }
-                    .onKeyPress(.upArrow) { moveHighlight(by: -1); return .handled }
                 Button { Task { await loadPanes() } } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11))
                 }
@@ -321,7 +319,9 @@ struct RexImportSheet: View {
         .padding(16)
         .frame(width: 580)
         .background(Theme.column)
-        .onAppear { searchFocused = true }
+        .onKeyPress(.downArrow) { moveHighlight(by: 1); return .handled }
+        .onKeyPress(.upArrow) { moveHighlight(by: -1); return .handled }
+        .onAppear { DispatchQueue.main.async { searchFocused = true } }
         .onChange(of: query) { highlightedID = nil }
         .task { await loadPanes() }
     }
@@ -333,43 +333,51 @@ struct RexImportSheet: View {
 
     private func paneRow(_ item: RexImportLogic.PaneCandidate, highlighted: Bool) -> some View {
         let onBoard = existingBoard(for: item)
-        return HStack(spacing: 8) {
-            RexLogo(size: 15)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(item.displayTitle)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(onBoard == nil ? Theme.text : Theme.textDim)
-                        .lineLimit(1)
-                    Chip(text: item.inferredCLI.rawValue, mono: true)
-                }
-                HStack(spacing: 6) {
-                    Text(item.sessionLabel)
-                    if let cwd = item.cwd, !cwd.isEmpty {
-                        Text("· " + cwd.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
-                    }
-                }
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let onBoard {
-                Chip(text: "On \(onBoard)", tint: Theme.textDim)
-                    .accessibilityLabel("Already imported on \(onBoard)")
+        return Button {
+            if highlightedID == item.id, onBoard == nil {
+                importCandidate(item)
             } else {
-                Text(item.blockID)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Theme.textFaint)
+                highlightedID = item.id
             }
+        } label: {
+            HStack(spacing: 8) {
+                RexLogo(size: 15)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.displayTitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(onBoard == nil ? Theme.text : Theme.textDim)
+                            .lineLimit(1)
+                        Chip(text: item.inferredCLI.rawValue, mono: true)
+                    }
+                    HStack(spacing: 6) {
+                        Text(item.sessionLabel)
+                        if let cwd = item.cwd, !cwd.isEmpty {
+                            Text("· " + cwd.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
+                        }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let onBoard {
+                    Chip(text: "On \(onBoard)", tint: Theme.textDim)
+                        .accessibilityLabel("Already imported on \(onBoard)")
+                } else {
+                    Text(item.blockID)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Theme.textFaint)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle())
-        .gesture(TapGesture(count: 2).onEnded {
-            if onBoard == nil { importCandidate(item) }
-        }.exclusively(before: TapGesture().onEnded { highlightedID = item.id }))
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
         .accessibilityLabel("\(item.displayTitle), \(item.inferredCLI.displayName), session \(item.sessionLabel)")
         .accessibilityValue(onBoard.map { "On \($0)" } ?? "Available to import")
+        .accessibilityAction(named: "Import Pane") {
+            if onBoard == nil { importCandidate(item) }
+        }
     }
 
     private func moveHighlight(by delta: Int) {

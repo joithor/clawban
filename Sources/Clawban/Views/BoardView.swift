@@ -24,6 +24,7 @@ struct BoardView: View {
     @State private var sessionTarget: ColumnTarget?
     /// "Import T3 Session…": a thread the user started in T3 Code, as a card (in that column, or by its state).
     @State private var t3ImportTarget: ColumnTarget?
+    @State private var forceT3ImportTarget: ColumnTarget?
     @State private var linkTarget: LinkTarget?
     @State private var prLabelsTarget: PRLabelsTarget?
     @State private var switchThreadTarget: PRLabelsTarget?
@@ -187,6 +188,9 @@ struct BoardView: View {
                 T3ImportSheet(boardID: board.id, columnID: target.columnID)
             }
         }
+        .sheet(item: $forceT3ImportTarget) { target in
+            T3ImportSheet(boardID: board.id, columnID: target.columnID)
+        }
         // A card's "Link Linear Ticket…" (context menu): only this board's cards.
         .onReceive(NotificationCenter.default.publisher(for: .linkLinearIssue)) { note in
             guard let id = note.object as? UUID, store.card(id)?.boardID == board.id else { return }
@@ -225,7 +229,8 @@ struct BoardView: View {
                                     addRequest: $addRequest,
                                     onImport: { importTarget = ColumnTarget(columnID: $0) },
                                     onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
-                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
+                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) },
+                                    onImportT3Session: { forceT3ImportTarget = ColumnTarget(columnID: $0) })
                             .equatable()
                             .environment(store)
                             .environment(agents)
@@ -264,9 +269,12 @@ struct BoardView: View {
         if let err = agents.lastError {
             let mentionsT3 = err.localizedCaseInsensitiveContains("t3") || err.localizedCaseInsensitiveContains("thread")
             let isRexErr = !mentionsT3 && (board.rex != nil || err.localizedCaseInsensitiveContains("rex"))
-            let offersRexLaunch = isRexErr && (err.localizedCaseInsensitiveContains("not running")
+            let offersRexLaunch = isRexErr && (agents.rexReachable == false
+                                               || err.localizedCaseInsensitiveContains("not running")
                                                || err.localizedCaseInsensitiveContains("remote control")
-                                               || err.localizedCaseInsensitiveContains("not reachable"))
+                                               || err.localizedCaseInsensitiveContains("not reachable")
+                                               || err.localizedCaseInsensitiveContains("connect")
+                                               || err.localizedCaseInsensitiveContains("daemon"))
             Banner(
                 text: isRexErr ? "Rex: \(err)" : "T3 Code: \(err)",
                 symbol: "exclamationmark.octagon.fill",
@@ -474,6 +482,7 @@ struct ColumnView: View {
     var onImport: (UUID) -> Void = { _ in }
     var onNewSession: (UUID) -> Void = { _ in }
     var onImportSession: (UUID) -> Void = { _ in }
+    var onImportT3Session: (UUID) -> Void = { _ in }
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -548,15 +557,22 @@ struct ColumnView: View {
                 .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
             let isRexBoard = RuntimeRegistry.interactiveRuntime(for: board) == .rex
+            let showMixedImport = isRexBoard && T3Client.isInstalled && !board.hasAgentWorkspace
             HeaderIconButton(symbol: "plus",
                              help: isRexBoard ? "New or imported Rex session, card, or Linear import"
                                               : "New or imported T3 session, card, or Linear import") {
-                MenuChoice.popUp([
+                var choices = [
                     MenuChoice(title: isRexBoard ? "New Rex Session…" : "New T3 Session…") { onNewSession(column.id) },
                     MenuChoice(title: isRexBoard ? "Import Rex Session…" : "Import T3 Session…") { onImportSession(column.id) },
+                ]
+                if showMixedImport {
+                    choices.append(MenuChoice(title: "Import T3 Session…") { onImportT3Session(column.id) })
+                }
+                choices.append(contentsOf: [
                     MenuChoice(title: "New Card") { adding = true },
                     MenuChoice(title: "Import from Linear…") { onImport(column.id) },
                 ])
+                MenuChoice.popUp(choices)
             }
             HeaderIconButton(symbol: "arrow.right.and.line.vertical.and.arrow.left", help: "Collapse column") { setCollapsed(true) }
         }
