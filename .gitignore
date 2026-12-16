@@ -3,3 +3,7 @@ build/
 .DS_Store
 xcuserdata/
 .claude/settings.local.json
+
+# Release artifacts and agent worktree copies
+dist/
+.claude/worktrees/

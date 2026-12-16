@@ -16,12 +16,14 @@ struct ContentView: View {
     /// Read once at launch: feeding the live width back as `ideal` would fight the user's drag.
     @State private var sidebarWidth = PanelWidth.sidebar.saved()
     @State private var sidebarSaver = SidebarWidthSaver()
+    @State private var history = NavigationHistory()
 
     var body: some View {
         @Bindable var store = store
         NavigationSplitView {
             SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard)
                 .environment(suggestedMates)
+                .environment(history)
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
@@ -49,6 +51,13 @@ struct ContentView: View {
         .background { WindowThemeBridge(palette: Theme.palette) }
         // The card panel lives in BoardView, over the board's trailing edge.
         .background { CloseCardPanelShortcut() }
+        .background { MouseNavigationMonitor(back: { history.goBack(in: store) }, forward: { history.goForward(in: store) }) }
+        // Every board or card-panel change is a place to come back to, however it was made.
+        .onChange(of: NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID), initial: true) { _, place in
+            history.record(place)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .navigateBack)) { _ in history.goBack(in: store) }
+        .onReceive(NotificationCenter.default.publisher(for: .navigateForward)) { _ in history.goForward(in: store) }
         .sheet(isPresented: $showingNewBoard) {
             BoardSettingsSheet(existing: nil)
         }
@@ -395,6 +404,7 @@ struct SidebarView: View {
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
     @Environment(SuggestedMates.self) private var suggested
+    @Environment(NavigationHistory.self) private var history
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
     @Binding var prefillBoard: BoardPrefill?
@@ -449,6 +459,14 @@ struct SidebarView: View {
             Rectangle().fill(Theme.sidebarBorder).frame(width: 1).ignoresSafeArea()
         }
         .toolbar {
+            ToolbarItemGroup {
+                Button { history.goBack(in: store) } label: { Label("Back", systemImage: "chevron.left") }
+                    .disabled(!history.canGoBack)
+                    .help("Back (⌘[ or the mouse's back button)")
+                Button { history.goForward(in: store) } label: { Label("Forward", systemImage: "chevron.right") }
+                    .disabled(!history.canGoForward)
+                    .help("Forward (⌘] or the mouse's forward button)")
+            }
             ToolbarItem {
                 Menu {
                     Button("New Board…") { showingNewBoard = true }

@@ -116,6 +116,11 @@ struct ClawbanApp: App {
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Board") {
+                Button("Back") { NotificationCenter.default.post(name: .navigateBack, object: nil) }
+                    .keyboardShortcut("[", modifiers: [.command])
+                Button("Forward") { NotificationCenter.default.post(name: .navigateForward, object: nil) }
+                    .keyboardShortcut("]", modifiers: [.command])
+                Divider()
                 Button("Find Agent…") { AgentSearchRequest.show { openWindow(id: "main") } }
                     .keyboardShortcut("k", modifiers: [.command])
                 Divider()
