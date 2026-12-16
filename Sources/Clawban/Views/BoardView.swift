@@ -929,16 +929,19 @@ private struct CardChrome: ViewModifier {
     /// The card's column color, used only when Settings → "Color by status" is on.
     var statusTint: Color?
     @AppStorage(Theme.statusColorsKey) private var statusColors = false
+    @AppStorage(Theme.loudWorkingKey) private var loudWorking = false
     @State private var hovering = false
     @Environment(\.clawGrip) private var grip
 
     func body(content: Content) -> some View {
         let lift = hovering && !floating
         let tint = statusColors ? statusTint : nil
-        let border = special ?? (isSelected ? Theme.accent : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
+        let loud = working && loudWorking
+        let border = special ?? (isSelected ? Theme.accent : loud ? Theme.working.opacity(hovering ? 1 : 0.85)
+                                 : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
                                  : tint.map { $0.opacity(hovering ? 0.65 : 0.4) }
                                  ?? (hovering ? Theme.hairlineStrong : Theme.cardBorder))
-        let lineWidth = special != nil || isSelected ? 1.5 : 1
+        let lineWidth = special != nil || isSelected || loud ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
@@ -950,7 +953,8 @@ private struct CardChrome: ViewModifier {
                 }
                 if working {
                     DentedCardShape(grip: grip ?? 0)
-                        .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
+                        .fill(LinearGradient(colors: loud ? [Theme.working.opacity(0.38), Theme.working.opacity(0.1)]
+                                                          : [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
                                              startPoint: .top, endPoint: .bottom))
                 }
                 if let grip { DentShade(grip: grip) }
@@ -963,6 +967,9 @@ private struct CardChrome: ViewModifier {
                     RoundedRectangle(cornerRadius: 9).strokeBorder(border, lineWidth: lineWidth)
                 }
             }
+            // The glow: a purple halo around the card, on top of the plain shadow. Static, so a board of working
+            // cards costs no animation frames.
+            .shadow(color: loud ? Theme.working.opacity(hovering ? 0.75 : 0.55) : .clear, radius: loud ? 11 : 0)
             .offset(y: lift ? -1 : 0)
             // One shape for hover hit-testing: without it every pointer move tested each text run and chip.
             .contentShape(RoundedRectangle(cornerRadius: 9))

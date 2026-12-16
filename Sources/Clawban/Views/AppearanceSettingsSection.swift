@@ -4,6 +4,7 @@ import SwiftUI
 struct AppearanceSettingsSection: View {
     @Environment(ThemeStore.self) private var themes
     @AppStorage(Theme.statusColorsKey) private var statusColors = false
+    @AppStorage(Theme.loudWorkingKey) private var loudWorking = false
 
     private struct Option: Identifiable {
         var id: String
@@ -73,6 +74,9 @@ struct AppearanceSettingsSection: View {
 
             Toggle("Color columns and cards by status", isOn: $statusColors)
                 .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
+
+            Toggle("Louder cards while an agent is working", isOn: $loudWorking)
+                .help("A card an agent is working on gets a brighter purple fill, a stronger border and a glow.")
 
             if themes.selectionSupportsAppearancePicker {
                 Picker("Appearance", selection: $themes.appearanceMode) {
