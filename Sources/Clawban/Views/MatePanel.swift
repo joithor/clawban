@@ -375,7 +375,7 @@ struct MatePanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
+            Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
             Text("Mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
             if let m = board.mate {
                 MateStatusChip(chat: MateChat.forThread(m.threadID))
@@ -516,7 +516,7 @@ struct MateStatusChip: View {
                 Spinner(color: Theme.blue, size: 9)
                 Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
             } else if let s = chat.status {
-                Circle().fill(s.isFinishedBadly ? Theme.red : Theme.green.opacity(0.8)).frame(width: 6, height: 6)
+                if s.isFinishedBadly { Circle().fill(Theme.red).frame(width: 6, height: 6) }
                 Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
             }
         }

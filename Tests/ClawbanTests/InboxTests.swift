@@ -215,6 +215,19 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(items[54].id)?.item.resolution, "A54", "A resolved item stays as it was")
     }
 
+    func testSidebarBadgeCountsOnlyWhatNeedsTheUser() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        XCTAssertEqual(board.inboxNeedsUserCount, 0)
+        board.inbox = [InboxItem(kind: .fyi, summary: "Shipped", detail: "")]
+        XCTAssertEqual(board.inboxNeedsUserCount, 0, "An FYI asks nothing of the user")
+        XCTAssertEqual(board.openInboxCount, 1)
+        var held = InboxItem(kind: .decision, summary: "With the mate", detail: "")
+        held.discussedAt = .now
+        board.inbox? += [held, InboxItem(kind: .decision, summary: "Pick", detail: ""),
+                         InboxItem(kind: .action, summary: "Do", detail: "")]
+        XCTAssertEqual(board.inboxNeedsUserCount, 2)
+    }
+
     func testOldBoardJSONWithoutInboxDecodes() throws {
         let board = Board(name: "B", columns: Board.personalColumns())
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(board)) as? [String: Any])

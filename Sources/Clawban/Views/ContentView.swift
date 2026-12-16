@@ -180,11 +180,6 @@ struct AgentRow: View {
                         .font(.system(size: 12.5))
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
-                    if store.agentGroup(card) == .recentlyFinished {
-                        Spacer(minLength: 2)
-                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                            .help("Finished since you last opened it in T3")
-                    }
                     if let status = reviewStatus(card) {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status)
@@ -285,7 +280,8 @@ struct BoardRow: View {
         if let board = store.board(boardID) { rowContent(board) }
     }
 
-    /// The icon, name and badges; only the icon and a text field while renaming.
+    /// The icon, name and badges; only badges that ask something of the user get a color or an icon.
+    /// Just the board icon and a text field while renaming.
     private func rowLabel(_ board: Board) -> some View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
@@ -310,20 +306,17 @@ struct BoardRow: View {
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
-                if board.mate != nil {
-                    Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help("This board has a mate T3 thread")
-                }
                 if board.linear?.lastSyncError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
-                if board.openInboxCount > 0 {
-                    Text("\(board.openInboxCount)")
+                let inbox = board.inboxNeedsUserCount
+                if inbox > 0 {
+                    Text("\(inbox)")
                         .font(.system(size: 9, weight: .semibold)).foregroundStyle(.black)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
-                        .help("\(board.openInboxCount) inbox item(s) from the minion")
+                        .help("\(inbox) inbox item(s) from the minion need you")
                 }
                 if waiting > 0 {
                     Image(systemName: "questionmark.bubble.fill").font(.caption2).foregroundStyle(.orange)

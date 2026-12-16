@@ -355,7 +355,6 @@ struct BoardStatsBar: View {
                         Text("Sync failed").foregroundStyle(Theme.amber)
                             .help(l.lastSyncError ?? "")
                     } else {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green.opacity(0.8))
                         if let at = l.lastSyncedAt {
                             TimelineView(.periodic(from: .now, by: 15)) { _ in
                                 Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
@@ -374,7 +373,7 @@ struct BoardStatsBar: View {
                     Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.textDim)
                     Text(t.projectTitle).foregroundStyle(Theme.text)
                     Chip(text: t.baseBranch, mono: true, symbol: "arrow.triangle.branch")
-                    if t.autoMoveCards { Chip(text: "auto-move", tint: Theme.green) }
+                    if t.autoMoveCards { Chip(text: "auto-move") }
                 }
             }
             if !board.linkedCanvases.isEmpty {
@@ -850,7 +849,7 @@ struct CardView: View, Equatable {
         HStack(alignment: .top, spacing: 6) {
             CardTitle(card: card, board: board, isDone: isDone)
             if card.isHandsOff {
-                Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
+                Chip(text: "You", symbol: "hand.raised")
                     .help("Hands-off: you handle this card; the mate leaves it alone")
             }
             if card.agent != nil && !card.movesWithAgent && autoMove {
