@@ -65,4 +65,24 @@ final class ComposerMarkdownTests: XCTestCase {
         let codeFont = storage.attribute(.font, at: (before as NSString).range(of: "let").location, effectiveRange: nil) as? NSFont
         XCTAssertTrue(codeFont?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false)
     }
+
+    func testCodeBlocksAreOneBoxNotStripedLines() {
+        let md = "before\n```swift\nlet y = 1\n\nlet z = 2\n```\nafter `x`\n```\nopen"
+        let font = NSFont.systemFont(ofSize: 12)
+        let storage = NSTextStorage(string: md)
+        ComposerMarkdown.style(storage, font: font, color: .white, accent: .systemBlue)
+        let ns = md as NSString
+        let blocks = ComposerMarkdown.codeBlockRanges(in: storage).map { ns.substring(with: $0) }
+        XCTAssertEqual(blocks, ["```swift\nlet y = 1\n\nlet z = 2\n```", "```\nopen"],
+                       "one run per block, blank lines and both fences included; an unclosed block runs to the end")
+        // No per-line highlight inside a block, and its text is inset into the box.
+        let inBlock = ns.range(of: "let z").location
+        XCTAssertNil(storage.attribute(.backgroundColor, at: inBlock, effectiveRange: nil))
+        let style = storage.attribute(.paragraphStyle, at: inBlock, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(style?.headIndent, ComposerMarkdown.codeBlockInset)
+        // Inline code keeps its own highlight; text outside blocks has no inset.
+        XCTAssertNotNil(storage.attribute(.backgroundColor, at: ns.range(of: "`x`").location, effectiveRange: nil))
+        XCTAssertNil(storage.attribute(ComposerMarkdown.codeBlockKey, at: ns.range(of: "after").location, effectiveRange: nil))
+        XCTAssertEqual((storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0, 0)
+    }
 }

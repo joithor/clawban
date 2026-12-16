@@ -76,6 +76,22 @@ enum ComposerMarkdown {
         return Edit(range: NSRange(location: cursor, length: 0), replacement: insert, cursor: cursor + (insert as NSString).length)
     }
 
+    /// Marks the characters of a fenced code block (fences included). `ComposerNSTextView` draws one dark rounded
+    /// box behind each run of it, like T3 and Claude, instead of a highlight behind every line.
+    static let codeBlockKey = NSAttributedString.Key("clawban.codeBlock")
+    /// Room between a code block's box and its text.
+    static let codeBlockInset: CGFloat = 10
+
+    /// Each fenced block's character range, fences included; an unclosed block runs to the end.
+    static func codeBlockRanges(in storage: NSAttributedString) -> [NSRange] {
+        var out: [NSRange] = []
+        let full = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(codeBlockKey, in: full) { value, range, _ in
+            if value != nil { out.append(range) }
+        }
+        return out
+    }
+
     /// Re-apply fonts and colours across the whole draft. Pills (attachments) keep their attachment attribute.
     static func style(_ storage: NSTextStorage, font: NSFont, color: NSColor, accent: NSColor) {
         let full = NSRange(location: 0, length: storage.length)
@@ -86,17 +102,35 @@ enum ComposerMarkdown {
         storage.beginEditing()
         // addAttributes, not setAttributes: a pill is an attachment attribute that must survive.
         storage.removeAttribute(.backgroundColor, range: full)
+        storage.removeAttribute(codeBlockKey, range: full)
+        storage.removeAttribute(.paragraphStyle, range: full)
         storage.addAttributes(ComposerPills.baseAttributes(font: font, color: color), range: full)
+        // Block lines are inset on both sides so the text sits inside the box; the fences get a little air above
+        // and below so the box doesn't touch the text around it.
+        func blockStyle(before: CGFloat = 0, after: CGFloat = 0) -> NSParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = codeBlockInset
+            p.headIndent = codeBlockInset
+            p.tailIndent = -codeBlockInset
+            p.paragraphSpacingBefore = before
+            p.paragraphSpacing = after
+            return p
+        }
         var inFence = false
         for r in lines(storage.string) {
             let line = ns.substring(with: r)
+            // The block's attribute covers the newline too, so its lines join into one box.
+            let withBreak = NSRange(location: r.location, length: min(r.length + 1, ns.length - r.location))
             if isFence(line) {
-                storage.addAttributes([.font: mono, .foregroundColor: color.withAlphaComponent(0.5), .backgroundColor: codeBG], range: r)
+                let opening = !inFence
+                storage.addAttributes([.font: mono, .foregroundColor: color.withAlphaComponent(0.35), codeBlockKey: true,
+                                       .paragraphStyle: blockStyle(before: opening ? 10 : 0, after: opening ? 0 : 10)],
+                                      range: opening ? withBreak : r)
                 inFence.toggle()
                 continue
             }
             if inFence {
-                storage.addAttributes([.font: mono, .backgroundColor: codeBG], range: r)
+                storage.addAttributes([.font: mono, codeBlockKey: true, .paragraphStyle: blockStyle()], range: withBreak)
                 continue
             }
             if let m = bulletLine.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
