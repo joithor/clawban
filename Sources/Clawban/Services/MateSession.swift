@@ -303,7 +303,7 @@ enum MateSession {
     closes; `clawban_watch_pr` {pr, stop: true} ends it sooner, and with no `pr` it lists what you watch.
     """
 
-    /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v14.
+    /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v15.
     static let missions = """
     **Missions for big jobs.** When a job is too big to hold in your head (many cards, many decisions, days of work), \
     propose a mission with `clawban_start_mission` {goal}. Don't use one for a small job, and never propose a mission \

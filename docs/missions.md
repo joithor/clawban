@@ -334,7 +334,7 @@ MCP server, so an MCP reply it can't read is treated as unknown, never as a
 deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
 Trailhead a Linear board with a project and a synced Build mission.
 
-The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the
+The mate prompt teaches all of it (`MateUpdates` v15). Not built yet: the
 five-lens review and starting a mission from an existing Linear project or
 milestone. Proof capture is built in the form above: from the PR description's
 Proof section only, with no screenshots or app runs of Clawban's own. `-demo -demo-missions` seeds Trailhead with three missions to
