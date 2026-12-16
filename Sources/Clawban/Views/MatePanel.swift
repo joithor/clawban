@@ -271,6 +271,9 @@ struct MatePanelColumn: View {
     /// The width while the divider is dragged; saved as the board's width when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?
+    /// Tracks the resize cursor so it is pushed and popped exactly once, hover or drag.
+    @State private var hovering = false
+    @State private var cursorPushed = false
 
     /// Capped by the board area (canvas plus this panel), so a width saved in a bigger window still fits.
     private var width: CGFloat {
@@ -296,15 +299,23 @@ struct MatePanelColumn: View {
     /// A hit area a few points wider than the 1-pt divider, straddling it.
     private var resizeHandle: some View {
         Color.clear
-            .frame(width: 7)
+            .frame(width: 9)
             .contentShape(Rectangle())
-            .offset(x: -3)
-            .pointerStyle(.frameResize(position: .leading))
+            .offset(x: -4)
+            .onHover { inside in
+                hovering = inside
+                syncCursor()
+            }
+            .onDisappear {
+                hovering = false
+                dragStartWidth = nil
+                syncCursor()
+            }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let start = dragStartWidth ?? width
-                        if dragStartWidth == nil { dragStartWidth = start }
+                        if dragStartWidth == nil { dragStartWidth = start; syncCursor() }
                         liveWidth = Self.size.dragged(from: start, translation: value.translation.width,
                                                       available: layout.safe.width)
                     }
@@ -312,7 +323,15 @@ struct MatePanelColumn: View {
                         if let w = liveWidth { store.setMatePanelWidth(w, for: board.id) }
                         liveWidth = nil
                         dragStartWidth = nil
+                        syncCursor()
                     })
+    }
+
+    /// The left-right resize cursor shows while the pointer is over the divider or a drag is under way.
+    private func syncCursor() {
+        let want = hovering || dragStartWidth != nil
+        if want && !cursorPushed { NSCursor.resizeLeftRight.push(); cursorPushed = true }
+        else if !want && cursorPushed { NSCursor.pop(); cursorPushed = false }
     }
 }
 
