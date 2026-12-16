@@ -65,8 +65,175 @@ enum DemoData {
                 Card(boardID: chores.id, columnID: cc[2], title: "Book dentist", sortOrder: 0),
             ]
         }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-demo-missions-linear") {
+            // A Linear board with a project, so the mission header shows Sync to Linear. Demo runs never reach Linear.
+            store.syncMutate { data in
+                guard let i = data.boards.firstIndex(where: { $0.id == project.id }) else { return }
+                data.boards[i].linear = LinearLink(teamID: "demo-team", teamKey: "TRL", teamName: "Trailhead",
+                                                   projectID: "demo-project", projectName: "Trailhead v2")
+            }
+        }
+        if args.contains("-demo-missions") || args.contains("-demo-missions-linear") {
+            addMissions(to: store, boardID: project.id)
+        }
         store.selectedBoardID = project.id
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
+    }
+
+    /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
+    /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
+    /// fourth mission in Build (S1 merged with proof taken from its PR, S2 with its PR open and no proof, S3 not started) and opens on it;
+    /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
+    /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the mate's full view.
+    /// `-demo-missions-linear` (implies `-demo-missions` and the Build mission) makes Trailhead a Linear board with a
+    /// project and the Build mission synced to a milestone.
+    static func addMissions(to store: AppStore, boardID: UUID) {
+        store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
+        var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
+        offline.phase = .planning
+        offline.milestone = "Offline mode"
+        offline.decisions = [MissionDecision(number: 1, question: "When do edits sync?",
+                                             answer: "Edits made offline sync when the device is back online.")]
+        offline.agentDefaults = ["Keep up to 50 saved trails offline", "Re-download map tiles over Wi-Fi only"]
+        offline.questions = [MissionQuestion(question: "Two devices edit the same trail: which edit wins?",
+                                             context: "Today the last write silently overwrites. 3 of 40 test users have 2 devices.",
+                                             options: ["Last write wins", "Ask on conflict"], blocks: "TRL-12")]
+        var search = Mission(title: "Search overhaul", goal: "Search finds trails by name, area and difficulty in under a second")
+        search.autonomy = .pauseEachStage
+        var sharing = Mission(title: "Trail sharing", goal: "Share a saved trail with a link anyone can open")
+        sharing.phase = .approve
+        sharing.decisions = [MissionDecision(number: 1, question: "Who can open a shared link?", answer: "Anyone with the link, no account."),
+                             MissionDecision(number: 2, question: "Can links expire?", answer: "Yes, after 30 days, renewable.")]
+        sharing.agentDefaults = ["Links are 10-character random ids"]
+        sharing.plan = "Links first (D1), then the public page, then expiry (D2). Each stage ships alone behind the sharing flag."
+        let brief = { (goal: String) in
+            "**Goal** \(goal)\n**Context** Mission Trail sharing, decisions D1 and D2.\n**Steps** 1. Write it. 2. Test it.\n"
+                + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts.\n"
+                + "**Proof** Run the app, open a shared link in a private window, and save a screenshot of the page to /tmp/proof.png."
+        }
+        sharing.stages = [MissionStage(title: "Share links: create and store", brief: brief("Create a share link for a trail.")),
+                          MissionStage(title: "Public trail page", brief: brief("A page that shows a shared trail without an account.")),
+                          MissionStage(title: "Link expiry and renew", brief: brief("Links expire after 30 days and can be renewed."))]
+        sharing.review = MissionReview(verdict: .needsWork, summary: "Sound order; one gap in S2.",
+                                       findings: ["S2 doesn't say what a revoked or expired link shows.",
+                                                  "S1 and S3 both touch ShareLink.swift; keep them in order."],
+                                       by: "minion")
+        var missions = [offline, search, sharing]
+        var open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
+        let linear = ProcessInfo.processInfo.arguments.contains("-demo-missions-linear")
+        if ProcessInfo.processInfo.arguments.contains("-demo-build") || linear {
+            var build = addBuildMission(to: store, boardID: boardID, brief: brief)
+            if linear {
+                // `-demo-missions-linear`: the Build mission is synced to a milestone already.
+                build.syncToLinear = true
+                build.linear = MissionLinear(milestoneID: "demo-milestone", projectID: "demo-project",
+                                             url: "https://linear.app/demo/project/trailhead-v2", pushedName: build.title,
+                                             pushedGoal: build.goal, remoteUpdatedAt: .now.addingTimeInterval(-600))
+            }
+            missions.append(build)
+            open = build.id
+        }
+        if ProcessInfo.processInfo.arguments.contains("-demo-checks") {
+            let checks = addChecksMission(to: store, boardID: boardID, brief: brief)
+            missions.append(checks)
+            open = checks.id
+        }
+        store.updateMissions(boardID: boardID) { $0 = missions }
+        store.setLiveMission(open, boardID: boardID)
+        let args = ProcessInfo.processInfo.arguments
+        store.updateMatePanel(for: boardID) {
+            $0.isOpen = true; $0.tab = .chat; $0.missionID = open
+            // `-demo-filter`: the board shows only that mission's cards. `-demo-full`: the mate's full view.
+            $0.filterMissionID = args.contains("-demo-filter") ? open : nil
+            $0.fullView = args.contains("-demo-full")
+        }
+    }
+
+    /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section, see
+    /// `buildS1Proof`), S2 with its PR open and no proof,
+    /// S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
+    private static func addBuildMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
+        var m = Mission(title: "Trail export", goal: "Export a saved trail as GPX, shareable from the trail page")
+        m.phase = .build
+        m.autonomy = .pauseEachStage
+        m.decisions = [MissionDecision(number: 1, question: "Which formats?", answer: "GPX only for now.")]
+        m.stages = [MissionStage(title: "GPX writer for a trail", brief: brief("Write a trail as a GPX file.")),
+                    MissionStage(title: "Export button on the trail page", brief: brief("Add an Export button that saves the GPX.")),
+                    MissionStage(title: "Share the exported file", brief: brief("Let the user share the exported GPX file."))]
+        m.stages[0].proof = buildS1Proof
+        m.stages[0].proofSource = MissionStage.fromPR
+        m.stages[0].provedAt = .now.addingTimeInterval(-3000)
+        m.stages[0].checkpointAt = .now.addingTimeInterval(-2900)
+        m.stages[0].mergedNoteAt = .now.addingTimeInterval(-1000)
+        guard let board = store.board(boardID) else { return m }
+        let col = Dictionary(uniqueKeysWithValues: board.columns.map { ($0.role, $0.id) })
+        func agent(_ status: AgentStatus, ago: TimeInterval, pr: PullRequestRef) -> CardAgent {
+            CardAgent(threadID: UUID().uuidString, link: nil, status: status, pendingRequestCount: 0, branch: "clawban/trl",
+                      pullRequests: [pr], startedAt: .now.addingTimeInterval(-ago), updatedAt: .now.addingTimeInterval(-ago / 3))
+        }
+        func pr(_ n: Int, _ s: String) -> PullRequestRef { PullRequestRef(number: n, url: "https://github.com/demo/trailhead/pull/\(n)", state: s) }
+        var cards: [Card] = []
+        for (i, spec) in [(M: ColumnRole.done, A: agent(.completed, ago: 5000, pr: pr(41, "merged")) as CardAgent?),
+                          (.review, agent(.completed, ago: 900, pr: pr(42, "open"))),
+                          (.todo, nil)].enumerated() {
+            var c = Card(boardID: boardID, columnID: col[spec.M]!, title: m.stages[i].title, notes: m.stages[i].brief,
+                         sortOrder: Double(100 + i), agent: spec.A)
+            c.missionID = m.id
+            m.stages[i].cardID = c.id
+            cards.append(c)
+        }
+        store.syncMutate { $0.cards += cards }
+        return m
+    }
+
+    /// A mission in Checks on Trailhead: its three cards are done with merged PRs, the performance sweep passed with two findings
+    /// and the bug sweep failed with three.
+    private static func addChecksMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
+        var m = Mission(title: "Elevation profile", goal: "Every trail page shows an elevation profile that loads in under a second")
+        m.phase = .checks
+        m.autonomy = .runToEnd
+        m.decisions = [MissionDecision(number: 1, question: "Where does elevation data come from?", answer: "Compute it from the GPX points; no new service."),
+                       MissionDecision(number: 2, question: "How long a trail?", answer: "Down-sample anything over 2,000 points.")]
+        m.stages = [MissionStage(title: "Elevation series from GPX points", brief: brief("Compute an elevation series for a trail.")),
+                    MissionStage(title: "Elevation chart on the trail page", brief: brief("Draw the series as a chart on the trail page.")),
+                    MissionStage(title: "Down-sample long trails", brief: brief("Down-sample a trail over 2,000 points before drawing."))]
+        let proofs = ["Opened Trail 4: the series had 812 points and the min and max matched the GPX file. Screenshot: /tmp/elev-s1.png",
+                      "Opened Trail 4 and Trail 9: the chart shows the climb and the labels read in metres. Screenshot: /tmp/elev-s2.png",
+                      "Opened the 5,400-point Ridge Loop: the chart drew from 1,997 points. Screenshot: /tmp/elev-s3.png"]
+        for i in m.stages.indices {
+            m.stages[i].proof = proofs[i]
+            m.stages[i].provedAt = .now.addingTimeInterval(-9000 + Double(i) * 1500)
+            m.stages[i].checkpointAt = .now.addingTimeInterval(-8800 + Double(i) * 1500)
+            m.stages[i].mergedNoteAt = .now.addingTimeInterval(-8000 + Double(i) * 1500)
+        }
+        m.checks = [MissionCheck(kind: .performance, state: .passed,
+                                 summary: "Trail page opens in 0.4 s with the chart (was 0.3 s); no redraw loops.",
+                                 findings: ["S2: the chart rebuilds its path on every scroll tick; harmless at 2,000 points, but cache it.",
+                                            "S3: down-sampling runs on the main thread, 18 ms for the 5,400-point trail."],
+                                 by: "minion", at: .now.addingTimeInterval(-600)),
+                    MissionCheck(kind: .bugs, state: .failed,
+                                 summary: "Two bugs in the stages' edges; tests pass (212).",
+                                 findings: ["S1: a GPX file with no elevation values yields NaN, and the chart draws nothing without saying why.",
+                                            "S3: a trail of exactly 2,000 points is down-sampled to 1,999, dropping the last point.",
+                                            "S2 and S3: the chart reads the full series, not the down-sampled one, when the trail is edited."],
+                                 by: "minion", at: .now.addingTimeInterval(-300))]
+        m.checkRequestedAt = .now.addingTimeInterval(-900)
+        guard let board = store.board(boardID), let done = board.column(for: .done) else { return m }
+        var cards: [Card] = []
+        for i in m.stages.indices {
+            let pr = PullRequestRef(number: 51 + i, url: "https://github.com/demo/trailhead/pull/\(51 + i)", state: "merged")
+            let agent = CardAgent(threadID: UUID().uuidString, link: nil, status: .completed, pendingRequestCount: 0, branch: "clawban/trl",
+                                  pullRequests: [pr], startedAt: .now.addingTimeInterval(-9500 + Double(i) * 1500),
+                                  updatedAt: .now.addingTimeInterval(-8200 + Double(i) * 1500))
+            var c = Card(boardID: boardID, columnID: done.id, title: m.stages[i].title, notes: m.stages[i].brief,
+                         sortOrder: Double(200 + i), agent: agent)
+            c.missionID = m.id
+            m.stages[i].cardID = c.id
+            cards.append(c)
+        }
+        store.syncMutate { $0.cards += cards }
+        return m
     }
 
     /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.
@@ -104,6 +271,10 @@ enum DemoData {
         store.selectedBoardID = boards[0].id
     }
 
+    /// The `## Proof` section of the Build mission's merged S1 PR (#41), as Clawban took it from the PR description.
+    static let buildS1Proof = "1. Opened Trail 4 and pressed Export.\n2. Opened the file in a GPX viewer: the route and its 812 "
+        + "points matched the trail.\n![Export result](https://github.com/demo/trailhead/assets/gpx-s1.png)"
+
     /// What `gh pr view` would say about the demo PRs, so `-demo` shows titles, checks and reviews.
     static var pullRequestDetails: [PRDetails] {
         func d(_ n: Int, _ title: String, state: String = "open", draft: Bool = false, review: PRReview = .reviewRequired,
@@ -122,6 +293,8 @@ enum DemoData {
             d(36, "Search: empty and loading states", draft: true, review: .none, checks: .pending, 74, 3),
             d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
             d(38, "Undo toast after deleting a trip", draft: true, review: .none, checks: .none, 41, 2),
+            { var x = d(41, "GPX writer for a trail", state: "merged", review: .approved, 164, 6); x.proofText = buildS1Proof; return x }(),
+            d(42, "Export button on the trail page", 88, 12),
         ]
     }
 }

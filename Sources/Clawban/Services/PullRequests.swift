@@ -50,6 +50,86 @@ struct PRDetails: Codable, Hashable, Sendable {
     var autoMerge = false
     /// Whether it merges cleanly (`unknown` until GitHub has worked it out).
     var mergeable: PRMergeable = .unknown
+    /// The PR description's Proof section (`PRProof.extract`), parsed when the details are read; the rest of the body
+    /// isn't kept. nil when it has none. Optional so details saved without it decode.
+    var proofText: String?
+}
+
+/// The proof an agent wrote in its PR description: the text of the first section headed Proof, Proof of work,
+/// Verification, Verified or Screenshots (any level, any case), up to the next heading of the same or a higher level.
+/// Links to screenshots and videos are kept as written. It is the agent's own claim, trusted as much as the mate's.
+enum PRProof {
+    static let headings: Set<String> = ["proof", "proof of work", "verification", "verified", "screenshots"]
+    /// Most characters kept.
+    static let limit = 1500
+
+    static func extract(body: String?) -> String? {
+        guard let body, !body.isEmpty else { return nil }
+        let text = stripComments(body.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))
+        var fence: String?
+        var level: Int?
+        var section: [String] = []
+        for line in text.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let f = fenceMarker(trimmed) {
+                if fence == nil { fence = f } else if trimmed.hasPrefix(fence!) { fence = nil }
+                if level != nil { section.append(line) }
+                continue
+            }
+            if fence == nil, let h = heading(line) {
+                if let open = level {
+                    guard h.level > open else {
+                        if let out = finish(section) { return out }
+                        level = nil
+                        section = []
+                        if headings.contains(h.title) { level = h.level }
+                        continue
+                    }
+                } else if headings.contains(h.title) {
+                    level = h.level
+                    continue
+                }
+            }
+            if level != nil { section.append(line) }
+        }
+        return level != nil ? finish(section) : nil
+    }
+
+    /// The section's text, trimmed and capped; nil when there's nothing in it.
+    private static func finish(_ lines: [String]) -> String? {
+        let s = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        guard s.count > limit else { return s }
+        return String(s.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    /// An ATX heading (`## Proof`, `### Proof:`, `# **Verification**`): its level and its title, lowercased and bare.
+    static func heading(_ line: String) -> (level: Int, title: String)? {
+        let indent = line.prefix { $0 == " " }.count
+        guard indent <= 3 else { return nil }
+        let rest = line.dropFirst(indent)
+        let hashes = rest.prefix { $0 == "#" }.count
+        guard (1...6).contains(hashes) else { return nil }
+        let after = rest.dropFirst(hashes)
+        guard after.isEmpty || after.first == " " || after.first == "\t" else { return nil }
+        var title = after.trimmingCharacters(in: .whitespaces)
+        while title.hasSuffix("#") { title.removeLast() }
+        title = title.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "*_:`")))
+        return (hashes, title.lowercased())
+    }
+
+    /// "```" or "~~~" (three or more) when `line` opens or closes a code fence.
+    private static func fenceMarker(_ line: String) -> String? {
+        for c in ["`", "~"] where line.hasPrefix(c + c + c) {
+            return String(line.prefix { String($0) == c })
+        }
+        return nil
+    }
+
+    /// Drops `<!-- ... -->` (a PR template's hints aren't proof).
+    private static func stripComments(_ s: String) -> String {
+        s.replacingOccurrences(of: #"(?s)<!--.*?-->"#, with: "", options: .regularExpression)
+    }
 }
 
 /// The color a card's PR stage takes for all its PRs together.
@@ -304,7 +384,8 @@ enum PRQuery {
     nonisolated(unsafe) private static let iso8601 = ISO8601DateFormatter()
 
     /// Only what the app shows. The latest commit's check rollup state stands in for the full list of checks.
-    static let fragment = "fragment F on PullRequest{number url title state isDraft reviewDecision additions deletions "
+    /// `body` is read only for its Proof section (`PRProof`); the rest of it isn't kept.
+    static let fragment = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions "
         + "headRefName mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
         + "commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
@@ -415,7 +496,8 @@ enum PRQuery {
                          headRefName: o["headRefName"] as? String,
                          mergedAt: (o["mergedAt"] as? String).flatMap { iso8601.date(from: $0) },
                          inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
-                         autoMerge: o["autoMergeRequest"] is [String: Any], mergeable: mergeable)
+                         autoMerge: o["autoMergeRequest"] is [String: Any], mergeable: mergeable,
+                         proofText: PRProof.extract(body: o["body"] as? String))
     }
 
     /// gh's error text for GitHub's primary or secondary rate limit (HTTP 403 or 429 with a rate-limit message).

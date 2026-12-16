@@ -58,6 +58,26 @@ final class MoveCardToBoardTests: XCTestCase {
 
     private func input(of call: FakeLinearProtocol.Call) -> [String: Any] { call.variables["input"] as? [String: Any] ?? [:] }
 
+    /// Missions and their milestones belong to a board: a moved card leaves the old board's mission and forgets its
+    /// milestone (the next pull reads what Linear says), and the push doesn't touch the issue's milestone.
+    func testMovedCardLeavesItsMissionAndForgetsTheOldMilestone() async throws {
+        let a = linearBoard("A", projectID: "proj-a")
+        let b = linearBoard("B", projectID: "proj-b")
+        var card = try syncedCard(on: a)
+        card.missionID = UUID()
+        card.linear?.milestoneID = "ms-a"
+        store.syncMutate { data in
+            if let i = data.cards.firstIndex(where: { $0.id == card.id }) { data.cards[i] = card }
+        }
+        try store.moveCard(card.id, toBoard: b.id)
+
+        let moved = try XCTUnwrap(store.card(card.id))
+        XCTAssertNil(moved.missionID)
+        XCTAssertNil(moved.linear?.milestoneID)
+        XCTAssertEqual(moved.linear?.issueID, "i1")
+        XCTAssertNotNil(moved.rehome)
+    }
+
     func testSyncedCardMovesToAnotherLinearBoardAndTheIssueFollowsOnTheNextPush() async throws {
         let a = linearBoard("A")
         let b = linearBoard("B", projectID: "proj-b")

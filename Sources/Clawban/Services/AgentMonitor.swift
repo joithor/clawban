@@ -39,6 +39,8 @@ final class AgentMonitor {
     @ObservationIgnored private var seenUserMessage: [String: String] = [:]
     /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
     @ObservationIgnored private var answeredAt: [String: Date] = [:]
+    /// Mission build notes being sent right now, so a slow send isn't repeated by the next poll.
+    @ObservationIgnored private var missionNotesSending: Set<String> = []
     /// The latest message the user typed into each thread themselves; replaced in tests.
     @ObservationIgnored var userMessages: @Sendable (_ threadIDs: [String]) -> [String: T3UserMessages.Message] = {
         T3UserMessages.latest(threadIDs: $0)
@@ -281,6 +283,8 @@ final class AgentMonitor {
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+        // A mission stage's proof is read from its PR (`PRProof`), so its agent must write it there.
+        if card.missionID != nil { p += CardBrief.proofInPR + "\n\n" }
         return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
     }
 
@@ -644,6 +648,7 @@ final class AgentMonitor {
         labeler.retryDue()
         announceSettledReady()
         await deliverWatchedPRs()
+        await deliverMissionBuildNotes()
         await reportUserMessages()
         await reconcileMateTitles()
         await sendInstructionUpdates()
@@ -1166,6 +1171,74 @@ final class AgentMonitor {
                 store.updatePRWatches(boardID: item.boardID) { list in
                     guard let i = list.firstIndex(where: { $0.url == item.watch.url && $0.threadID == thread }) else { return }
                     if item.snapshot.isFinal { list.remove(at: i) } else { list[i].lastReported = item.snapshot }
+                }
+            }
+        }
+    }
+
+    /// Missions in Build: tell the board's mate once when a stage's PR is up (a checkpoint), once when a stage has merged and
+    /// the next can start, and once when every stage has merged (the mission moves to Checks). Reads the cards' own agent and column
+    /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll. First, a stage's proof is
+    /// taken from its PR description's Proof section when the poll has read one (`AppStore.captureStageProofs`).
+    func deliverMissionBuildNotes() async {
+        for snapshot in store.boards where !snapshot.isCompleted && snapshot.allMissions.contains(where: { $0.phase == .build }) {
+            store.captureStageProofs(boardID: snapshot.id, details: { [prs] in prs.details($0) }, now: now())
+            let board = store.board(snapshot.id) ?? snapshot
+            guard let mate = board.mate?.threadID else { continue }
+            for note in Missions.buildNotes(board: board, cards: store.cards(in: board.id)) {
+                let key = "\(note.missionID)|\(note.kind)"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                do { try await sendToThread(mate, note.message) } catch {
+                    Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == note.missionID }) else { return }
+                    switch note.kind {
+                    case .checkpoint(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) { list[i].stages[k].checkpointAt = now() }
+                    case .merged(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) {
+                            list[i].stages[k].mergedNoteAt = now()
+                            list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
+                        }
+                    case .allMerged:
+                        list[i].phase = .checks
+                        list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
+                        list[i].checkRequestedAt = nil
+                    }
+                    list[i].updatedAt = now()
+                }
+            }
+        }
+        await deliverMissionChecks()
+    }
+
+    /// Missions in Checks whose request hasn't gone out: ask the board's minion (else the mate) once to run both closing checks,
+    /// and mark them running. A send that fails is tried again on the next poll, so the request is never sent twice.
+    func deliverMissionChecks() async {
+        for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .checks && $0.checkRequestedAt == nil }) {
+            let toMinion = board.minion != nil
+            guard let thread = board.minion?.threadID ?? board.mate?.threadID else { continue }
+            for m in board.allMissions where m.phase == .checks && m.checkRequestedAt == nil {
+                let key = "\(m.id)|checks"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                let text = Missions.checkRequest(m, cards: store.cards(in: board.id), toMinion: toMinion)
+                do { try await sendToThread(thread, text) } catch {
+                    Self.log.error("Couldn't ask for the closing checks: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == m.id }), list[i].phase == .checks else { return }
+                    list[i].ensureChecks()
+                    // Only checks still waiting: a result recorded while the send was in flight stays.
+                    for k in list[i].checks.indices where list[i].checks[k].state == .pending {
+                        list[i].checks[k] = MissionCheck(kind: list[i].checks[k].kind, state: .running, by: toMinion ? "minion" : "mate")
+                    }
+                    list[i].checkRequestedAt = now()
+                    list[i].updatedAt = now()
                 }
             }
         }

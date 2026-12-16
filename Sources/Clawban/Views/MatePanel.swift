@@ -198,6 +198,19 @@ final class MateChat {
     }
 }
 
+extension AppStore {
+    /// Picking a mission's tab (or its row in the full view) makes it the board's live one and tells the mate, so it
+    /// saves where the old one stands and reads the new one. The board's general chat (nil) changes nothing for the
+    /// mate. A board filter follows the pick (the Board chat clears it).
+    func switchMission(_ id: UUID?, board: Board, chat: MateChat) {
+        updateMatePanel(for: board.id) { $0.select(missionID: id) }
+        guard let id, id != board.liveMissionID, let m = board.allMissions.first(where: { $0.id == id }) else { return }
+        let old = board.allMissions.first { $0.id == board.liveMissionID }
+        setLiveMission(id, boardID: board.id)
+        Task { _ = await chat.send(Missions.focusMessage(m, from: old), images: []) }
+    }
+}
+
 extension TranscriptItem {
     var isUserMessage: Bool {
         if case .message(true, _, _, _) = kind { return true }
@@ -323,6 +336,14 @@ struct MatePanel: View {
 
     typealias Tab = MatePanelTab
 
+    /// The mission the chat is on: the one the user picked, while it is still open.
+    private var selectedMission: Mission? {
+        guard let id = store.matePanel(for: board.id).missionID else { return nil }
+        return board.allMissions.first { $0.id == id && $0.isOpen && $0.phase != .proposed }
+    }
+
+    private func switchMission(_ id: UUID?, chat: MateChat) { store.switchMission(id, board: board, chat: chat) }
+
     private func showCanvas() {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
@@ -344,8 +365,10 @@ struct MatePanel: View {
                 // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
                 switch tab {
                 case .chat:
-                    MateConversation(board: board, chat: MateChat.forThread(m.threadID),
-                                     openCanvas: showCanvas)
+                    let chat = MateChat.forThread(m.threadID)
+                    MissionTabs(board: board, selected: selectedMission?.id, select: { switchMission($0, chat: chat) })
+                    MissionTray(board: board, mission: selectedMission) { text in Task { _ = await chat.send(text, images: []) } }
+                    MateConversation(board: board, chat: chat, openCanvas: showCanvas)
                         .id(m.threadID)
                 case .minion:
                     if let minion = board.minion {
@@ -389,6 +412,15 @@ struct MatePanel: View {
             }
             Spacer()
             if let m = board.mate {
+                Button {
+                    withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = true } }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                .help("Full view: the mate takes the window, with every mission listed (Esc returns to the board)")
+                .accessibilityLabel("Full view")
                 let chat = MateChat.forThread(m.threadID)
                 Button("Open in T3") { T3Client.open(link: chat.snapshot?.link ?? m.link) }
                     .buttonStyle(CardButtonStyle())
@@ -528,7 +560,7 @@ struct MateStatusChip: View {
 
 /// Keeps a mate or minion thread's transcript and header status chip updated while the panel is open,
 /// independent of which tab is currently mounted.
-private struct MateThreadPolling: ViewModifier {
+struct MateThreadPolling: ViewModifier {
     @Environment(AppStore.self) private var store
     var boardID: UUID
     var threadID: String?
@@ -953,7 +985,12 @@ struct MateConversation: View {
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
         guard mentionOpen else {
             guard key == .escape else { return false }
-            withAnimation(Theme.springy) { store.matePanelOpen = false }
+            // In the full view Esc goes back to the board and leaves the docked panel as it was.
+            if store.matePanel(for: board.id).fullView {
+                withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = false } }
+            } else {
+                withAnimation(Theme.springy) { store.matePanelOpen = false }
+            }
             return true
         }
         switch key {

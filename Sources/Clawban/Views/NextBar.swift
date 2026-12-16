@@ -57,6 +57,7 @@ struct NextBar: View {
                 if waiting.isEmpty && inbox == 0 {
                     Text("Nothing needs you").foregroundStyle(Theme.text)
                 }
+                MissionFilterChip(board: board)
                 context(running: running, open: summary.openCount)
             }
             // Every item keeps its natural width on one line; when the window is too narrow the

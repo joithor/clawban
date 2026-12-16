@@ -445,6 +445,15 @@ final class AppStore {
             .sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
     }
 
+    /// `cardIDs(in:column:)` with only `missionID`'s cards (nil: all). Still tracks only the layout: a card joining or
+    /// leaving a mission counts as a layout change (see `publishChanges`).
+    func cardIDs(in boardID: UUID, column columnID: UUID, mission missionID: UUID?) -> [UUID] {
+        guard missionID != nil else { return cardIDs(in: boardID, column: columnID) }
+        layoutSignal(boardID).track()
+        let list = storage.cards.filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
+        return Missions.filter(cards: list, missionID: missionID).sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+    }
+
     func cards(in boardID: UUID, column columnID: UUID) -> [Card] {
         layoutSignal(boardID).track()
         let list = storage.cards
@@ -698,6 +707,49 @@ final class AppStore {
         let new: [PRWatch]? = list.isEmpty ? nil : list
         guard new != live.boards[i].watchedPRs else { return }
         live.boards[i].watchedPRs = new
+        save()
+    }
+
+    /// Change a board's missions. Saves only when something changed.
+    func updateMissions(boardID: UUID, _ change: (inout [Mission]) -> Void) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var list = live.boards[i].missions ?? []
+        let before = list
+        change(&list)
+        guard list != before else { return }
+        live.boards[i].missions = list.isEmpty ? nil : list
+        save()
+        // A mission mirrored to a Linear milestone changed what Linear shows (or whether it syncs yet): push soon.
+        if live.boards[i].linear?.projectID != nil, list.contains(where: { m in
+            guard m.syncToLinear else { return false }
+            guard let old = before.first(where: { $0.id == m.id }) else { return true }
+            return old.title != m.title || old.goal != m.goal || old.phase != m.phase
+        }) {
+            onLocalLinearChange?()
+        }
+        // A done or cancelled mission stops filtering the board.
+        let open = Missions.filterable(list)
+        updateMatePanel(for: boardID) { $0.dropFilter(unlessIn: open) }
+    }
+
+    /// Opt a mission in or out of mirroring to a Linear milestone (docs/missions.md, "Linear"). Turning it on clears
+    /// the note on why it stopped and asks for a sync soon; turning it off leaves the milestone in Linear as it is.
+    func setMissionLinearSync(boardID: UUID, missionID: UUID, on: Bool) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              let mi = live.boards[i].missions?.firstIndex(where: { $0.id == missionID }) else { return }
+        var m = live.boards[i].missions![mi]
+        guard m.syncToLinear != on || (on && m.linearNote != nil) else { return }
+        m.syncToLinear = on
+        if on { m.linearNote = nil }
+        live.boards[i].missions![mi] = m
+        save()
+        if on, live.boards[i].linear?.projectID != nil { onLocalLinearChange?() }
+    }
+
+    /// Make `missionID` the board's live mission (nil: none).
+    func setLiveMission(_ missionID: UUID?, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].liveMissionID != missionID else { return }
+        live.boards[i].liveMissionID = missionID
         save()
     }
 
@@ -1148,6 +1200,8 @@ final class AppStore {
         c.sortOrder = topSortOrder(cards, boardID: to.id, columnID: column, excluding: card.id)
         c.boardID = to.id
         c.columnID = column
+        // Missions belong to a board: the card leaves the old board's mission.
+        c.missionID = nil
         c.localOnly = to.isLinear ? true : nil
         c.dirty = false
         c.updatedAt = .now
@@ -1182,6 +1236,8 @@ final class AppStore {
         c.dirty = true
         guard let issue else { return c }
         c.linear = issue
+        // The old board's milestone isn't this board's: forget it (the next pull reads what Linear says).
+        c.linear?.milestoneID = nil
         c.importedFrom = nil
         // The issue changes team when the boards' teams differ; then the old project can't stay unless the new board has one.
         let teamChanges = from.linear.map { $0.teamID != to.linear?.teamID } ?? false
