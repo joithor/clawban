@@ -885,17 +885,14 @@ struct CardView: View, Equatable {
                     .help(Self.answerHelp(a.waitingKind))
             }
             ReviewButton(pullRequests: a.pullRequests)
-            if need != nil && a.waitingRequest == nil {
-                // Nothing to answer here: the next step is in the thread.
-                Button("Open in T3") { T3Client.open(link: a.link) }
-                    .buttonStyle(CardButtonStyle())
-                    .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
-            } else {
-                Button { T3Client.open(link: a.link) } label: { T3Logo(size: 14).grayscale(1).opacity(0.7) }
-                    .buttonStyle(CompactIconButtonStyle())
-                    .help("Open in T3")
-                    .accessibilityLabel("Open in T3")
-            }
+            // One look for every card: the T3 icon. On a card that waits on the user with nothing to answer here, the
+            // next step is in the thread, so the icon isn't dimmed.
+            let inThread = need != nil && a.waitingRequest == nil
+            Button { T3Client.open(link: a.link) } label: { T3Logo(size: 14).grayscale(inThread ? 0 : 1).opacity(inThread ? 1 : 0.7) }
+                .buttonStyle(CompactIconButtonStyle())
+                .help(inThread ? (failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
+                               : "Open in T3")
+                .accessibilityLabel("Open in T3")
         }
         .fixedSize()
     }
