@@ -64,7 +64,7 @@ struct AppearanceSettingsSection: View {
                         .fill(themes.palette.accent)
                         .frame(width: 8, height: 8)
                     Text(themes.syncStatusText)
-                        .font(.caption)
+                        .uiFont(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Refresh") { themes.refreshFromT3() }
@@ -91,7 +91,7 @@ struct AppearanceSettingsSection: View {
         } footer: {
             Text("Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, "
                  + "and custom themes in ~/.t3/userdata/themes.")
-                .font(.caption)
+                .uiFont(.caption)
                 .foregroundStyle(.secondary)
         }
         .onAppear { themes.refreshFromT3() }
@@ -139,11 +139,11 @@ private struct ThemeSwatchTile: View {
                 HStack(spacing: 3) {
                     if syncedBadge {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .uiFont(size: 8.5, weight: .semibold)
                             .foregroundStyle(selected ? palette.accent : .secondary)
                     }
                     Text(title)
-                        .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                        .uiFont(size: 10.5, weight: selected ? .semibold : .regular)
                         .foregroundStyle(selected ? .primary : .secondary)
                         .lineLimit(1)
                 }

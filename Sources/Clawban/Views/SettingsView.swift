@@ -86,7 +86,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                     Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
-                        .font(.caption)
+                        .uiFont(.caption)
                 }
                 if let checkResult {
                     Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
@@ -98,7 +98,7 @@ struct SettingsView: View {
                 Text("Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
                      + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
                      + "The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them.")
-                .font(.caption)
+                .uiFont(.caption)
                 .foregroundStyle(.secondary)
             }
 
@@ -114,7 +114,7 @@ struct SettingsView: View {
                 Text("Linear tickets")
             } footer: {
                 Text("Tickets Donzo tracks open as that task; anything else opens on linear.app. Right-click a card for \"Open on linear.app\".")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -134,12 +134,12 @@ struct SettingsView: View {
                 Text(prTarget == PROpener.Target.custom.rawValue
                      ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
                      : "Used by Review and Open. Right-click a PR for \"Open on GitHub\".")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
                 TextEditor(text: $mateInstructions)
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .frame(minHeight: 90)
                     .scrollContentBackground(.hidden)
                     .padding(4)
@@ -150,7 +150,7 @@ struct SettingsView: View {
                 Text("Standing instructions every board's mate follows, e.g. \"Once an agent is done and has a PR, make sure it is "
                      + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
                      + "Mates re-read them with every status check.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -158,7 +158,7 @@ struct SettingsView: View {
                 Toggle("Include overdue tickets", isOn: $dueOverdue)
                 Toggle("Start a mate on it (when instructions are set)", isOn: $dueMate)
                 TextEditor(text: $dueInstructions)
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .frame(minHeight: 80)
                     .scrollContentBackground(.hidden)
                     .padding(4)
@@ -169,7 +169,7 @@ struct SettingsView: View {
                     }
                     .disabled(dueToday.isRunning)
                     if let text = dueToday.lastError ?? dueToday.lastOutcome {
-                        Text(text).font(.caption)
+                        Text(text).uiFont(.caption)
                             .foregroundStyle(dueToday.lastError == nil ? Color.secondary : Color.red)
                     }
                 }
@@ -179,7 +179,7 @@ struct SettingsView: View {
                 Text("A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
                      + "tickets come due. The instructions tell its mate how to triage and run the day. It takes the T3 project "
                      + "of your last Due Today board (or your Misc board) so the mate can start.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -211,11 +211,11 @@ struct SettingsView: View {
                     }
                 }
                 if let t3ConnectError {
-                    Text(t3ConnectError).font(.caption).foregroundStyle(.red)
+                    Text(t3ConnectError).uiFont(.caption).foregroundStyle(.red)
                 }
                 Text("Thread control lets Clawban settle T3 threads. It uses a T3 session limited to reading and "
                      + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
-                    .font(.caption)
+                    .uiFont(.caption)
                     .foregroundStyle(.secondary)
             } header: {
                 Text("T3 Code").id(IntegrationStatus.Kind.t3)
@@ -249,7 +249,7 @@ struct SettingsView: View {
     private var mcpSection: some View {
         Section {
             LabeledContent("Bridge") {
-                Text(bridge).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(bridge).uiFont(.caption) { $0.monospaced() }.foregroundStyle(.secondary)
                     .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
             }
             LabeledContent("Local server") {
@@ -271,7 +271,7 @@ struct SettingsView: View {
                     Label(step.label, systemImage: step.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(step.ok ? .green : .red)
                     if !step.output.isEmpty {
-                        Text(step.output).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(step.output).uiFont(.caption) { $0.monospaced() }.foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
             }
@@ -281,7 +281,7 @@ struct SettingsView: View {
             Text("MCP")
         } footer: {
             Text(mcpFooter)
-                .font(.caption)
+                .uiFont(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -298,7 +298,7 @@ struct SettingsView: View {
     private func snippet(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(title).uiFont(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
@@ -306,7 +306,7 @@ struct SettingsView: View {
                 }
                 .controlSize(.small)
             }
-            Text(text).font(.caption.monospaced()).textSelection(.enabled)
+            Text(text).uiFont(.caption) { $0.monospaced() }.textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
@@ -388,7 +388,7 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Quick add").font(.headline)
+            Text("Quick add").uiFont(.headline)
             HStack {
                 TextField("New card…", text: $title)
                     .textFieldStyle(.roundedBorder)
@@ -399,13 +399,13 @@ struct MenuBarView: View {
                 .labelsHidden()
                 .frame(width: 120)
             }
-            if let added { Text(added).font(.caption).foregroundStyle(.secondary) }
+            if let added { Text(added).uiFont(.caption).foregroundStyle(.secondary) }
 
             let agentCards = store.agentCardsInFlight
                 .sorted { (store.needsUser($0) ? 0 : 1) < (store.needsUser($1) ? 0 : 1) }
             if !agentCards.isEmpty {
                 Divider()
-                Text("Agents").font(.headline)
+                Text("Agents").uiFont(.headline)
                 ForEach(agentCards) { card in
                     Button {
                         T3Client.open(link: card.agent?.link)
@@ -416,7 +416,7 @@ struct MenuBarView: View {
                                 .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                             Text(card.title).lineLimit(1)
                             Spacer()
-                            Text(card.agent?.displayState(awaitingUser: yourTurn) ?? "").font(.caption).foregroundStyle(.secondary)
+                            Text(card.agent?.displayState(awaitingUser: yourTurn) ?? "").uiFont(.caption).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
                     }

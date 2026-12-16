@@ -47,7 +47,9 @@ struct ComposerTextView: NSViewRepresentable {
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: fontSize)
+        let size = fontSize * context.environment.uiTextScale
+        context.coordinator.lastFontSize = size
+        tv.font = .systemFont(ofSize: size)
         let textNSColor = Theme.palette.textColor.nsColor
         let accentNSColor = Theme.palette.accentColor.nsColor
         tv.textColor = textNSColor
@@ -61,7 +63,7 @@ struct ComposerTextView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
-        tv.pillFont = .systemFont(ofSize: fontSize)
+        tv.pillFont = .systemFont(ofSize: size)
         tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
         tv.restyle()
         context.coordinator.lastThemeRevision = Theme.revision
@@ -82,12 +84,21 @@ struct ComposerTextView: NSViewRepresentable {
             tv.textColor = textNSColor
             tv.insertionPointColor = accentNSColor
         }
-        if !tv.hasMarkedText(), (tv.markdown != text || themeChanged) {
+        // ⌘+ / ⌘− changed the text size.
+        let size = fontSize * context.environment.uiTextScale
+        let sizeChanged = context.coordinator.lastFontSize != size
+        if sizeChanged {
+            context.coordinator.lastFontSize = size
+            tv.font = .systemFont(ofSize: size)
+            tv.pillFont = .systemFont(ofSize: size)
+        }
+        let restyled = themeChanged || sizeChanged
+        if !tv.hasMarkedText(), (tv.markdown != text || restyled) {
             let selection = tv.selectedRange()
             tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
             tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: textNSColor)
             tv.restyle()
-            if themeChanged, selection.location <= (tv.textStorage?.length ?? 0) {
+            if restyled, selection.location <= (tv.textStorage?.length ?? 0) {
                 tv.setSelectedRange(selection)
             }
             context.coordinator.recalcHeight(tv)
@@ -109,6 +120,7 @@ struct ComposerTextView: NSViewRepresentable {
         var lastFocusRequest = 0
         var lastCursorRequest: UUID?
         var lastThemeRevision = -1
+        var lastFontSize: CGFloat = 0
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -303,7 +315,7 @@ struct ComposerThumbnail: View {
             .onTapGesture(perform: onOpen)
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 14))
+                    .uiFont(size: 14)
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, Color.black.opacity(0.75))
             }

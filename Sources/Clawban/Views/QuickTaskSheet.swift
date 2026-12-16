@@ -179,7 +179,7 @@ struct QuickTaskSheet: View {
                 Spacer()
                 if let board = store.board(boardID) {
                     Text(ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
-                        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                         .help("New threads are titled with the board so they stand out in T3 Code")
                 }
             }
@@ -195,27 +195,27 @@ struct QuickTaskSheet: View {
                 suggestionBanner
             }
             HStack(spacing: 8) {
-                Text("Project").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Text("Project").uiFont(size: 12).foregroundStyle(Theme.textDim)
                 T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
                 Spacer()
                 Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
             }
             if projects.isEmpty {
                 Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
                                           : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
             }
             Toggle("Work in a new worktree off \(link?.baseBranch ?? "main")", isOn: $useWorktree)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
             Toggle("Mate hands-off — the board's mate leaves this card alone", isOn: $handsOff)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
             if linear.isConfigured, let ref = linkableRef {
                 Toggle("Link this card to \(ref)", isOn: $linkTicket)
                     .toggleStyle(.checkbox)
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .help(store.board(boardID)?.isLinear == true
                           ? "The card syncs with \(ref) instead of creating a new ticket"
                           : "Attach \(ref) to the card for reference")
@@ -226,7 +226,7 @@ struct QuickTaskSheet: View {
             labelsRow
             HStack {
                 Text("⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(CardButtonStyle())
@@ -263,7 +263,7 @@ struct QuickTaskSheet: View {
             ZStack(alignment: .topLeading) {
                 if prompt.isEmpty {
                     Text("What should the agent do? Type / for skills and commands.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+                        .uiFont(size: 13).foregroundStyle(Theme.textFaint)
                         .padding(.leading, 4).padding(.top, 1)
                         .allowsHitTesting(false)
                 }
@@ -296,20 +296,20 @@ struct QuickTaskSheet: View {
                     ForEach(Array(matches.enumerated()), id: \.element.id) { i, skill in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")
-                                .font(.system(size: 10.5))
+                                .uiFont(size: 10.5)
                                 .foregroundStyle(i == highlighted ? Theme.text : Theme.textFaint)
                                 .frame(width: 14)
                             Text("/\(skill.name)")
-                                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                .uiFont(size: 12.5, weight: .medium, design: .monospaced)
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                                 .layoutPriority(1)
                             Text(skill.description)
-                                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             if skill.source != .user {
-                                Text(skill.source.rawValue).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                                Text(skill.source.rawValue).uiFont(size: 10).foregroundStyle(Theme.textFaint)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
@@ -348,14 +348,14 @@ struct QuickTaskSheet: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: ticket ? "exclamationmark.triangle.fill" : "rectangle.on.rectangle")
-                    .font(.system(size: 10.5))
+                    .uiFont(size: 10.5)
                     .foregroundStyle(ticket ? Theme.amber : Theme.textDim)
                 Text(ticket ? "This ticket already has a session in progress" : "Similar sessions in progress")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .uiFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.textDim)
                 Spacer()
                 Button { dismissedSuggestions.formUnion(rows.map(\.suggestion.cardID)) } label: {
-                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold))
+                    Image(systemName: "xmark").uiFont(size: 9.5, weight: .semibold)
                         .foregroundStyle(Theme.textFaint)
                         .frame(width: 16, height: 16)
                         .contentShape(Rectangle())
@@ -379,21 +379,21 @@ struct QuickTaskSheet: View {
         let state = card.agent?.displayState(awaitingUser: yourTurn) ?? ""
         return HStack(spacing: 7) {
             Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                .font(.system(size: 11))
+                .uiFont(size: 11)
                 .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.textDim)
                 .frame(width: 14)
             if let id = card.linearIssue?.identifier {
                 Text(id)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .uiFont(size: 11, weight: .semibold, design: .monospaced)
                     .foregroundStyle(kind == .ticket ? Theme.text : Theme.textDim)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.title)
-                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .uiFont(size: 12).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.tail)
                 Text([kind == .similar ? "Similar session" : nil, boardName, state]
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
             }
             .layoutPriority(-1)
@@ -458,11 +458,11 @@ struct QuickTaskSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(.easeOut(duration: 0.12)) { showLabels.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: showLabels ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
-                    Text(labelOverride == nil ? "PR labels" : "PR labels · for this session").font(.system(size: 12))
+                    Image(systemName: showLabels ? "chevron.down" : "chevron.right").uiFont(size: 9, weight: .semibold)
+                    Text(labelOverride == nil ? "PR labels" : "PR labels · for this session").uiFont(size: 12)
                     if !showLabels, labelOverride != nil || !labels.isEmpty {
                         Text(labels.isEmpty ? "none" : PRLabelLogic.format(labels))
-                            .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                            .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
                 }
                 .foregroundStyle(Theme.textDim)
@@ -529,7 +529,7 @@ struct CreateTicketToggle: View {
     var body: some View {
         Toggle("Create Linear ticket", isOn: $isOn)
             .toggleStyle(.checkbox)
-            .font(.system(size: 12))
+            .uiFont(size: 12)
             .help(isOn ? "The card becomes a Linear issue on the next sync"
                        : "The card stays on this board and never syncs to Linear (you can create the ticket later)")
     }

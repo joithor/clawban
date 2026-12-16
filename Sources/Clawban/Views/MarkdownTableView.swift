@@ -50,6 +50,7 @@ struct MarkdownMessageText: View {
 
 /// The blocks of one run of markdown text. A lone paragraph is a single `Text`.
 struct RichMarkdownView: View {
+    @Environment(\.uiTextScale) private var textScale
     var blocks: [RichBlock]
 
     private var size: CGFloat { MarkdownMessageText.bodySize }
@@ -74,8 +75,8 @@ struct RichMarkdownView: View {
         case .paragraph(let s):
             paragraph(s)
         case .heading(let level, let s):
-            Text(InlineMarkdown.styled(s, size: headingSize(level)))
-                .font(.system(size: headingSize(level), weight: .semibold))
+            Text(InlineMarkdown.styled(s, size: headingSize(level) * textScale))
+                .uiFont(size: headingSize(level), weight: .semibold)
                 .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
                 .lineSpacing(2)
                 .textSelection(.enabled)
@@ -87,8 +88,8 @@ struct RichMarkdownView: View {
         case .code(let language, let code):
             CodeBlockView(language: language, code: code)
         case .quote(let s):
-            Text(InlineMarkdown.styled(s, size: size))
-                .font(.system(size: size))
+            Text(InlineMarkdown.styled(s, size: size * textScale))
+                .uiFont(size: size)
                 .foregroundStyle(Theme.textDim)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
                 .textSelection(.enabled)
@@ -103,8 +104,8 @@ struct RichMarkdownView: View {
     }
 
     private func paragraph(_ s: String) -> some View {
-        Text(InlineMarkdown.styled(s, size: size))
-            .font(.system(size: size))
+        Text(InlineMarkdown.styled(s, size: size * textScale))
+            .uiFont(size: size)
             .foregroundStyle(Theme.text)
             .lineSpacing(MarkdownMessageText.lineSpacing)
             .textSelection(.enabled)
@@ -129,11 +130,11 @@ struct RichMarkdownView: View {
         let numbered: Bool = { if case .number = item.marker { return true }; return false }()
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(marker)
-                .font(.system(size: size, weight: numbered ? .medium : .bold).monospacedDigit())
+                .uiFont(size: size, weight: numbered ? .medium : .bold) { $0.monospacedDigit() }
                 .foregroundStyle(Theme.textDim)
                 .frame(width: numbered ? 20 : 12, alignment: numbered ? .trailing : .center)
-            Text(InlineMarkdown.styled(item.text, size: size))
-                .font(.system(size: size))
+            Text(InlineMarkdown.styled(item.text, size: size * textScale))
+                .uiFont(size: size)
                 .foregroundStyle(Theme.text)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
                 .textSelection(.enabled)
@@ -154,14 +155,14 @@ struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let language {
                 Text(language)
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
                     .foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code.isEmpty ? " " : code)
-                    .font(.system(size: 12, design: .monospaced))
+                    .uiFont(size: 12, design: .monospaced)
                     .foregroundStyle(Theme.text.opacity(0.9))
                     .lineSpacing(2)
                     .textSelection(.enabled)
@@ -182,7 +183,7 @@ struct CodeBlockView: View {
                 Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10, weight: .medium))
+                    .uiFont(size: 10, weight: .medium)
                     .foregroundStyle(copied ? Theme.green : Theme.textDim)
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))
@@ -197,6 +198,7 @@ struct CodeBlockView: View {
 /// A table that wraps its cells to fit the width it's offered, and scrolls sideways only when even
 /// narrow columns don't fit.
 struct MarkdownTableView: View {
+    @Environment(\.uiTextScale) private var textScale
     var table: MarkdownTable
 
     var body: some View {
@@ -222,8 +224,8 @@ struct MarkdownTableView: View {
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
-        return Text(InlineMarkdown.styled(s, size: 12.5))
-            .font(.system(size: 12.5, weight: row == 0 ? .semibold : .regular))
+        return Text(InlineMarkdown.styled(s, size: 12.5 * textScale))
+            .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
             .textSelection(.enabled)

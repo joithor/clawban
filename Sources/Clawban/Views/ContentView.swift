@@ -172,12 +172,12 @@ struct AgentRow: View {
                             .frame(width: 15)
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                            .font(.system(size: 12))
+                            .uiFont(size: 12)
                             .foregroundStyle(store.needsUser(card) ? (store.hasFailedAgent(card) ? Theme.red : Theme.amber) : Theme.sidebarMuted)
                             .frame(width: 15)
                     }
                     Text(card.title)
-                        .font(.system(size: 12.5))
+                        .uiFont(size: 12.5)
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
                     if let status = reviewStatus(card) {
@@ -295,32 +295,32 @@ struct BoardRow: View {
                     renaming = false
                     if let name { store.renameBoard(board.id, to: name) }
                 }
-                .font(.system(size: 13))
+                .uiFont(size: 13)
                 .foregroundStyle(Theme.sidebarText)
                 .padding(.vertical, -3)  // Same row height as the plain name.
                 .padding(.leading, -5)
             } else {
                 Text(board.name)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .uiFont(size: 13, weight: isSelected ? .semibold : .regular)
                     .foregroundStyle(Theme.sidebarText)
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
                 if board.linear?.lastSyncError != nil {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
+                    Image(systemName: "exclamationmark.triangle.fill").uiFont(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
                 // One number says the board needs you, wherever it comes from; otherwise the open cards, in gray.
                 let needs = board.inboxNeedsUserCount + waiting
                 if needs > 0 {
                     Text("\(needs)")
-                        .font(.system(size: 10.5, weight: .bold)).foregroundStyle(Theme.onColor(Theme.amber))
+                        .uiFont(size: 10.5, weight: .bold).foregroundStyle(Theme.onColor(Theme.amber))
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
                         .help("\(needs) waiting for you on this board: cards and inbox items")
                 } else if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11)).monospacedDigit()
+                        .uiFont(size: 11).monospacedDigit()
                         .foregroundStyle(Theme.sidebarMuted)
                         .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
                 }
@@ -536,13 +536,13 @@ struct SidebarView: View {
         ForEach(store.agentGroups) { entry in
             HStack {
                 Text("\(entry.group.title) · \(entry.ids.count)")
-                    .font(.system(size: 11, weight: .semibold))
+                    .uiFont(size: 11, weight: .semibold)
                     .foregroundStyle(Theme.sidebarMuted)
                 Spacer()
                 if entry.group == .recentlyFinished {
                     Button("Clear All") { store.markAllFinishesRead() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11))
+                        .uiFont(size: 11)
                         .foregroundStyle(Theme.sidebarMuted)
                         .help("Mark every finished run as seen")
                 }
@@ -613,9 +613,9 @@ private struct FoldHeader: View {
             withAnimation(Theme.springy) { collapsed.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Text(title).uiFont(size: 11, weight: .semibold).lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .bold))
+                    .uiFont(size: 8, weight: .bold)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                 Spacer(minLength: 0)
             }
@@ -638,7 +638,7 @@ private struct DropHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
+            .uiFont(size: 11, weight: .semibold)
             .foregroundStyle(Theme.sidebarMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
@@ -774,18 +774,18 @@ struct SuggestedMateRow: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 7) {
-                    Image(systemName: "sailboat").font(.system(size: 12)).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
-                    Text(project.name).font(.system(size: 13)).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                    Image(systemName: "sailboat").uiFont(size: 12).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
+                    Text(project.name).uiFont(size: 13).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(project.teams.nodes.map(\.key).joined(separator: ", "))
-                        .font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                        .uiFont(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Make a board for \(project.name) and start its mate")
             Button { suggested.dismiss(project.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sidebarMuted)
+                Image(systemName: "xmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.sidebarMuted)
             }
             .buttonStyle(.plain)
             .help("Don't suggest this project")

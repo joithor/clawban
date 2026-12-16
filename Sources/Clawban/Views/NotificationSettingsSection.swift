@@ -38,13 +38,13 @@ struct NotificationSettingsSection: View {
                 }
                 .disabled(status == .denied)
                 Spacer()
-                if sentTest { Text("Sent").font(.caption).foregroundStyle(.secondary) }
+                if sentTest { Text("Sent").uiFont(.caption).foregroundStyle(.secondary) }
             }
         } header: {
             Text("Notifications")
         } footer: {
             Text(NotificationStatusText.footer(status, alertStyle: alertStyle))
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
         .task { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

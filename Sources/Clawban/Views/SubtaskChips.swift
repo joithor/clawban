@@ -41,8 +41,8 @@ struct SubtaskProgressChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").font(.system(size: 9, weight: .semibold))
-            Text(rollup.summary).font(.system(size: 11, weight: .medium))
+            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").uiFont(size: 9, weight: .semibold)
+            Text(rollup.summary).uiFont(size: 11, weight: .medium)
             ProgressBar(done: rollup.done, started: rollup.inProgress, total: rollup.total, tint: tint)
                 .frame(width: 26, height: 3)
         }

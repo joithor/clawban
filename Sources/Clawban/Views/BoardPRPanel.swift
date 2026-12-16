@@ -26,7 +26,7 @@ struct BoardPRPanel: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if flat.isEmpty {
                 Text(items.isEmpty ? "No pull requests on this board yet." : "Nothing here.")
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .foregroundStyle(Theme.textFaint)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
@@ -91,9 +91,9 @@ struct BoardPRPanel: View {
     private func header(_ items: [PRItem]) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.textDim)
-            Text("Pull requests").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("Pull requests").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
             Text("\(PRLogic.openCount(items)) open · \(items.count) total")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
             Spacer()
             RefreshButton()
         }
@@ -132,7 +132,7 @@ struct BoardPRPanel: View {
                     Task { await agents.setSettled(!a.isSettled, cardID: card.id) }
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .uiFont(size: 10.5, weight: .medium)
                 .foregroundStyle(a.isSettled ? Theme.textFaint : Theme.green)
                 .disabled(!a.isSettled && a.status.isActive)
                 .help(a.isSettled ? "Bring the T3 thread back into the active list" : "Mark the T3 thread done (settle it)")
@@ -150,10 +150,10 @@ struct BoardPRPanel: View {
         } label: {
             HStack(spacing: 6) {
                 if let l = card.linearIssue {
-                    Text(l.identifier).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint)
+                    Text(l.identifier).uiFont(size: 10.5, weight: .semibold, design: .monospaced).foregroundStyle(Theme.textFaint)
                 }
-                Text(card.title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textDim).lineLimit(1)
-                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.textFaint)
+                Text(card.title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
+                Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
@@ -168,7 +168,7 @@ struct BoardPRPanel: View {
             GHHint()
             Spacer()
             Text("↑↓ select · ↩ open · ⌘C copy link")
-                .font(.system(size: 10.5))
+                .uiFont(size: 10.5)
                 .foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, 12)
@@ -184,7 +184,7 @@ private struct RefreshButton: View {
             Spinner(color: Theme.textDim, size: 11).frame(width: 18, height: 18)
         } else {
             Button { agents.prs.refreshAll() } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
+                Image(systemName: "arrow.clockwise").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
                     .frame(width: 18, height: 18).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -213,7 +213,7 @@ struct BoardPRButton: View {
                 Image(systemName: "arrow.triangle.pull")
                 if open > 0 {
                     Text(verbatim: String(open))
-                        .font(.system(size: 11, weight: .semibold))
+                        .uiFont(size: 11, weight: .semibold)
                         .monospacedDigit()
                         .foregroundStyle(failing > 0 ? Theme.red : Color.primary)
                 }

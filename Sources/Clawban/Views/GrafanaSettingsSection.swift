@@ -42,7 +42,7 @@ struct GrafanaSettingsSection: View {
                  + "service account with the Viewer role in Grafana → Administration → Service accounts and paste its "
                  + "token. It is saved on this Mac in a file only you can read; mates never see it, they only name queries Clawban runs. "
                  + "Logs and SQL databases are not queryable.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 

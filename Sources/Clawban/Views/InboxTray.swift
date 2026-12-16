@@ -107,11 +107,11 @@ struct InboxTray: View, Equatable {
             } else if !recent.isEmpty {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
                         Text(expanded ? "Hide resolved" : "Show resolved")
                         Spacer(minLength: 0)
                     }
-                    .font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 10).foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 12).padding(.vertical, 4).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -147,12 +147,12 @@ struct InboxTray: View, Equatable {
         Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: waiting.isEmpty ? "bell.fill" : "hand.raised.fill")
-                    .font(.system(size: 10))
+                    .uiFont(size: 10)
                     .foregroundStyle(waiting.isEmpty && Self.split(open).needYou == 0 ? Theme.textDim : Theme.amber)
-                Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+                Text(text).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textDim)
+                    .uiFont(size: 9, weight: .semibold).foregroundStyle(Theme.textDim)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .contentShape(Rectangle())
@@ -165,22 +165,22 @@ struct InboxTray: View, Equatable {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(Theme.snappy) { showResolved.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: showResolved ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: showResolved ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
                     Text(showResolved ? "Hide resolved" : "Show resolved")
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 10)).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
+                .uiFont(size: 10).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if showResolved {
                 ForEach(recent) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.green)
+                        Image(systemName: "checkmark").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.green)
                         Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.textDim)
                         Text(item.resolution ?? "").lineLimit(1).foregroundStyle(Theme.textFaint)
                         Spacer(minLength: 0)
                     }
-                    .font(.system(size: 10))
+                    .uiFont(size: 10)
                 }
             }
         }
@@ -228,11 +228,11 @@ private struct InboxRow: View {
                 if busy { ProgressView().controlSize(.mini) }
             }
             .buttonStyle(CardButtonStyle())
-            .font(.system(size: 10))
+            .uiFont(size: 10)
             .disabled(busy)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10)).foregroundStyle(Theme.amber).lineLimit(2)
+                    .uiFont(size: 10).foregroundStyle(Theme.amber).lineLimit(2)
             }
         }
         .padding(8)
@@ -256,23 +256,23 @@ private struct InboxRow: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: item.kind.symbol).font(.system(size: 10))
+                Image(systemName: item.kind.symbol).uiFont(size: 10)
                     .foregroundStyle(item.kind.needsUser ? Theme.amber : Theme.textDim)
                     .help(item.kind.label)
-                Text(item.displaySummary).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+                Text(item.displaySummary).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Text(InboxActions.age(of: item, now: .now)).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Text(InboxActions.age(of: item, now: .now)).uiFont(size: 10).foregroundStyle(Theme.textFaint)
             }
             HStack(spacing: 8) {
                 if let id = item.linkedCardID, let card = store.card(id) { cardChip(card) }
                 if hasMessage {
                     Button { withAnimation(Theme.snappy) { showMessage.toggle() } } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: showMessage ? "chevron.down" : "chevron.right").font(.system(size: 8, weight: .semibold))
+                            Image(systemName: showMessage ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
                             Text(showMessage ? "Hide message" : "Full message")
                         }
-                        .font(.system(size: 10)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 10).foregroundStyle(Theme.textDim)
                     }
                     .buttonStyle(.plain)
                 }
@@ -290,7 +290,7 @@ private struct InboxRow: View {
     private func cardChip(_ card: Card) -> some View {
         Button { _ = Navigator.handle(DeepLink.card(card.id).url) } label: {
             Label(InboxActions.label(card), systemImage: "rectangle.on.rectangle")
-                .font(.system(size: 10)).lineLimit(1)
+                .uiFont(size: 10).lineLimit(1)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Theme.cyan.opacity(0.12), in: Capsule())
                 .foregroundStyle(Theme.cyan)
@@ -320,7 +320,7 @@ private struct InboxRow: View {
                         Text(option.label)
                         if picked { Text("← pick").foregroundStyle(Theme.accent) }
                     }
-                    .font(.system(size: 10, weight: picked ? .semibold : .regular))
+                    .uiFont(size: 10, weight: picked ? .semibold : .regular)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(picked ? Theme.accent.opacity(0.22) : Theme.cardHover, in: Capsule())
                     .overlay(Capsule().strokeBorder(picked ? Theme.accent : Theme.hairlineStrong, lineWidth: 0.75))
@@ -336,14 +336,14 @@ private struct InboxRow: View {
     private var replyField: some View {
         HStack(spacing: 6) {
             TextField("Reply to the minion", text: $reply)
-                .textFieldStyle(.plain).font(.system(size: 11))
+                .textFieldStyle(.plain).uiFont(size: 11)
                 .padding(.horizontal, 7).padding(.vertical, 4)
                 .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 .onSubmit(sendReply)
                 .disabled(busy)
             Button("Send", action: sendReply)
-                .buttonStyle(CardButtonStyle()).font(.system(size: 10))
+                .buttonStyle(CardButtonStyle()).uiFont(size: 10)
                 .disabled(busy || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
@@ -381,16 +381,16 @@ private struct WaitingAgentRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: agent.kind?.symbol ?? "hand.raised.fill")
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 10.5).foregroundStyle(Theme.amber)
                 VStack(alignment: .leading, spacing: 1) {
                     Button { store.selectedCardID = agent.cardID } label: {
-                        Text(agent.cardTitle).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(agent.cardTitle).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
                     .help("Show the card")
                     Text((agent.kind?.headline ?? "Waiting for you") + " · " + agent.title)
-                        .font(.system(size: 11)).foregroundStyle(Theme.textDim).lineLimit(2)
+                        .uiFont(size: 11).foregroundStyle(Theme.textDim).lineLimit(2)
                 }
                 Spacer(minLength: 4)
                 Button(answering ? "Hide" : "Answer") { withAnimation(Theme.snappy) { answering.toggle() } }

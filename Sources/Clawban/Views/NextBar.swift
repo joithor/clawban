@@ -64,7 +64,7 @@ struct NextBar: View {
             // bar scrolls sideways instead of wrapping or truncating.
             .lineLimit(1)
             .fixedSize()
-            .font(.system(size: 12.5))
+            .uiFont(size: 12.5)
             .padding(.horizontal, 16)
             .frame(height: 40)
         }
@@ -136,7 +136,7 @@ struct NextBar: View {
             }
             BoardCanvasChips(board: board)
         }
-        .font(.system(size: 12))
+        .uiFont(size: 12)
         .foregroundStyle(Theme.textFaint)
     }
 }

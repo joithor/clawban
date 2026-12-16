@@ -49,7 +49,7 @@ struct T3ImportSheet: View {
                             + "notifies you, but the mate leaves it alone.")
             if !T3Client.isInstalled {
                 Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 12).foregroundStyle(Theme.amber)
             } else {
                 TextField("Search sessions by title or project", text: $query)
                     .textFieldStyle(.plain)
@@ -62,7 +62,7 @@ struct T3ImportSheet: View {
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -70,7 +70,7 @@ struct T3ImportSheet: View {
                 CreateTicketToggle(isOn: createTicket)
             }
             HStack {
-                Text(destination).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Text(destination).uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -99,12 +99,12 @@ struct T3ImportSheet: View {
                     if listing == nil {
                         HStack(spacing: 6) {
                             Spinner(color: Theme.indigo, size: 10)
-                            Text("Loading T3 sessions…").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                            Text("Loading T3 sessions…").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                         }
                         .padding(.vertical, 6)
                     } else if rows.isEmpty {
                         Text(query.isEmpty ? "No T3 sessions found." : "No matching sessions.")
-                            .font(.system(size: 11.5)).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                            .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
                     }
                     ForEach(rows) { row in
                         rowView(row, highlighted: row.id == current?.id).id(row.id)
@@ -123,7 +123,7 @@ struct T3ImportSheet: View {
         let agent = T3Import.agent(for: t)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(T3Import.cardTitle(t)).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(T3Import.cardTitle(t)).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     if let p = row.projectTitle {
                         Label(p, systemImage: "chevron.left.forwardslash.chevron.right").labelStyle(.titleAndIcon)
@@ -132,7 +132,7 @@ struct T3ImportSheet: View {
                         Text(updated.formatted(.relative(presentation: .named)))
                     }
                 }
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
             }
             Spacer(minLength: 4)
             if let on = row.onCard { Chip(text: "On \(on.board)", tint: Theme.green) }

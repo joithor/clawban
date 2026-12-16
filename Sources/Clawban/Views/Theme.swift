@@ -126,8 +126,8 @@ struct Chip: View {
     var body: some View {
         let base = tint ?? Theme.ink
         HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)) }
-            Text(text).font(mono ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .medium))
+            if let symbol { Image(systemName: symbol).uiFont(size: 9, weight: .semibold) }
+            Text(text).uiFont(size: mono ? 10.5 : 11, weight: mono ? .semibold : .medium, design: mono ? .monospaced : nil)
         }
         .lineLimit(1)
         .foregroundStyle(tint ?? Theme.textDim)
@@ -153,7 +153,7 @@ struct CardButtonStyle: ButtonStyle {
             return Theme.accentForeground
         }()
         configuration.label
-            .font(.system(size: 11.5, weight: .semibold))
+            .uiFont(size: 11.5, weight: .semibold)
             .foregroundStyle(prominent ? prominentFg : (tint ?? Theme.text))
             .padding(.horizontal, 9)
             .padding(.vertical, 4.5)
@@ -216,7 +216,7 @@ struct PanelSection<Content: View>: View {
                     if let symbol { Image(systemName: symbol) }
                     Text(title.uppercased()).tracking(0.6)
                 }
-                .font(.system(size: 10.5, weight: .semibold))
+                .uiFont(size: 10.5, weight: .semibold)
                 .foregroundStyle(Theme.textFaint)
                 .padding(.leading, 2)
             }
@@ -237,7 +237,7 @@ struct PanelRow<Content: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(label)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 64, alignment: .leading)
             content

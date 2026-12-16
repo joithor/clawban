@@ -23,9 +23,9 @@ struct RequestForm: View {
         case .inT3:
             VStack(alignment: .leading, spacing: 6) {
                 Label(request.title, systemImage: request.kind.symbol)
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.amber)
                 HStack {
-                    Text("This one can only be answered in T3.").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                    Text("This one can only be answered in T3.").uiFont(size: 11).foregroundStyle(Theme.textDim)
                     Spacer(minLength: 4)
                     if let openInT3 { Button("Answer in T3", action: openInT3).buttonStyle(CardButtonStyle(tint: Theme.amber)) }
                 }
@@ -47,7 +47,7 @@ private struct FormError: View {
     var text: String
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.system(size: 10.5)).foregroundStyle(Theme.red)
+            .uiFont(size: 10.5).foregroundStyle(Theme.red)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -69,12 +69,12 @@ struct ApprovalForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("The \(who) needs your approval to continue", systemImage: T3RequestKind.approval.symbol)
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.amber)
-            Text(approval.question).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                .uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.amber)
+            Text(approval.question).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
             if !approval.prompt.isEmpty {
                 ScrollView {
                     Text(approval.prompt)
-                        .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.text)
+                        .uiFont(size: 11.5, design: .monospaced).foregroundStyle(Theme.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -85,13 +85,13 @@ struct ApprovalForm: View {
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
             }
             if let reason = approval.reason {
-                Text(reason).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                Text(reason).uiFont(size: 11).foregroundStyle(Theme.textDim)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if approval.options.contains(where: \.declines) {
                 TextField("Why not? (optional, sent with Decline)", text: $feedback, axis: .vertical)
-                    .textFieldStyle(.plain).font(.system(size: 11.5)).lineLimit(1...3)
+                    .textFieldStyle(.plain).uiFont(size: 11.5).lineLimit(1...3)
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
@@ -101,7 +101,7 @@ struct ApprovalForm: View {
                 if let openInT3 { Button("Open in T3", action: openInT3).buttonStyle(CardButtonStyle()) }
                 if let writeMessage {
                     Button("Write a message instead", action: writeMessage)
-                        .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        .buttonStyle(.plain).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                 }
                 Spacer(minLength: 4)
                 // Decline first, the main approval last (rightmost), as macOS places a default button.
@@ -154,11 +154,11 @@ struct SecretForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("The \(who) needs a secret to continue", systemImage: T3RequestKind.secret.symbol)
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.amber)
-            Text(prompt.label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+                .uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.amber)
+            Text(prompt.label).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
             if !prompt.reason.isEmpty {
-                Text(prompt.reason).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                Text(prompt.reason).uiFont(size: 11).foregroundStyle(Theme.textDim)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -166,11 +166,11 @@ struct SecretForm: View {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Label("Get it at \(url.host ?? url.absoluteString)", systemImage: "arrow.up.right.square")
                 }
-                .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.accent)
+                .buttonStyle(.plain).uiFont(size: 11).foregroundStyle(Theme.accent)
                 .help(url.absoluteString)
             }
             SecureField(prompt.placeholder ?? "Paste the secret", text: $secret)
-                .textFieldStyle(.plain).font(.system(size: 12))
+                .textFieldStyle(.plain).uiFont(size: 12)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
@@ -178,7 +178,7 @@ struct SecretForm: View {
                 .disabled(busy != nil)
                 .onSubmit { submit(save: true) }
             Text("Goes straight to T3, which saves it to a private file for the \(who). Clawban doesn't keep it.")
-                .font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                .uiFont(size: 10).foregroundStyle(Theme.textFaint)
             if let error { FormError(text: error) }
             HStack(spacing: 8) {
                 if let openInT3 { Button("Open in T3", action: openInT3).buttonStyle(CardButtonStyle()) }
@@ -274,10 +274,10 @@ struct ThreadRequestsView: View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.loaded {
                 HStack(spacing: 6) { Spinner(color: Theme.amber, size: 10); Text("Reading what the agent asked…") }
-                    .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                    .uiFont(size: 11).foregroundStyle(Theme.textDim)
             } else if model.requests.isEmpty {
                 Label("Nothing waiting any more", systemImage: "checkmark.circle")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                    .uiFont(size: 11).foregroundStyle(Theme.textDim)
             }
             ForEach(model.requests) { request in
                 RequestForm(request: request, who: "agent", maxHeight: maxHeight,

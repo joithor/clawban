@@ -297,13 +297,13 @@ struct Banner: View {
     var body: some View {
         HStack(spacing: 8) {
             Label(text, systemImage: symbol)
-                .font(.callout)
+                .uiFont(.callout)
                 .foregroundStyle(tint)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let onDismiss {
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                    Image(systemName: "xmark").uiFont(size: 10, weight: .semibold).foregroundStyle(tint)
                 }
                 .buttonStyle(.plain)
                 .help("Dismiss")
@@ -338,7 +338,7 @@ struct MissionFilterChip: View {
                 Button {
                     store.updateMatePanel(for: board.id) { $0.filterMissionID = nil }
                 } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "xmark").uiFont(size: 9, weight: .bold)
                 }
                 .buttonStyle(.plain)
                 .help("Show every card again")
@@ -356,6 +356,7 @@ struct MissionFilterChip: View {
 
 struct ColumnView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     var column: BoardColumn
     var cardIDs: [UUID]
@@ -433,7 +434,7 @@ struct ColumnView: View {
             }
             .scrollIndicators(.never)
         }
-        .frame(width: 292)
+        .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
         .frame(maxHeight: .infinity, alignment: .top)
         .background(ColumnBackground(column: column))
         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -450,12 +451,12 @@ struct ColumnView: View {
                     renaming = nil
                     if let name { target.renameColumn(column.id, boardID: board.id, to: name) }
                 }
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
                 .padding(.vertical, -3)  // Same header height as the plain name.
             } else {
-                Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(column.name).uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
             }
-            Text("\(cardIDs.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
+            Text("\(cardIDs.count)").uiFont(size: 12, weight: .medium).foregroundStyle(Theme.textFaint)
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
@@ -521,9 +522,9 @@ struct ColumnView: View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
             HeaderBlock(column: column, flights: drag.flights)
-            Text("\(cardIDs.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+            Text("\(cardIDs.count)").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.textDim)
             Text(column.name)
-                .font(.system(size: 13, weight: .semibold))
+                .uiFont(size: 13, weight: .semibold)
                 .foregroundStyle(Theme.text)
                 .fixedSize()
                 .frame(width: 18, height: 140, alignment: .center)
@@ -552,7 +553,7 @@ struct ColumnView: View {
 
     private var emptyHint: some View {
         Text("No cards")
-            .font(.system(size: 12))
+            .uiFont(size: 12)
             .foregroundStyle(Theme.textFaint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
@@ -565,7 +566,7 @@ struct ColumnView: View {
         if adding {
             TextField("Card title", text: $newTitle, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .uiFont(size: 13)
                 .lineLimit(1...4)
                 .padding(10)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
@@ -697,7 +698,7 @@ struct HeaderIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .uiFont(size: 11, weight: .semibold)
                 .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
                 .frame(width: 22, height: 22)
                 .background(Theme.ink.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
@@ -720,8 +721,8 @@ struct AddCardButton: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 6) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                    Text("Add card").font(.system(size: 12.5))
+                    Image(systemName: "plus").uiFont(size: 11, weight: .semibold)
+                    Text("Add card").uiFont(size: 12.5)
                     Spacer()
                 }
                 .padding(.leading, 10)
@@ -733,7 +734,7 @@ struct AddCardButton: View {
             if let onImport {
                 Button(action: onImport) {
                     Image(systemName: "square.and.arrow.down")
-                        .font(.system(size: 11, weight: .semibold))
+                        .uiFont(size: 11, weight: .semibold)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }
@@ -823,7 +824,7 @@ struct CardView: View, Equatable {
                     .help("Hands-off: you handle this card; the mate leaves it alone")
             }
             if card.agent != nil && !card.movesWithAgent && autoMove {
-                Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Image(systemName: "pin.fill").uiFont(size: 10).foregroundStyle(Theme.textFaint)
                     .help(card.autoMoveOffByMove == true ? "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
                                                           : "Auto-move off: this card stays where you put it")
             }
@@ -834,7 +835,7 @@ struct CardView: View, Equatable {
             }
             if let l = card.linearIssue, URL(string: l.url) != nil {
                 Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
-                    Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)
                 .opacity(0.6)
@@ -842,7 +843,7 @@ struct CardView: View, Equatable {
                 Chip(text: "Local", symbol: "icloud.slash")
                     .help("Not synced to Linear")
             } else if card.dirty && board.isLinear {
-                Image(systemName: "icloud.and.arrow.up").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Image(systemName: "icloud.and.arrow.up").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .help("Not yet in Linear")
             }
         }
@@ -856,7 +857,7 @@ struct CardView: View, Equatable {
         if !text.isEmpty || canStart {
             HStack(spacing: 6) {
                 Text(text).lineLimit(1).truncationMode(.tail)
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 0)
                 if canStart { StartButton { Task { await agents.startAgent(cardID: card.id) } } }
             }
@@ -871,14 +872,14 @@ struct CardView: View, Equatable {
                 AgentClaw(color: Theme.working)
                 Text("Starting agent in T3…")
             }
-            .font(.system(size: 12))
+            .uiFont(size: 12)
             .foregroundStyle(Theme.working)
         } else if let a = card.agent {
             // A card that waits on the user gives its sentence the whole width, with the buttons below it.
             let layout = need == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: 6))
                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
             layout {
-                status(a).font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                status(a).uiFont(size: 12).foregroundStyle(Theme.textDim)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 actions(a)
             }
@@ -1079,6 +1080,7 @@ struct CardPRLine: View {
 // MARK: Skeleton
 
 struct SkeletonColumns: View {
+    @Environment(\.uiTextScale) private var textScale
     var body: some View {
         ForEach(0..<4, id: \.self) { col in
             VStack(alignment: .leading, spacing: 8) {
@@ -1100,7 +1102,7 @@ struct SkeletonColumns: View {
                 }
             }
             .padding(8)
-            .frame(width: 292)
+            .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
             .shimmer(cornerRadius: 10)

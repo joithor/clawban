@@ -40,10 +40,10 @@ struct QuestionForm: View {
                 Spacer(minLength: 4)
                 if request.questions.count > 1 {
                     Text("\(answers.answeredCount) of \(request.questions.count) answered")
-                        .font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                 }
             }
-            .font(.system(size: 12, weight: .semibold))
+            .uiFont(size: 12, weight: .semibold)
             .foregroundStyle(Theme.amber)
 
             ScrollView {
@@ -59,7 +59,7 @@ struct QuestionForm: View {
 
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5)).foregroundStyle(Theme.red)
+                    .uiFont(size: 10.5).foregroundStyle(Theme.red)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
@@ -68,7 +68,7 @@ struct QuestionForm: View {
                 }
                 if let writeMessage {
                     Button("Write a message instead", action: writeMessage)
-                        .buttonStyle(.plain).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        .buttonStyle(.plain).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                         .help("Show the message box. Messages wait until this question is answered.")
                 }
                 Spacer(minLength: 4)
@@ -94,17 +94,17 @@ struct QuestionForm: View {
     private func question(_ i: Int) -> some View {
         let q = request.questions[i]
         return VStack(alignment: .leading, spacing: 5) {
-            Text(q.text).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
+            Text(q.text).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if q.multiSelect {
-                Text("Pick any that apply").font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                Text("Pick any that apply").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
             }
             ForEach(q.options.indices, id: \.self) { option($0, of: i) }
             TextField(q.options.isEmpty ? "Type your answer" : "Or type your own answer",
                       text: Binding(get: { answers.entries[i].typed }, set: { answers.type($0, question: i) }),
                       axis: .vertical)
-                .textFieldStyle(.plain).font(.system(size: 12)).lineLimit(1...5)
+                .textFieldStyle(.plain).uiFont(size: 12).lineLimit(1...5)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
@@ -119,11 +119,11 @@ struct QuestionForm: View {
             : (picked ? "largecircle.fill.circle" : "circle")
         return Button { answers.toggle(option: o, question: i) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(picked ? Theme.amber : Theme.textDim)
+                Image(systemName: symbol).uiFont(size: 12).foregroundStyle(picked ? Theme.amber : Theme.textDim)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(q.options[o].label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    Text(q.options[o].label).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
                     if let d = q.options[o].detail {
-                        Text(d).font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                        Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                     }
                 }
                 .multilineTextAlignment(.leading)

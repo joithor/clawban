@@ -44,7 +44,7 @@ struct MateMentionHint: ViewModifier {
                         RoundedRectangle(cornerRadius: 9).fill(Theme.card.opacity(0.88))
                         RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
                         Label("Click to add to the mate chat", systemImage: "at")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .uiFont(size: 12.5, weight: .semibold)
                             .foregroundStyle(Theme.accent)
                     }
                     .allowsHitTesting(false)

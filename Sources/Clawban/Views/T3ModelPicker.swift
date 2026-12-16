@@ -48,12 +48,12 @@ struct ModelSettingsSection: View {
             rolePicker(.agent, $agent)
             if providers.isEmpty {
                 Text("Couldn't find any models in T3 Code. Open T3 Code and enable a provider there.")
-                    .font(.caption).foregroundStyle(.orange)
+                    .uiFont(.caption).foregroundStyle(.orange)
             }
             Text("For threads Clawban starts from now on; running threads keep their model. Automatic uses the T3 "
                  + "project's default model, then the model last used in that project. A board can have its own models "
                  + "in Board Settings.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
         .onAppear { providers = T3Models.load() }
     }

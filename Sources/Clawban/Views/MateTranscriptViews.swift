@@ -30,7 +30,7 @@ struct TranscriptRow: View, Equatable {
                     .foregroundStyle(isError ? Theme.red : Theme.textFaint)
                 Text(text).foregroundStyle(isError ? Theme.red.opacity(0.9) : Theme.textDim).textSelection(.enabled)
             }
-            .font(.system(size: 11))
+            .uiFont(size: 11)
             .padding(.leading, 4)
         }
     }
@@ -50,7 +50,7 @@ struct MessageBubble: View {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
                 if fromClawban {
                     Label("Clawban", systemImage: "bolt.horizontal.circle")
-                        .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textFaint)
+                        .uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint)
                 }
                 if !images.isEmpty {
                     ImageStrip(images: images, alignTrailing: isUser, onOpen: onOpenImage)
@@ -86,15 +86,15 @@ struct ChatNoteRow: View {
             Button { expanded.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8, weight: .semibold)).frame(width: 9)
+                        .uiFont(size: 8, weight: .semibold).frame(width: 9)
                     Label(note.kind.label, systemImage: note.kind.symbol)
-                        .font(.system(size: 11, weight: .medium)).fixedSize()
+                        .uiFont(size: 11, weight: .medium).fixedSize()
                     if !expanded {
                         Text(note.summary).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 11))
+                .uiFont(size: 11)
                 .foregroundStyle(Theme.textDim)
                 .contentShape(Rectangle())
             }
@@ -162,7 +162,7 @@ struct ImageStrip: View {
                             } else {
                                 VStack(spacing: 3) {
                                     Image(systemName: "photo")
-                                    Text(img.name).lineLimit(1).font(.system(size: 9))
+                                    Text(img.name).lineLimit(1).uiFont(size: 9)
                                 }
                                 .foregroundStyle(Theme.textFaint)
                                 .frame(width: 90, height: 70)
@@ -177,7 +177,7 @@ struct ImageStrip: View {
                 }
             }
             if images.contains(where: \.sentAsPath) {
-                Text("sent as file path").font(.system(size: 9.5)).foregroundStyle(Theme.textFaint)
+                Text("sent as file path").uiFont(size: 9.5).foregroundStyle(Theme.textFaint)
                     .help("T3's CLI can't attach images, so Clawban saved the image and put its path in the message for the agent to open.")
             }
         }
@@ -193,10 +193,10 @@ struct ReasoningRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Image(systemName: "brain").font(.system(size: 10))
-                    Text(live ? "Thinking…" : "Thought").font(.system(size: 11, weight: .medium))
+                    Image(systemName: "brain").uiFont(size: 10)
+                    Text(live ? "Thinking…" : "Thought").uiFont(size: 11, weight: .medium)
                     if live { Spinner(color: Theme.purple, size: 8) }
                 }
                 .foregroundStyle(Theme.purple.opacity(0.85))
@@ -206,7 +206,7 @@ struct ReasoningRow: View {
             .shimmer(live && !expanded, cornerRadius: 4)
             if expanded && !text.isEmpty {
                 Text(text)
-                    .font(.system(size: 11.5))
+                    .uiFont(size: 11.5)
                     .foregroundStyle(Theme.textDim)
                     .textSelection(.enabled)
                     .padding(.leading, 14)
@@ -246,11 +246,11 @@ struct ToolRow: View {
         VStack(alignment: .leading, spacing: 5) {
             Button { if hasDetail { withAnimation(Theme.snappy) { expanded.toggle() } } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .opacity(hasDetail ? 1 : 0)
-                    Image(systemName: icon).font(.system(size: 10)).frame(width: 12)
-                    Text(summary).font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: icon).uiFont(size: 10).frame(width: 12)
+                    Text(summary).uiFont(size: 11.5).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
                     statusMark
                 }
@@ -277,16 +277,16 @@ struct ToolRow: View {
         switch status {
         case .running, .pending: Spinner(color: Theme.blue, size: 9)
         case .waiting: PulseDot(color: Theme.amber, size: 6)
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red).font(.system(size: 10))
-        case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).font(.system(size: 10))
-        default: Image(systemName: "checkmark").foregroundStyle(Theme.green.opacity(0.7)).font(.system(size: 9, weight: .bold))
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red).uiFont(size: 10)
+        case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).uiFont(size: 10)
+        default: Image(systemName: "checkmark").foregroundStyle(Theme.green.opacity(0.7)).uiFont(size: 9, weight: .bold)
         }
     }
 
     private func detail(_ s: String, dim: Bool) -> some View {
         ScrollView([.vertical, .horizontal]) {
             Text(s)
-                .font(.system(size: 10.5, design: .monospaced))
+                .uiFont(size: 10.5, design: .monospaced)
                 .foregroundStyle(dim ? Theme.textDim : Theme.text)
                 .textSelection(.enabled)
                 .fixedSize()
@@ -310,16 +310,16 @@ struct RequestRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(waiting ? Self.waitingLabel(kind) : Self.doneLabel(kind, text: text), systemImage: kind.symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .uiFont(size: 11, weight: .semibold)
                 .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
             if waiting, let pending, pending.canAnswerHere {
                 // The form below shows the details; don't repeat them here.
                 Label(Self.answerBelow(pending), systemImage: "arrow.down")
-                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .uiFont(size: 12).foregroundStyle(Theme.text)
             } else {
-                Text(text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                Text(text).uiFont(size: 12).foregroundStyle(Theme.text).textSelection(.enabled)
                 if waiting {
-                    Text("This one can only be answered in T3.").font(.system(size: 10.5)).foregroundStyle(Theme.textDim)
+                    Text("This one can only be answered in T3.").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                 }
             }
         }
@@ -369,7 +369,7 @@ struct ImagePreviewSheet: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Text(name).font(.headline).lineLimit(1)
+                Text(name).uiFont(.headline).lineLimit(1)
                 Spacer()
                 Button("Open in Preview") { NSWorkspace.shared.open(url) }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }

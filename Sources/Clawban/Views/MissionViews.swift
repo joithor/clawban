@@ -35,11 +35,11 @@ struct MissionTabs: View {
                 if let color { Circle().fill(color).frame(width: 6, height: 6) }
                 Text(title).lineLimit(1)
                 if let badge {
-                    Text(badge).font(.system(size: 10, weight: .semibold))
+                    Text(badge).uiFont(size: 10, weight: .semibold)
                         .foregroundStyle(badge == "asks" ? Theme.amber : Theme.textDim)
                 }
             }
-            .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+            .uiFont(size: 11.5, weight: isSelected ? .semibold : .regular)
             .foregroundStyle(isSelected ? Theme.text : Theme.textDim)
             .padding(.horizontal, 9).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.cardHover : Color.clear))
@@ -97,9 +97,9 @@ private struct ProposalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Start planning a mission?").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            label("GOAL"); Text(mission.goal).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-            if let ms = mission.milestone { label("LINEAR"); Text(ms).font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+            Text("Start planning a mission?").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+            label("GOAL"); Text(mission.goal).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
+            if let ms = mission.milestone { label("LINEAR"); Text(ms).uiFont(size: 12).foregroundStyle(Theme.textDim) }
             label("HOW IT RUNS")
             VStack(alignment: .leading, spacing: 3) {
                 step("1", "Plan", "I ask you one decision at a time. No cards yet.")
@@ -112,7 +112,7 @@ private struct ProposalCard: View {
                 ForEach(MissionAutonomy.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .labelsHidden().pickerStyle(.segmented)
-            Text("Merging is always your call, whichever you pick.").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+            Text("Merging is always your call, whichever you pick.").uiFont(size: 11).foregroundStyle(Theme.textDim)
             HStack(spacing: 8) {
                 Button("Start planning") { start() }.buttonStyle(CardButtonStyle(prominent: true))
                 Button("Not now") { decline() }.buttonStyle(CardButtonStyle())
@@ -125,14 +125,14 @@ private struct ProposalCard: View {
     }
 
     private func label(_ t: String) -> some View {
-        Text(t).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+        Text(t).uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
     }
 
     private func step(_ n: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(n).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim).frame(width: 12)
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-            Text(detail).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+            Text(n).uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim).frame(width: 12)
+            Text(title).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
+            Text(detail).uiFont(size: 11).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -172,46 +172,46 @@ private struct MissionHeader: View {
         let progress = Missions.progress(of: mission, cards: store.cards(in: board.id), board: board)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(mission.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(mission.title).uiFont(size: 13.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer()
                 if progress.total > 0 {
-                    Text("\(progress.done) of \(progress.total) cards done").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                    Text("\(progress.done) of \(progress.total) cards done").uiFont(size: 11).foregroundStyle(Theme.textDim)
                 }
                 ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView)
             }
             HStack(spacing: 4) {
                 ForEach(MissionPhase.steps, id: \.self) { phase in
-                    Text(phase.label).font(.system(size: 10, weight: .medium))
+                    Text(phase.label).uiFont(size: 10, weight: .medium)
                         .foregroundStyle(phase == mission.shownPhase ? Theme.accentForeground : Theme.textFaint)
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 5).fill(phase == mission.shownPhase ? Theme.accent : Theme.cardHover))
                 }
             }
-            Text(mission.goal).font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            Text(mission.goal).uiFont(size: 12).foregroundStyle(Theme.textDim)
             Text("\(mission.autonomy.label)" + (mission.milestone.map { "  ·  \($0)" } ?? ""))
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
             MissionLinearRow(board: board, mission: mission)
             if !mission.decisions.isEmpty || !mission.agentDefaults.isEmpty {
                 Button { withAnimation(Theme.snappy) { showDecisions.toggle() } } label: {
                     Label("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s"), \(mission.agentDefaults.count) assumed",
                           systemImage: showDecisions ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .medium))
+                        .uiFont(size: 11, weight: .medium)
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.textDim)
                 if showDecisions {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(mission.decisions) { d in
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(d.tag).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent)
-                                Text(d.answer).font(.system(size: 12)).foregroundStyle(Theme.text)
+                                Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
+                                Text(d.answer).uiFont(size: 12).foregroundStyle(Theme.text)
                             }
                             .help(d.question)
                         }
                         if !mission.agentDefaults.isEmpty {
-                            Text("ASSUMED, NOT DECIDED").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                            Text("ASSUMED, NOT DECIDED").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
                                 .padding(.top, 2)
                             ForEach(mission.agentDefaults, id: \.self) { d in
-                                Text("•  \(d)").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                                Text("•  \(d)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                             }
                         }
                     }
@@ -235,14 +235,14 @@ private struct MissionLinearRow: View {
         if let link = board.linear {
             if link.projectID == nil {
                 Text("Pick a Linear project for this board to sync missions")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
             } else {
                 HStack(spacing: 8) {
                     Toggle("Sync to Linear", isOn: Binding(
                         get: { mission.syncToLinear },
                         set: { store.setMissionLinearSync(boardID: board.id, missionID: mission.id, on: $0) }))
                         .toggleStyle(.switch).controlSize(.mini)
-                        .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
                         .help("Mirror this mission's title and goal to a milestone in the board's Linear project, with its cards' issues in it. Phase, stages and checks stay in Clawban.")
                     status
                     Spacer(minLength: 0)
@@ -255,17 +255,17 @@ private struct MissionLinearRow: View {
         if mission.syncToLinear, let ml = mission.linear {
             if let s = ml.url, let url = URL(string: s) {
                 Button { NSWorkspace.shared.open(url) } label: {
-                    Text("Linear milestone: \(ml.pushedName) ↗").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                    Text("Linear milestone: \(ml.pushedName) ↗").uiFont(size: 11).foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain).help("Open the project in Linear")
             } else {
-                Text("Linear milestone: \(ml.pushedName)").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                Text("Linear milestone: \(ml.pushedName)").uiFont(size: 11).foregroundStyle(Theme.textDim)
             }
         } else if mission.syncToLinear {
-            Text("Not synced yet").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            Text("Not synced yet").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 .help("The milestone is made once the mission reaches Build")
         } else {
-            Text(mission.linearNote ?? "Sync is off").font(.system(size: 11))
+            Text(mission.linearNote ?? "Sync is off").uiFont(size: 11)
                 .foregroundStyle(mission.linearNote == nil ? Theme.textFaint : Theme.amber)
                 .lineLimit(2)
         }
@@ -296,7 +296,7 @@ private struct ShowOnBoardToggle: View {
         } label: {
             Label(on && !inFullView ? "Showing on board" : "Show on board",
                   systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                .font(.system(size: 10.5, weight: .medium))
+                .uiFont(size: 10.5, weight: .medium)
                 .foregroundStyle(on ? Theme.green : Theme.textDim)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.green.opacity(0.12) : Theme.cardHover))
@@ -320,9 +320,9 @@ private struct DecisionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("DECISION D\(mission.nextDecisionNumber)  ·  needs you" + (question.blocks.map { "  ·  blocks \($0)" } ?? ""))
-                .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.amber)
-            Text(question.question).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
-            if let c = question.context { Text(c).font(.system(size: 11.5)).foregroundStyle(Theme.textDim) }
+                .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.amber)
+            Text(question.question).uiFont(size: 13, weight: .medium).foregroundStyle(Theme.text)
+            if let c = question.context { Text(c).uiFont(size: 11.5).foregroundStyle(Theme.textDim) }
             if !question.options.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(question.options, id: \.self) { o in
@@ -332,7 +332,7 @@ private struct DecisionCard: View {
             }
             HStack(spacing: 6) {
                 TextField("Reply in your own words…", text: $typed)
-                    .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                    .textFieldStyle(.roundedBorder).uiFont(size: 12)
                     .onSubmit { answer(typed) }
                 Button("Send") { answer(typed) }.buttonStyle(CardButtonStyle(prominent: true))
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -369,45 +369,45 @@ private struct ApproveCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Approve the plan?").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Approve the plan?").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
                 Spacer()
                 verdictChip
             }
-            if let plan = mission.plan { Text(plan).font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+            if let plan = mission.plan { Text(plan).uiFont(size: 12).foregroundStyle(Theme.textDim) }
             if let r = mission.review {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("REVIEW BY THE \(r.by.uppercased())").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
-                    Text(r.summary).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    Text("REVIEW BY THE \(r.by.uppercased())").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    Text(r.summary).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
                     ForEach(r.findings, id: \.self) { f in
-                        Text("•  \(f)").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        Text("•  \(f)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                     }
                 }
             }
-            Text("STAGES  ·  ONE CARD AND ONE PR EACH").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            Text("STAGES  ·  ONE CARD AND ONE PR EACH").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(Mission.stageTag(i)).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent)
+                        Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
                             .frame(width: 22, alignment: .leading)
-                        Text(st.title).font(.system(size: 12)).foregroundStyle(Theme.text)
+                        Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
                     }
                     .help(st.brief)
                 }
             }
-            Text("THEN CLOSING CHECKS").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.textFaint)
-            Text(Missions.closingChecks.joined(separator: "  ·  ")).font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+            Text("THEN CLOSING CHECKS").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+            Text(Missions.closingChecks.joined(separator: "  ·  ")).uiFont(size: 11.5).foregroundStyle(Theme.textDim)
             if !mission.agentDefaults.isEmpty {
                 Text("\(mission.agentDefaults.count) thing\(mission.agentDefaults.count == 1 ? " is" : "s are") still assumed, not decided. "
                      + "Approving accepts them.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11).foregroundStyle(Theme.amber)
             }
             TextField("What's missing? (for Keep planning)", text: $note)
-                .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                .textFieldStyle(.roundedBorder).uiFont(size: 12)
             HStack(spacing: 8) {
                 Button(approveTitle) { approve() }.buttonStyle(CardButtonStyle(prominent: true)).disabled(!mission.canApprove)
                 Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
             }
-            Text(footnote).font(.system(size: 11)).foregroundStyle(Theme.textDim)
+            Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textDim)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -427,12 +427,12 @@ private struct ApproveCard: View {
     @ViewBuilder private var verdictChip: some View {
         if let r = mission.review {
             let color = r.verdict == .pass ? Theme.green : r.verdict == .needsWork ? Theme.amber : Theme.red
-            Text(r.verdict.label).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+            Text(r.verdict.label).uiFont(size: 10, weight: .bold).foregroundStyle(color)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
         } else {
             Text(mission.reviewRequestedAt != nil ? "Review running…" : "Not reviewed")
-                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.textFaint)
+                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textFaint)
         }
     }
 
@@ -460,16 +460,16 @@ private struct StageProofBadge: View {
     var body: some View {
         Button { showing.toggle() } label: {
             Label(stage.proofFromPR ? "proof · from PR" : "proof", systemImage: "checkmark")
-                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.green)
+                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
         }
         .buttonStyle(.plain)
         .help(stage.proof ?? "")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the mate"))
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textDim)
+                    .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
                 ScrollView {
-                    Text(stage.proof ?? "").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    Text(stage.proof ?? "").uiFont(size: 12).foregroundStyle(Theme.text)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 260)
@@ -494,9 +494,9 @@ private struct BuildCard: View {
         let next = Missions.continuable(mission, cards: cards, board: board)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Building").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Building").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
                 Spacer()
-                Text(mission.autonomy.label).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                Text(mission.autonomy.label).uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
             }
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
@@ -505,11 +505,11 @@ private struct BuildCard: View {
             }
             if mission.isReplanning {
                 Label("Waiting on your decision", systemImage: "questionmark.bubble")
-                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.amber)
             } else if let i = next {
                 continueRow(i, previous: statuses[i - 1])
             }
-            Text("Merging stays your call.").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            Text("Merging stays your call.").uiFont(size: 11).foregroundStyle(Theme.textFaint)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -519,15 +519,15 @@ private struct BuildCard: View {
 
     private func row(_ i: Int, _ st: MissionStage, _ status: StageStatus, pr: PullRequestRef?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(Mission.stageTag(i)).font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.accent)
+            Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
                 .frame(width: 22, alignment: .leading)
-            Text(st.title).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 4)
-            if let pr { Text("#\(pr.number)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.textDim) }
+            if let pr { Text("#\(pr.number)").uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.textDim) }
             if st.hasProof {
                 StageProofBadge(stage: st, tag: Mission.stageTag(i))
             } else if status == .prOpen || status == .merged {
-                Text("no proof").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Theme.red)
+                Text("no proof").uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.red)
             }
             chip(status)
         }
@@ -541,7 +541,7 @@ private struct BuildCard: View {
         case .working: Theme.amber
         case .notStarted: Theme.textFaint
         }
-        return Text(status.label).font(.system(size: 10, weight: .semibold)).foregroundStyle(color)
+        return Text(status.label).uiFont(size: 10, weight: .semibold).foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
     }
@@ -551,7 +551,7 @@ private struct BuildCard: View {
         if mission.stages[i].continuedAt != nil {
             Text("Asked the mate to start \(tag)"
                  + (previous == .merged ? "." : "; it starts after \(Mission.stageTag(i - 1)) merges."))
-                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Button("Continue to \(tag)") {
@@ -560,7 +560,7 @@ private struct BuildCard: View {
                 .buttonStyle(CardButtonStyle(prominent: true))
                 if previous != .merged {
                     Text("\(tag) builds on \(Mission.stageTag(i - 1)), so it starts once that PR is merged.")
-                        .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
                 }
             }
         }
@@ -581,9 +581,9 @@ private struct ChecksCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Closing checks").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Closing checks").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
                 Spacer()
-                Text(runnerLabel).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                Text(runnerLabel).uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
             }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(MissionCheckKind.allCases, id: \.self) { kind in row(kind, mission.check(kind)) }
@@ -594,7 +594,7 @@ private struct ChecksCard: View {
                     Button("Finish anyway") { confirmFinish = true }.buttonStyle(CardButtonStyle())
                 }
             }
-            Text(footnote).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textFaint)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -621,19 +621,19 @@ private struct ChecksCard: View {
         let state = check?.state ?? .pending
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(kind.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                Text(kind.label).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
                 Spacer(minLength: 4)
                 if let by = check?.by, state == .passed || state == .failed {
-                    Text("by the \(by)").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                    Text("by the \(by)").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
                 }
                 chip(state)
             }
             if let c = check, !c.summary.isEmpty {
-                Text(c.summary).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
+                Text(c.summary).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.text)
             }
             if let c = check {
                 ForEach(c.findings, id: \.self) { f in
-                    Text("•  \(f)").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                    Text("•  \(f)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                 }
             }
         }
@@ -646,7 +646,7 @@ private struct ChecksCard: View {
         case .passed: ("PASS", Theme.green)
         case .failed: ("FAIL", Theme.red)
         }
-        return Text(text).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+        return Text(text).uiFont(size: 10, weight: .bold).foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
     }

@@ -19,7 +19,7 @@ struct CardTitle: View {
         Group {
             if editing != nil { editor } else { label }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .uiFont(size: 13, weight: .semibold)
         .foregroundStyle(color)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topTrailing) {

@@ -41,7 +41,7 @@ struct CardPRLabelsSheet: View {
             }
             HStack {
                 Text("Open PRs on this card that aren't labelled yet get these when you save. PRs labelled before keep their labels.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Cancel") { dismiss() }

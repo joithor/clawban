@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// App-wide text/UI size, like a browser's zoom: ⌘+ and ⌘− step it, ⌘0 resets. The window's content is laid out
-/// at 1/scale of the window and drawn at `scale`, so every fixed point size, spacing and web view grows together.
+/// App-wide text size: ⌘+ and ⌘− step it, ⌘0 resets. Text and icons are laid out at the new size (`uiFont` and
+/// `\.uiTextScale`), not drawn scaled up, so they stay sharp and clicks land where they're drawn; spacing stays put.
 enum UIZoom {
     static let key = "uiZoom"
     static let range: ClosedRange<Double> = 0.7...1.8
@@ -17,24 +17,71 @@ enum UIZoom {
     static func zoomedOut(_ z: Double) -> Double { clamped(z - step) }
 }
 
-/// Wraps the window content: it's laid out in `window / zoom` and drawn `zoom` times bigger from the top-left, so it
-/// fills the window again with everything (fixed point sizes, spacing, web views) grown together. SwiftUI does the
-/// hit-testing through its own transform. (An earlier version shrank the window's content-view bounds instead, which
-/// current macOS no longer honors for layout: the content stayed full size and showed only its top-left corner.)
+/// Wraps the window content and hands the text scale down to every `uiFont`, sheet and popover inside.
+/// (An earlier version laid the content out smaller and drew it bigger with `scaleEffect`: text went blurry and
+/// AppKit-backed views, the board's scroll views among them, took clicks at their unzoomed positions.)
 struct UIZoomContainer<Content: View>: View {
     @AppStorage(UIZoom.key) private var stored = 1.0
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        let zoom = UIZoom.clamped(stored)
-        GeometryReader { g in
-            content()
-                .frame(width: g.size.width / zoom, height: g.size.height / zoom)
-                .scaleEffect(zoom, anchor: .topLeading)
-                .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+        content()
+            .environment(\.uiTextScale, UIZoom.clamped(stored))
+            // ⌘+ without Shift (the "=" key) alongside the menu's ⌘+.
+            .background(Button("") { stored = UIZoom.zoomedIn(stored) }.keyboardShortcut("=", modifiers: .command).opacity(0).accessibilityHidden(true))
+    }
+}
+
+extension EnvironmentValues {
+    /// The ⌘+ / ⌘− text scale; 1 is actual size.
+    @Entry var uiTextScale: Double = 1
+}
+
+extension View {
+    /// `.font(.system(size:weight:design:))` at the ⌘+ / ⌘− text scale. `transform` adds `.monospacedDigit()` and such.
+    func uiFont(size: CGFloat, weight: Font.Weight? = nil, design: Font.Design? = nil,
+                _ transform: @escaping (Font) -> Font = { $0 }) -> some View {
+        modifier(UIFontModifier(size: size, style: nil, weight: weight, design: design, transform: transform))
+    }
+
+    /// `.font(.caption)` and the other text styles at the ⌘+ / ⌘− text scale.
+    func uiFont(_ style: Font.TextStyle, _ transform: @escaping (Font) -> Font = { $0 }) -> some View {
+        modifier(UIFontModifier(size: UIFontModifier.pointSize(of: style), style: style, weight: nil, design: nil,
+                                transform: transform))
+    }
+}
+
+struct UIFontModifier: ViewModifier {
+    @Environment(\.uiTextScale) private var scale
+    var size: CGFloat
+    var style: Font.TextStyle?
+    var weight: Font.Weight?
+    var design: Font.Design?
+    var transform: (Font) -> Font
+
+    func body(content: Content) -> some View {
+        content.font(transform(font))
+    }
+
+    /// At actual size a text style stays the system's own font; zoomed it's the same point size times the scale.
+    private var font: Font {
+        if let style, scale == 1 { return .system(style) }
+        return .system(size: size * scale, weight: style == .headline ? .bold : weight, design: design)
+    }
+
+    /// The macOS point size of each text style.
+    static func pointSize(of style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: 26
+        case .title: 22
+        case .title2: 17
+        case .title3: 15
+        case .headline, .body: 13
+        case .callout: 12
+        case .subheadline: 11
+        case .footnote, .caption, .caption2: 10
+        @unknown default: 13
         }
-        // ⌘+ without Shift (the "=" key) alongside the menu's ⌘+.
-        .background(Button("") { stored = UIZoom.zoomedIn(stored) }.keyboardShortcut("=", modifiers: .command).opacity(0).accessibilityHidden(true))
     }
 }
 

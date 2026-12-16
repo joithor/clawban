@@ -51,7 +51,7 @@ struct MateFullView: View {
 
     private func header(chat: MateChat, mate: MateLink) -> some View {
         HStack(spacing: 8) {
-            Text(selectedMission?.title ?? "Board chat").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(selectedMission?.title ?? "Board chat").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
                 .lineLimit(1)
             MateStatusChip(chat: chat)
             Spacer()
@@ -59,7 +59,7 @@ struct MateFullView: View {
                 .buttonStyle(CardButtonStyle())
                 .disabled((chat.snapshot?.link ?? mate.link) == nil)
             Button(action: close) {
-                Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 11, weight: .semibold)
                     .foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
@@ -94,7 +94,7 @@ private struct MateThreadList: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
-                Text("\(board.name) mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text("\(board.name) mate").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
             ScrollView {
@@ -106,7 +106,7 @@ private struct MateThreadList: View {
                     section("Missions").padding(.top, 10)
                     if open.isEmpty {
                         Text("No open missions. Ask the mate for one when a job is big.")
-                            .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                            .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                     }
                     ForEach(open) { m in
@@ -121,12 +121,12 @@ private struct MateThreadList: View {
                         section("Recently done").padding(.top, 10)
                         ForEach(Array(done)) { m in
                             HStack(spacing: 7) {
-                                Image(systemName: "checkmark.circle").font(.system(size: 10))
+                                Image(systemName: "checkmark.circle").uiFont(size: 10)
                                 Text(m.title).lineLimit(1)
                                 Spacer(minLength: 4)
-                                Text("done").font(.system(size: 10))
+                                Text("done").uiFont(size: 10)
                             }
-                            .font(.system(size: 12))
+                            .uiFont(size: 12)
                             .foregroundStyle(Theme.textFaint)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .help(m.goal)
@@ -140,7 +140,7 @@ private struct MateThreadList: View {
                 HStack(spacing: 6) {
                     Image(systemName: "rectangle.split.3x1")
                     Text("Show board")
-                    Text("esc").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textFaint)
+                    Text("esc").uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -153,7 +153,7 @@ private struct MateThreadList: View {
     }
 
     private func section(_ title: String) -> some View {
-        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textFaint)
+        Text(title).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
             .padding(.horizontal, 10).padding(.bottom, 2)
     }
 
@@ -163,15 +163,15 @@ private struct MateThreadList: View {
             HStack(spacing: 7) {
                 Circle().fill(color).frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                    Text(title).uiFont(size: 12.5, weight: isSelected ? .semibold : .regular)
                         .foregroundStyle(isSelected ? Theme.text : Theme.textDim).lineLimit(1)
                     if let detail {
-                        Text(detail).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(detail).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
                 if let badge {
-                    Text(badge).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.amber)
+                    Text(badge).uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.15)))
                 }
