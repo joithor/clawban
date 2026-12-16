@@ -377,6 +377,9 @@ struct ColumnView: View {
                     addCard
                 }
                 .padding(.horizontal, 8)
+                // A hovered card lifts and its border and shadow grow; without room above, the scroll view clipped
+                // the top card's top edge.
+                .padding(.top, 4)
                 .padding(.bottom, 10)
                 .animation(Theme.springy, value: cardIDs)
             }
@@ -424,7 +427,7 @@ struct ColumnView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 13)
-        .padding(.bottom, 10)
+        .padding(.bottom, 6)   // The other 4 pt are inside the scroll view, room for a hovered card's lift.
         .modifier(HoverScope())
         .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
         .gesture(columnDrag)
