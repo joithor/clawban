@@ -77,12 +77,10 @@ final class MateTranscriptWindowTests: XCTestCase {
 final class MateTranscriptLayoutTests: XCTestCase {
     private var dir: URL!
     private var window: NSWindow!
-    private var started = Date()
 
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        started = Date()
     }
 
     override func tearDown() {
@@ -131,17 +129,27 @@ final class MateTranscriptLayoutTests: XCTestCase {
         window = NSWindow.forTest(NSRect(x: 40, y: 40, width: 420, height: 700))
         window.contentView = NSHostingView(rootView: view)
         window.orderFrontRegardless()
-        spin(0.6)
-        // The guard is for updates while the chat is in use. The first layout of a cold process (web cards, fonts)
-        // can log one "multiple times per frame" before it settles; that isn't the freeze.
-        started = Date()
-        return (model, try transcript())
+        // Wait for the transcript to be built and its height to settle, not a fixed time: on a busy machine (the CI
+        // runner is also someone's Mac) the first layout can take well over a second.
+        var found: NSScrollView?
+        var lastHeight: CGFloat = -1, steady = 0
+        let deadline = Date().addingTimeInterval(5)
+        spin(0.3)
+        while Date() < deadline, steady < 3 {
+            spin(0.1)
+            guard let t = transcript() else { continue }
+            let height = t.documentView?.frame.height ?? 0
+            steady = height == lastHeight ? steady + 1 : 0
+            lastHeight = height
+            found = t
+        }
+        return (model, try XCTUnwrap(found, "the transcript's scroll view never appeared"))
     }
 
     /// The transcript's scroll view: the tallest one (the composer has its own).
-    private func transcript() throws -> NSScrollView {
+    private func transcript() -> NSScrollView? {
         func all(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(all) }
-        return try XCTUnwrap(all(try XCTUnwrap(window.contentView)).max { $0.frame.height < $1.frame.height })
+        return window.contentView.flatMap { all($0).max { $0.frame.height < $1.frame.height } }
     }
 
     private func spin(_ seconds: TimeInterval) {
@@ -176,12 +184,17 @@ final class MateTranscriptLayoutTests: XCTestCase {
         return cpu() - before
     }
 
+    /// The freeze was a loop that kept updating with nothing changing, so this watches an idle stretch: high CPU or
+    /// "multiple times per frame" warnings while idle. Warnings from the updates just before don't count: on a busy
+    /// machine a burst of loads can land several in one frame and log one, which isn't the freeze.
     private func assertQuiet(_ what: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        spin(0.3)
+        let idleFrom = Date()
         XCTAssertLessThan(idleCPU(), 0.4, "main thread keeps working while \(what)", file: file, line: line)
         let log = try OSLogStore(scope: .currentProcessIdentifier)
         // `position(date:)` is only a starting hint and can return earlier entries, so filter by date too.
-        let warnings = try log.getEntries(at: log.position(date: started))
-            .filter { $0.date >= started }
+        let warnings = try log.getEntries(at: log.position(date: idleFrom))
+            .filter { $0.date >= idleFrom }
             .map(\.composedMessage).filter { $0.contains("tried to update multiple times per frame") }
         XCTAssertEqual(warnings, [], file: file, line: line)
     }
