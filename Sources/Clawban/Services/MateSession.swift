@@ -235,17 +235,25 @@ enum MateSession {
         case .mate:
             return "Start by calling `clawban_board_status` for this board, publish the board's canvas with where things stand, and give "
                 + "the user a one-line summary pointing to it. Then, if their standing instructions or earlier messages already say "
-                + "what to work on, get going on it. If they don't, ask what they want to focus on. Don't change anything on a "
-                + "request you find unclear until you have asked."
+                + "what to work on, get going on it. If they don't, say you're ready and wait for their message; don't open with a "
+                + "question, and don't use your question tool on startup. Don't change anything on a request you find unclear "
+                + "until you have asked. \(startNoQuestions)"
         case .mateWithMinion:
             return "Start by calling `clawban_board_status` for this board and give the user a one-line summary pointing to the "
-                + "canvas. Then ask what they want to focus on, unless their standing instructions already say."
+                + "canvas. Then, if their standing instructions already say what to work on, tell the minion; otherwise say "
+                + "you're ready and wait for their message. Don't open with a question, and don't use your question tool on "
+                + "startup. \(startNoQuestions)"
         case .minion:
             return "Start by calling `clawban_board_status` for this board and publish (or refresh) the board's canvas with where "
                 + "things stand. Then, if the standing instructions or the board's plan say what to work on, get going on it; if "
                 + "not, carry on with what's in flight and wait for the mate's direction."
         }
     }
+
+    /// Startup is never a question for the user: a board that looks missing is a Clawban problem, not their choice.
+    private static let startNoQuestions = "If `clawban_board_status` says this board doesn't exist, call `clawban_list_boards` "
+        + "once and look for it by id and name; if it's still not there, stop with one line saying so. Never ask the user "
+        + "whether to create, replace or switch to another board."
 
     /// How a user-facing mate tells the user anything: a napkin sketch first, then a sentence or two.
     static let drawInChat = """
