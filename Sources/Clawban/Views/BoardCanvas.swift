@@ -156,8 +156,11 @@ struct BoardCanvas: View, Equatable {
             if let id = drag.cardID, let card = store.card(id) {
                 CardView(card: card, board: board, floating: true, relations: store.summary(for: board.id).relations[id])
                     .frame(width: drag.cardSize.width)
+                    .modifier(CarriedByClaw(releasing: drag.settling))
                     .scaleEffect(drag.settling ? 1 : 1.045)
-                    .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
+                    .animation(drag.swingAnimation) {
+                        $0.rotationEffect(.degrees(drag.tilt), anchor: CarryingClaw.pivot(cardHeight: drag.cardSize.height))
+                    }
                     .shadow(color: .black.opacity(Theme.shadowOpacity(drag.settling ? 0.25 : 0.6)),
                             radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
                     .offset(x: drag.origin.x, y: drag.origin.y)

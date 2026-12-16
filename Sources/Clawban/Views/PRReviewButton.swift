@@ -46,7 +46,7 @@ struct PRReviewButton: View {
             } label: {
                 Text(verbatim: PRLogic.reviewLabel(prs.count))
             }
-            .buttonStyle(CardButtonStyle(prominent: true))
+            .buttonStyle(CardButtonStyle())
             .help(PRLogic.reviewHelp(prs, target: PROpener.currentTarget))
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs) { picking = false }.environment(agents)

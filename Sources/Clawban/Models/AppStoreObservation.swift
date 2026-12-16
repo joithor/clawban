@@ -10,7 +10,7 @@ final class StoreSignal {
     func bump() { version &+= 1 }
 }
 
-/// What the board chrome (sidebar row, stats bar, toolbar) needs from a board's cards. Every field is assigned only
+/// What the board chrome (sidebar row, next bar, toolbar) needs from a board's cards. Every field is assigned only
 /// when its value changed, so a card's agent updating re-evaluates only the views whose summary value moved.
 @Observable
 final class BoardSummary {

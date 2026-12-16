@@ -352,7 +352,7 @@ struct Board: Codable, Identifiable, Hashable {
         hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
-    /// Cards that wait on the user, failed then needs-input first (the stats bar's "Needs you" jumps to the first).
+    /// Cards that wait on the user, failed then needs-input first (the next bar names the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
         let failed = cards.filter { hasFailedAgent($0) }
         let input = cards.filter { $0.agent?.needsInput == true && !hasFailedAgent($0) }

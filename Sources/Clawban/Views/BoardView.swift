@@ -60,7 +60,7 @@ struct BoardView: View {
         // Only the selected canvas makes room, so opening or closing it never changes the size the hidden
         // canvases are offered.
         canvases
-            // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its own frame
+            // The canvas's ScrollView stretches under the next bar (safe-area expansion), so its own frame
             // is too big; the card panel docks to this area (minus the mate panel), clipped to the safe frame.
             .background {
                 Color.clear
@@ -89,7 +89,7 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                BoardStatsBar(board: board)
+                NextBar(board: board)
                 banners
             }
         }
@@ -304,107 +304,6 @@ struct Banner: View {
     }
 }
 
-// MARK: Stats bar
-
-struct BoardStatsBar: View {
-    @Environment(AppStore.self) private var store
-    @Environment(LinearSync.self) private var linear
-    @Environment(AgentMonitor.self) private var agents
-    @Environment(ThemeStore.self) private var themes
-    var board: Board
-
-    var body: some View {
-        let summary = store.summary(for: board.id)
-        let running = summary.activeIDs.union(agents.startingCardIDs.intersection(summary.cardIDs)).count
-        let waiting = summary.needingUserIDs
-        let open = summary.openCount
-
-        ScrollView(.horizontal) {
-        HStack(spacing: 16) {
-            HStack(spacing: 6) {
-                if running > 0 { PulseDot(color: Theme.blue, size: 6) } else { Circle().fill(Theme.textFaint).frame(width: 6, height: 6) }
-                Text("Running").foregroundStyle(Theme.textDim)
-                Text("\(running)").fontWeight(.semibold).foregroundStyle(running > 0 ? Theme.blue : Theme.textDim)
-                    .contentTransition(.numericText())
-            }
-            if !waiting.isEmpty {
-                Button {
-                    store.selectedCardID = waiting.first
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "questionmark.bubble.fill")
-                        Text("Needs you: \(waiting.count)").fontWeight(.semibold)
-                    }
-                    .foregroundStyle(Theme.amber)
-                }
-                .buttonStyle(.plain)
-                .help("Cards whose agent needs input or finished without a PR (your turn). Click to open the first.")
-                .transition(.scale.combined(with: .opacity))
-            }
-            Text("\(open) open").foregroundStyle(Theme.textDim)
-                .contentTransition(.numericText())
-
-            if let l = board.linear {
-                Divider().frame(height: 14)
-                HStack(spacing: 6) {
-                    if linear.isSyncing {
-                        Spinner(color: Theme.indigo, size: 10)
-                        Text("Syncing…").foregroundStyle(Theme.textDim)
-                    } else if l.lastSyncError != nil {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
-                        Text("Sync failed").foregroundStyle(Theme.amber)
-                            .help(l.lastSyncError ?? "")
-                    } else {
-                        if let at = l.lastSyncedAt {
-                            TimelineView(.periodic(from: .now, by: 15)) { _ in
-                                Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
-                            }
-                            .foregroundStyle(Theme.textDim)
-                        } else {
-                            Text("Linear").foregroundStyle(Theme.textDim)
-                        }
-                    }
-                    Chip(text: l.projectName ?? l.teamName)
-                }
-            }
-            if let t = board.t3 {
-                Divider().frame(height: 14)
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.textDim)
-                    Text(t.projectTitle).foregroundStyle(Theme.text)
-                    Chip(text: t.baseBranch, mono: true, symbol: "arrow.triangle.branch")
-                    if t.autoMoveCards { Chip(text: "auto-move") }
-                }
-            }
-            if !board.linkedCanvases.isEmpty {
-                Divider().frame(height: 14)
-                BoardCanvasChips(board: board)
-            }
-        }
-        // Every item keeps its natural width on one line; when the window is too narrow the
-        // bar scrolls sideways instead of wrapping or truncating.
-        .lineLimit(1)
-        .fixedSize()
-        .font(.system(size: 12))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        }
-        .scrollIndicators(.never)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .background(Theme.canvas)
-        .contentShape(Rectangle())
-        .overlay(alignment: .bottom) {
-            ZStack {
-                Rectangle().fill(Theme.toolbarBorder).frame(height: 1)
-                if linear.isSyncing && board.isLinear { LoadingBar(color: Theme.accent) }
-            }
-        }
-        .animation(Theme.springy, value: running)
-        .animation(Theme.springy, value: waiting.count)
-        .modifier(MateStatusPolling(threadID: board.mate?.threadID))
-    }
-}
-
 // MARK: Column
 
 struct ColumnView: View {
@@ -430,7 +329,6 @@ struct ColumnView: View {
     @State private var renaming: AppStore?
     @FocusState private var fieldFocused: Bool
 
-    private var accent: Color { Theme.accent(for: column) }
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
     private var otherCount: Int { cardIDs.filter { $0 != drag.cardID }.count }
 
@@ -461,13 +359,13 @@ struct ColumnView: View {
                         // Index among the cards without the dragged one: what the drop gap is measured in.
                         let sourceIndex = position - ((dragPosition ?? Int.max) < position ? 1 : 0)
                         if gapIndex >= 0, cardID != dragID, sourceIndex == gapIndex {
-                            DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
+                            DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                         }
                         CardRowView(cardID: cardID, board: board, drag: drag, floating: floating, sourceIndex: sourceIndex,
                                    visibleCards: visibleCards)
                     }
                     if isTarget && gapIndex >= otherCount {
-                        DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
+                        DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                     }
                     if cardIDs.isEmpty && !isTarget {
                         emptyHint
@@ -483,16 +381,14 @@ struct ColumnView: View {
         .frame(width: 292)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.column)
-        .overlay(alignment: .top) { accent.frame(height: 2) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(isTarget ? accent.opacity(0.55) : Theme.hairline, lineWidth: isTarget ? 1.2 : 1))
+            .strokeBorder(isTarget ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: isTarget ? 1.2 : 1))
         .animation(Theme.snappy, value: isTarget)
     }
 
     private var header: some View {
         HStack(spacing: 7) {
-            Circle().fill(accent).frame(width: 7, height: 7)
             if let target = renaming {
                 InlineNameField(placeholder: "Column name", name: column.name) { name in
                     renaming = nil
@@ -568,7 +464,6 @@ struct ColumnView: View {
     private var collapsed: some View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
-            Circle().fill(accent).frame(width: 7, height: 7)
             Text("\(cardIDs.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .font(.system(size: 13, weight: .semibold))
@@ -582,10 +477,9 @@ struct ColumnView: View {
         .frame(width: 42)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.column)
-        .overlay(alignment: .top) { accent.frame(height: 2) }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(isTarget ? accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
+            .strokeBorder(isTarget ? Theme.accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
         .contentShape(Rectangle())
         .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
         .onTapGesture { if !drag.isDraggingColumn { setCollapsed(false) } }
@@ -618,7 +512,7 @@ struct ColumnView: View {
                 .lineLimit(1...4)
                 .padding(10)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(0.6), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1))
                 .focused($fieldFocused)
                 .onAppear { fieldFocused = true }
                 .onSubmit {
@@ -809,20 +703,17 @@ struct CardView: View, Equatable {
 
     var body: some View {
         let _ = Perf.hit("body.CardView")
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             titleRow
+            statusRow
             if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
-            chips
-            if hasProject || card.agent != nil { StagePipeline(card: card, role: role, starting: starting, yourTurn: yourTurn) }
-            statusLine
-            actions
+            details
         }
-        .padding(11)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
-        .modifier(CardChrome(floating: floating, failed: failed, isSelected: isSelected, special: specialBorder))
-        .shimmer(starting)
+        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder))
         .contentShape(RoundedRectangle(cornerRadius: 9))
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
@@ -831,18 +722,11 @@ struct CardView: View, Equatable {
         .contextMenu { CardMenu(card: card, board: board) }
     }
 
-    /// The border for states that override the plain hover/selection one; nil for a plain card.
-    private var specialBorder: AnyView? {
-        if failed {
-            return AnyView(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.red.opacity(0.75), lineWidth: 1.5))
-        } else if card.agent?.needsInput == true || yourTurn {
-            return AnyView(BreathingGlow(color: Theme.amber))
-        } else if starting {
-            return AnyView(RunningBorder(color: Theme.indigo))
-        } else if card.agent?.status.isActive == true {
-            return AnyView(RunningBorder(color: Theme.blue))
-        }
-        return nil
+    private var need: NeedsYou? { NeedsYou.of(card, on: board) }
+
+    /// Only a card that waits on the user has a colored border; nil for the plain one.
+    private var specialBorder: Color? {
+        need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
     }
 
     private var titleRow: some View {
@@ -878,80 +762,68 @@ struct CardView: View, Equatable {
         }
     }
 
+    /// Id, priority, labels and due date as one line of gray text.
     @ViewBuilder
-    private var chips: some View {
-        let settled = card.agent?.isSettled == true
-        let hasChips = card.priority != .none || card.dueDate != nil || !card.labels.isEmpty || !card.notes.isEmpty || settled
-        if hasChips {
-            HStack(spacing: 5) {
-                if settled { Chip(text: "settled", symbol: "checkmark.seal") }
-                if card.priority != .none {
-                    Chip(text: card.priority.label.lowercased(),
-                         tint: card.priority == .urgent || card.priority == .high ? card.priority.tint : nil,
-                         symbol: card.priority.symbol)
-                }
-                ForEach(card.labels.prefix(3), id: \.self) { Chip(text: $0) }
-                if let due = card.dueDate {
-                    Chip(text: DueFormat.text(due), tint: DueFormat.isOverdue(due) && !isDone ? Theme.red : nil, symbol: "calendar")
-                }
-                if !card.notes.isEmpty {
-                    Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
-                }
+    private var details: some View {
+        let text = CardDetails.text(card)
+        let canStart = card.agent == nil && hasProject && !isDone && !starting
+        if !text.isEmpty || canStart {
+            HStack(spacing: 6) {
+                Text(text).lineLimit(1).truncationMode(.tail)
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Spacer(minLength: 0)
+                if canStart { StartButton { Task { await agents.startAgent(cardID: card.id) } } }
             }
         }
     }
 
+    /// One sentence on where the agent is, with what you can do about it beside it.
     @ViewBuilder
-    private var statusLine: some View {
+    private var statusRow: some View {
         if starting {
             HStack(spacing: 6) {
-                Spinner(color: Theme.indigo, size: 10)
+                AgentClaw()
                 Text("Starting agent in T3…")
             }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.indigo)
-        } else if let a = card.agent {
-            Group {
-                if a.status == .failed {
-                    Label(T3Failures.summary(a.failure), systemImage: "xmark.octagon.fill")
-                        .fontWeight(failed ? .semibold : .regular)
-                        .lineLimit(2)
-                        .foregroundStyle(Theme.red)
-                        .help((a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch))
-                } else if a.needsInput {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label(a.waitingKind?.headline ?? "Waiting for you",
-                              systemImage: a.waitingKind?.symbol ?? "hand.raised.fill").fontWeight(.semibold)
-                        if let what = a.waitingRequest {
-                            Text(what).lineLimit(2).foregroundStyle(Theme.amber.opacity(0.85))
-                        }
-                    }
-                    .foregroundStyle(Theme.amber)
-                } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
-                                                      nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
-                    // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
-                    // hasn't moved on, ahead of the PR line.
-                    VStack(alignment: .leading, spacing: 4) {
-                        AgentHoldLine(reason: hold, startedAt: a.startedAt)
-                        if let summary = PRLogic.statusSummary(a.pullRequests) { prLine(summary, a) }
-                    }
-                } else if a.status.isFinishedBadly {
-                    Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
-                        .foregroundStyle(Theme.red)
-                } else if yourTurn {
-                    Label("Your turn · agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")",
-                          systemImage: "arrowshape.turn.up.left.fill")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.amber)
-                        .help(YourTurn.help)
-                } else if let summary = PRLogic.statusSummary(a.pullRequests) {
-                    prLine(summary, a)
-                } else {
-                    Text("Agent finished\(a.updatedAt.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? "")")
-                        .foregroundStyle(Theme.textDim)
-                }
-            }
             .font(.system(size: 12))
+            .foregroundStyle(Theme.textDim)
+        } else if let a = card.agent {
+            // A card that waits on the user gives its sentence the whole width, with the buttons below it.
+            let layout = need == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: 6))
+                                     : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
+            layout {
+                status(a).font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                actions(a)
+            }
+            .padding(.bottom, need == nil ? 0 : 2)
+        }
+    }
+
+    @ViewBuilder
+    private func status(_ a: CardAgent) -> some View {
+        if let need {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
+                if let detail = need.detail { Text(detail).lineLimit(2) }
+            }
+            .help(need.failed
+                  ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
+                  : yourTurn ? YourTurn.help : need.detail ?? need.headline)
+        } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
+                                              nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
+            // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
+            // hasn't moved on, ahead of the PR line.
+            VStack(alignment: .leading, spacing: 4) {
+                AgentHoldLine(reason: hold, startedAt: a.startedAt)
+                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
+            }
+        } else if a.status.isFinishedBadly {
+            Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped (\(a.status.rawValue))")
+        } else if PRLogic.statusSummary(a.pullRequests) != nil {
+            CardPRLine(card: card)
+        } else {
+            Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
         }
     }
 
@@ -966,39 +838,56 @@ struct CardView: View, Equatable {
         }
     }
 
-    private func prLine(_ summary: (text: String, anyOpen: Bool), _ a: CardAgent) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
-            if summary.anyOpen { PRBadgeChips(pullRequests: a.pullRequests) }
-        }
-    }
-
-    @ViewBuilder
-    private var actions: some View {
-        if let a = card.agent {
-            HStack(spacing: 6) {
-                if a.waitingRequest != nil {
-                    // Opens the card's popover, which holds the request's form.
-                    Button { store.selectedCardID = card.id } label: {
-                        Label("Answer", systemImage: a.waitingKind?.symbol ?? "hand.raised.fill")
-                    }
+    private func actions(_ a: CardAgent) -> some View {
+        HStack(spacing: 4) {
+            if a.waitingRequest != nil {
+                // Opens the card's popover, which holds the request's form.
+                Button("Answer") { store.selectedCardID = card.id }
                     .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                     .help(Self.answerHelp(a.waitingKind))
-                }
-                ReviewButton(pullRequests: a.pullRequests)
-                Button { T3Client.open(link: a.link) } label: {
-                    T3Logo(size: 15)
-                }
-                .buttonStyle(CardButtonStyle(tint: failed ? Theme.red : a.needsInput || yourTurn ? Theme.amber : nil))
-                .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "Open in T3")
-                .accessibilityLabel("Open in T3")
             }
-        } else if hasProject && !isDone && !starting {
-            Button { Task { await agents.startAgent(cardID: card.id) } } label: {
-                Label("Start", systemImage: "play.fill")
+            ReviewButton(pullRequests: a.pullRequests)
+            if need != nil && a.waitingRequest == nil {
+                // Nothing to answer here: the next step is in the thread.
+                Button("Open in T3") { T3Client.open(link: a.link) }
+                    .buttonStyle(CardButtonStyle())
+                    .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
+            } else {
+                Button { T3Client.open(link: a.link) } label: { T3Logo(size: 14).grayscale(1).opacity(0.7) }
+                    .buttonStyle(CompactIconButtonStyle())
+                    .help("Open in T3")
+                    .accessibilityLabel("Open in T3")
             }
-            .buttonStyle(CardButtonStyle())
         }
+        .fixedSize()
+    }
+}
+
+/// The gray line at the bottom of a card.
+enum CardDetails {
+    static func text(_ card: Card) -> String {
+        var parts: [String] = []
+        if let id = card.linearIssue?.identifier { parts.append(id) }
+        if card.priority != .none { parts.append(card.priority.label) }
+        if let due = card.dueDate { parts.append("Due " + DueFormat.text(due)) }
+        parts += card.labels.prefix(2)
+        if card.agent?.isSettled == true { parts.append("settled") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Starts an agent on a card that has none. Keeps its room and shows on hover, so a full backlog isn't a wall of buttons.
+private struct StartButton: View {
+    @Environment(\.rowHovered) private var hovered
+    var action: () -> Void
+
+    var body: some View {
+        Button("Start", action: action)
+            .buttonStyle(CardButtonStyle())
+            .padding(.vertical, -5)  // The line stays as tall as its text.
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+            .help("Start an agent on this card in T3 Code")
     }
 }
 
@@ -1006,25 +895,28 @@ struct CardView: View, Equatable {
 /// across a board re-renders this thin layer only.
 private struct CardChrome: ViewModifier {
     var floating: Bool
-    var failed: Bool
     var isSelected: Bool
-    var special: AnyView?
+    var special: Color?
     @State private var hovering = false
+    @Environment(\.clawGrip) private var grip
 
     func body(content: Content) -> some View {
         let lift = hovering && !floating
+        let border = special ?? (isSelected ? Theme.accent : hovering ? Theme.hairlineStrong : Theme.cardBorder)
+        let lineWidth = special != nil || isSelected ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
-                RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
-                    .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
+                DentedCardShape(grip: grip ?? 0).fill(lift ? Theme.cardHover : Theme.card)
                     .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                if let grip { DentShade(grip: grip) }
             }
             .overlay {
-                if let special { special } else {
-                    RoundedRectangle(cornerRadius: 9)
-                        .strokeBorder(isSelected ? Theme.accent : (hovering ? Theme.hairlineStrong : Theme.cardBorder),
-                                      lineWidth: isSelected ? 1.5 : 1)
+                if let grip {
+                    // Twice the width, clipped to the outline: a border that stays inside and follows the dents.
+                    DentedCardShape(grip: grip).stroke(border, lineWidth: lineWidth * 2).clipShape(DentedCardShape(grip: grip))
+                } else {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(border, lineWidth: lineWidth)
                 }
             }
             .offset(y: lift ? -1 : 0)
@@ -1058,99 +950,20 @@ struct AgentLook: Equatable {
     }
 }
 
-/// Todo · Agent · PR · Merged, like Yardmaster's Plan · Build · AI review · Human · Done.
-struct StagePipeline: View {
-    var card: Card
-    var role: ColumnRole?
-    var starting: Bool
-    var yourTurn = false
-
-    enum S { case pending, active, done, attention, failed, open }
-
-    private var stages: [(String, S)] {
-        let done = role == .done
-        guard let a = card.agent else {
-            if starting { return [("Todo", .done), ("Agent", .active), ("PR", .pending), ("Merged", .pending)] }
-            return [("Todo", done ? .done : .open), ("Agent", .pending), ("PR", .pending), ("Merged", done ? .done : .pending)]
-        }
-        let agent: S = a.needsInput || yourTurn ? .attention : a.status.isActive ? .active : a.status.isFinishedBadly ? .failed : .done
-        let pr: S = a.allPRsDone ? .done : a.hasOpenPR ? .open : a.hasMergedPR ? .done : .pending
-        let merged: S = a.allPRsDone || done ? .done : .pending
-        return [("Todo", .done), ("Agent", agent), ("PR", pr), ("Merged", merged)]
-    }
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(Array(stages.enumerated()), id: \.offset) { i, stage in
-                if i > 0 { Text("·").foregroundStyle(Theme.textFaint) }
-                if stage.0 == "PR", let prs = card.agent?.pullRequests, !prs.isEmpty {
-                    PRStageButton(card: card)
-                } else {
-                    HStack(spacing: 4) {
-                        indicator(stage.1)
-                        Text(stage.0).foregroundStyle(color(stage.1))
-                            .fontWeight(stage.1 == .active || stage.1 == .attention ? .semibold : .regular)
-                    }
-                }
-            }
-        }
-        .font(.system(size: 11))
-    }
-
-    @ViewBuilder
-    private func indicator(_ s: S) -> some View {
-        switch s {
-        case .pending: Circle().strokeBorder(Theme.textFaint, lineWidth: 1).frame(width: 7, height: 7)
-        case .done: Circle().fill(Theme.green.opacity(0.85)).frame(width: 7, height: 7)
-        case .open: Circle().strokeBorder(Theme.green, lineWidth: 1.5).frame(width: 7, height: 7)
-        case .active: Spinner(color: Theme.blue, size: 8, lineWidth: 1.5)
-        case .attention: PulseDot(color: Theme.amber, size: 6)
-        case .failed: Image(systemName: "xmark").font(.system(size: 7, weight: .black)).foregroundStyle(Theme.red)
-        }
-    }
-
-    private func color(_ s: S) -> Color {
-        switch s {
-        case .pending: Theme.textFaint
-        case .done: Theme.textDim
-        case .open: Theme.green
-        case .active: Theme.blue
-        case .attention: Theme.amber
-        case .failed: Theme.red
-        }
-    }
-}
-
-/// The pipeline's PR stage once the agent has opened PRs: "PR" or "3 PRs", colored by all of them together
-/// (failing checks red, all merged purple, open green, drafts gray). Click for the list.
-struct PRStageButton: View {
+/// "PR #31 open, approved": the card's pull requests in words. Click for the list.
+struct CardPRLine: View {
     @Environment(AgentMonitor.self) private var agents
     var card: Card
     @State private var showing = false
 
     var body: some View {
         let prs = card.agent?.pullRequests ?? []
-        let agg = PRLogic.aggregate(prs.map { ($0, agents.prs.box($0.url).details) })
-        let color = Theme.prColor(agg)
+        let text = PRLogic.cardLine(prs.map { ($0, agents.prs.box($0.url).details) })
         Button { showing.toggle() } label: {
-            HStack(spacing: 4) {
-                Group {
-                    switch agg {
-                    case .failing: Image(systemName: "xmark").font(.system(size: 7, weight: .black)).foregroundStyle(color)
-                    case .merged: Circle().fill(color).frame(width: 7, height: 7)
-                    case .draft: Circle().strokeBorder(color, style: StrokeStyle(lineWidth: 1.2, dash: [1.6, 1.4])).frame(width: 7, height: 7)
-                    default: Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 7, height: 7)
-                    }
-                }
-                .frame(width: 8, height: 8)
-                Text(prs.count > 1 ? "\(prs.count) PRs" : "PR")
-                    .foregroundStyle(color)
-                    .fontWeight(agg == .failing || prs.count > 1 ? .semibold : .regular)
-            }
-            .contentShape(Rectangle())
+            Text(verbatim: text).lineLimit(2).multilineTextAlignment(.leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(prs.count > 1 ? "\(prs.count) pull requests" : "Pull request " + PRLogic.numberLabel(prs.first?.number ?? 0))
+        .help(prs.count > 1 ? "Show the \(prs.count) pull requests" : "Show the pull request")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             CardPRPopover(card: card).environment(agents)
         }

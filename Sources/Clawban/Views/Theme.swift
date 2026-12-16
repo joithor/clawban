@@ -131,7 +131,7 @@ struct CardButtonStyle: ButtonStyle {
 
 // MARK: Effects
 
-// The animated effects (Shimmer, RunningBorder, BreathingGlow, Spinner, PulseDot, LoadingBar) live in
+// The animated effects (Shimmer, Spinner, PulseDot, LoadingBar) live in
 // LayerEffects.swift: they run as Core Animation layers, off the main thread.
 
 // MARK: Formatting
