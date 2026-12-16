@@ -65,8 +65,28 @@ enum DemoData {
                 Card(boardID: chores.id, columnID: cc[2], title: "Book dentist", sortOrder: 0),
             ]
         }
+        if ProcessInfo.processInfo.arguments.contains("-demo-missions") { addMissions(to: store, boardID: project.id) }
         store.selectedBoardID = project.id
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
+    }
+
+    /// `-demo-missions`: Trailhead gets a mate and two missions (one in planning with a decision waiting, one proposed).
+    static func addMissions(to store: AppStore, boardID: UUID) {
+        store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
+        var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
+        offline.phase = .planning
+        offline.milestone = "Offline mode"
+        offline.decisions = [MissionDecision(number: 1, question: "When do edits sync?",
+                                             answer: "Edits made offline sync when the device is back online.")]
+        offline.agentDefaults = ["Keep up to 50 saved trails offline", "Re-download map tiles over Wi-Fi only"]
+        offline.questions = [MissionQuestion(question: "Two devices edit the same trail: which edit wins?",
+                                             context: "Today the last write silently overwrites. 3 of 40 test users have 2 devices.",
+                                             options: ["Last write wins", "Ask on conflict"], blocks: "TRL-12")]
+        var search = Mission(title: "Search overhaul", goal: "Search finds trails by name, area and difficulty in under a second")
+        search.autonomy = .pauseEachStage
+        store.updateMissions(boardID: boardID) { $0 = [offline, search] }
+        store.setLiveMission(offline.id, boardID: boardID)
+        store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = offline.id }
     }
 
     /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.

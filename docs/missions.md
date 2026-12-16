@@ -194,6 +194,17 @@ does today.
 - A mate that proposes missions too eagerly is noise. "Not now" should teach it
   to back off for that board.
 
+## Built so far
+
+Steps 1 to 4 below are built (branch `missions-v1`): the mission model on a
+board, `clawban_start_mission` with the proposal card, the planning thread
+(`clawban_mission_ask` decision cards, numbered D1, D2, ..., and agent defaults
+kept apart via `clawban_update_mission`), and mission tabs in the docked mate
+panel, with clean switching (picking a tab tells the mate). The mate prompt
+teaches all of it (`MateUpdates` v14). Not built yet: the approve step, build,
+closing checks, the full view, board filtering and Linear sync.
+`-demo -demo-missions` seeds Trailhead with two missions to look at.
+
 ## Suggested first version
 
 1. Mission model per board: goal, phase, decisions (tagged), cards, autonomy.

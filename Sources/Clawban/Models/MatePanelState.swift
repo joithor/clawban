@@ -11,6 +11,8 @@ struct MatePanelState: Codable, Equatable {
     var tab: MatePanelTab = .chat
     /// The width the user dragged it to; nil until they do (the default width applies).
     var width: Double?
+    /// The mission the chat is showing; nil is the board's general chat.
+    var missionID: UUID?
 }
 
 /// Where each board's mate panel state is saved: one JSON dictionary (board id to state) in UserDefaults.

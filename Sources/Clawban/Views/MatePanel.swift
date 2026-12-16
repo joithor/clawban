@@ -322,6 +322,22 @@ struct MatePanel: View {
 
     typealias Tab = MatePanelTab
 
+    /// The mission the chat is on: the one the user picked, while it is still open.
+    private var selectedMission: Mission? {
+        guard let id = store.matePanel(for: board.id).missionID else { return nil }
+        return board.allMissions.first { $0.id == id && $0.isOpen && $0.phase != .proposed }
+    }
+
+    /// Picking a mission's tab makes it the board's live one and tells the mate, so it saves where the old one
+    /// stands and reads the new one. The board's general chat (nil) changes nothing for the mate.
+    private func switchMission(_ id: UUID?, chat: MateChat) {
+        store.updateMatePanel(for: board.id) { $0.missionID = id }
+        guard let id, id != board.liveMissionID, let m = board.allMissions.first(where: { $0.id == id }) else { return }
+        let old = board.allMissions.first { $0.id == board.liveMissionID }
+        store.setLiveMission(id, boardID: board.id)
+        Task { _ = await chat.send(Missions.focusMessage(m, from: old), images: []) }
+    }
+
     private func showCanvas() {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
@@ -343,8 +359,10 @@ struct MatePanel: View {
                 // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
                 switch tab {
                 case .chat:
-                    MateConversation(board: board, chat: MateChat.forThread(m.threadID),
-                                     openCanvas: showCanvas)
+                    let chat = MateChat.forThread(m.threadID)
+                    MissionTabs(board: board, selected: selectedMission?.id, select: { switchMission($0, chat: chat) })
+                    MissionTray(board: board, mission: selectedMission) { text in Task { _ = await chat.send(text, images: []) } }
+                    MateConversation(board: board, chat: chat, openCanvas: showCanvas)
                         .id(m.threadID)
                 case .minion:
                     if let minion = board.minion {

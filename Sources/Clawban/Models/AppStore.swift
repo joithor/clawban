@@ -696,6 +696,24 @@ final class AppStore {
         save()
     }
 
+    /// Change a board's missions. Saves only when something changed.
+    func updateMissions(boardID: UUID, _ change: (inout [Mission]) -> Void) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var list = live.boards[i].missions ?? []
+        let before = list
+        change(&list)
+        guard list != before else { return }
+        live.boards[i].missions = list.isEmpty ? nil : list
+        save()
+    }
+
+    /// Make `missionID` the board's live mission (nil: none).
+    func setLiveMission(_ missionID: UUID?, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].liveMissionID != missionID else { return }
+        live.boards[i].liveMissionID = missionID
+        save()
+    }
+
     /// Set or clear a board's icon. A replaced image file is deleted.
     func setIcon(_ icon: BoardIcon?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }

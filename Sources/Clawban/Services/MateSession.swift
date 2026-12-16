@@ -102,6 +102,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
+        if role != .minion { p += "\n\n" + missions }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -279,6 +280,22 @@ enum MateSession {
     closes. Act on it right away (the mate tells the user in a sentence or two; the minion acts, or puts what's the \
     user's in their Inbox); it's fresh from GitHub, so don't re-check with `gh`. Watching ends when the PR merges or \
     closes; `clawban_watch_pr` {pr, stop: true} ends it sooner, and with no `pr` it lists what you watch.
+    """
+
+    /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v14.
+    static let missions = """
+    **Missions for big jobs.** When a job is too big to hold in your head (many cards, many decisions, days of work), \
+    propose a mission with `clawban_start_mission` {goal}. Don't use one for a small job, and never propose a mission \
+    the user said not now to. The user sees a card with Start planning and Not now; you hear their choice in a \
+    `[Clawban] ... mission` message. Once they start planning, you are in the Plan phase: create no cards and start \
+    no agents for it yet. Ask the user one decision at a time with `clawban_mission_ask` {question, context, options}: \
+    background, a concrete example with real numbers, 2-4 options. Their answer arrives as `[Clawban] Decision D<n>` \
+    in their words. Whatever you have to assume yourself, put in `clawban_update_mission` agent_defaults and take off \
+    it when the user decides it; never state an assumed number or rule as if it were decided. Keep your working notes \
+    in `clawban_update_mission` notes as you go, so you can resume the mission after the user switches to another \
+    (`[Clawban] The user switched to mission ...`: save where the old one stands, then read the new one). Attach \
+    cards the board already has with add_cards; a card is in at most one mission. Merging and anything outward-facing \
+    is always the user's call.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.
