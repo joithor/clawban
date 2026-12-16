@@ -393,7 +393,7 @@ struct ColumnView: View {
 
     private var header: some View {
         HStack(spacing: 7) {
-            ColumnBlock(column: column)
+            HeaderBlock(column: column, flights: drag.flights)
             if let target = renaming {
                 InlineNameField(placeholder: "Column name", name: column.name) { name in
                     renaming = nil
@@ -469,7 +469,7 @@ struct ColumnView: View {
     private var collapsed: some View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
-            ColumnBlock(column: column)
+            HeaderBlock(column: column, flights: drag.flights)
             Text("\(cardIDs.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .font(.system(size: 13, weight: .semibold))

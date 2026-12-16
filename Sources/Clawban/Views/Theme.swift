@@ -54,6 +54,11 @@ enum Theme {
     /// The color of an agent at work: the app icon's claw.
     @MainActor static var working: Color { purple }
 
+    /// The lines over the app icon's middle block. Paler than `amber`, and only ever on screen for a moment.
+    @MainActor static var spark: Color {
+        isDark ? Color(.sRGB, red: 1, green: 0.86, blue: 0.5) : Color(.sRGB, red: 0.87, green: 0.62, blue: 0.10)
+    }
+
     /// A column's color. Never amber, orange or red: those mean "you're needed". Work in progress has the claw's color.
     @MainActor static func roleColor(_ role: ColumnRole) -> Color {
         switch role {

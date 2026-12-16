@@ -101,6 +101,8 @@ enum FlightPlan {
 @Observable
 final class CardFlights {
     private(set) var flights: [CardFlight] = []
+    /// How many cards have come to rest in each column while the board was on screen, carried or dropped there by the user.
+    private(set) var arrivals: [UUID: Int] = [:]
 
     /// A sync can move a whole column at once. More than this many just slide, like they always did.
     static let limit = 6
@@ -128,15 +130,16 @@ final class CardFlights {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               frames.board?.window?.occlusionState.contains(.visible) == true else { return }
         var waiting = 0
-        for move in moves.sorted(by: { $0.old.sortOrder < $1.old.sortOrder }) where move.new.id != dragged {
+        for move in moves.sorted(by: { $0.old.sortOrder < $1.old.sortOrder }) {
             let destination = move.new.boardID == boardID && !move.new.pendingArchive ? move.new.columnID : nil
+            if move.new.id == dragged { arrived(in: destination); continue }
             if let i = flights.firstIndex(where: { $0.cardID == move.new.id }) {
                 // Moved again on the way: it goes on from where it is.
                 if !flights[i].landed { flights[i].destination = destination; continue }
                 flights[i].task?.cancel()
                 flights.remove(at: i)
             }
-            guard flights.count < Self.limit else { continue }
+            guard flights.count < Self.limit else { arrived(in: destination); continue }
             let here = move.old.boardID == boardID
             let from = here ? FlightPlan.inSight(card: frames.frame(card: move.old.id),
                                                  column: frames.frame(column: move.old.columnID)) : nil
@@ -151,6 +154,10 @@ final class CardFlights {
                 if !Task.isCancelled { self?.flights.removeAll { $0 === flight } }
             }
         }
+    }
+
+    func arrived(in column: UUID?) {
+        if let column { arrivals[column, default: 0] += 1 }
     }
 
     /// The board went off screen: every card is simply where it belongs.
@@ -207,6 +214,7 @@ final class CardFlights {
         var t = Transaction(animation: nil)
         t.disablesAnimations = true
         withTransaction(t) { f.landed = true }
+        arrived(in: f.destination)
         let up = FlightPlan.duration(distance: f.y)
         withAnimation(.easeIn(duration: up)) { f.reach = FlightPlan.raised(above: f.y) }
         try await wait(up)

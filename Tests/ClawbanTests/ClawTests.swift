@@ -91,6 +91,27 @@ final class CardFlightTests: XCTestCase {
         XCTAssertNil(FlightPlan.landing(card: nil, column: nil, size: size))
     }
 
+    func testArrivalsCountPerColumnAndSkipCardsThatLeftTheBoard() {
+        let flights = CardFlights(frames: BoardFrameRegistry())
+        let done = UUID(), other = UUID()
+        flights.arrived(in: done)
+        flights.arrived(in: done)
+        flights.arrived(in: other)
+        flights.arrived(in: nil)
+        XCTAssertEqual(flights.arrivals, [done: 2, other: 1])
+    }
+
+    /// The spark leaves nothing behind: before and after it, the block is its normal size and there are no lines.
+    func testDoneSparkStartsAndEndsAtRest() {
+        for t in [0, DoneSpark.duration] {
+            XCTAssertEqual(DoneSpark.scale(at: t), 1)
+            for i in 0..<3 { XCTAssertNil(DoneSpark.line(i, at: t)) }
+        }
+        XCTAssertGreaterThan(DoneSpark.scale(at: 0.08), 1.3)
+        XCTAssertNotNil(DoneSpark.line(1, at: 0.25))
+        XCTAssertEqual(DoneSpark.line(0, at: 0.25), DoneSpark.line(2, at: 0.25))
+    }
+
     /// Every way a card changes column tells its board, and nothing else does.
     func testStoreReportsColumnChangesHoweverTheyAreWritten() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-flight-\(UUID()).json")
