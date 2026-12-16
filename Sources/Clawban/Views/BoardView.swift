@@ -567,7 +567,20 @@ struct CardRowView: View {
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
                                         removal: .scale(scale: 0.94).combined(with: .opacity)))
-                .onTapGesture { if store.editingTitleCardID != cardID { store.selectedCardID = cardID } }
+                .modifier(MateMentionHint(active: !floating && store.matePanelOpen))
+                .onTapGesture {
+                    guard store.editingTitleCardID != cardID else { return }
+                    // ⌘-click with the mate panel open: mention the card in the chat instead of opening it.
+                    if store.matePanelOpen, NSEvent.modifierFlags.contains(.command) {
+                        // The Canvas tab has no composer: show the chat.
+                        if store.matePanel(for: board.id).tab == .canvas {
+                            store.updateMatePanel(for: board.id) { $0.tab = .chat }
+                        }
+                        store.mateMentionRequest = MateMentionRequest(cardID: cardID)
+                    } else {
+                        store.selectedCardID = cardID
+                    }
+                }
                 // The card's details open as a popover on the card itself; Esc or a click elsewhere closes it.
                 .popover(isPresented: floating ? .constant(false) : Binding(
                     get: { store.selectedCardID == cardID },

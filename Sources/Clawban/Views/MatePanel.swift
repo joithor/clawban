@@ -614,6 +614,8 @@ struct MateConversation: View {
     @State private var mentionMatches: [CardMentions.Match] = []
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
+    /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
+    @State private var lastCursor: Int?
     @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
@@ -685,6 +687,7 @@ struct MateConversation: View {
         .onDisappear {
             scrollCoalescer.cancel()
         }
+        .onChange(of: store.mateMentionRequest, initial: true) { _, request in insertClickedCard(request) }
     }
 
     // MARK: Transcript
@@ -884,6 +887,7 @@ struct MateConversation: View {
                                      onImages: { chat.draftImages.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
+                                         lastCursor = cursor
                                          DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
                                      },
                                      // The text view gets Escape before any shortcut button, so close here.
@@ -959,6 +963,19 @@ struct MateConversation: View {
         case .escape: dismissedMentionAt = mention?.range.location
         }
         return true
+    }
+
+    /// A card ⌘-clicked on the board: mention it where the cursor was.
+    private func insertClickedCard(_ request: MateMentionRequest?) {
+        guard let request, let card = store.card(request.cardID) else { return }
+        store.mateMentionRequest = nil
+        let result = CardMentions.insert(card, into: chat.draft, at: lastCursor)
+        chat.draft = result.text
+        lastCursor = result.cursor
+        cursorRequest = .init(location: result.cursor)
+        mention = nil
+        mentionMatches = []
+        focusRequest += 1
     }
 
     private func choose(_ card: Card) {
