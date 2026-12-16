@@ -132,7 +132,10 @@ struct QuickTaskSheet: View {
             // A column's "New T3 Session…" is only ever about that column.
             if columnID == nil {
                 Picker("New", selection: $item) {
-                    ForEach(NewItem.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(NewItem.allCases) { choice in
+                        Text(choice == .session ? (selectedRuntime == .rex ? "Rex Session" : "T3 Session") : choice.rawValue)
+                            .tag(choice)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -572,12 +575,12 @@ struct QuickTaskSheet: View {
                         MenuChevron()
                     }
                     .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 .fixedSize()
                 .accessibilityLabel("Rex repository")
                 .accessibilityValue(rexLink?.repoTitle ?? "None")

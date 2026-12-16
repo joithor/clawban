@@ -231,9 +231,20 @@ final class RexClient: @unchecked Sendable {
             process.foregroundArgv0.map { ($0 as NSString).lastPathComponent },
             process.foregroundPath.map { ($0 as NSString).lastPathComponent },
         ].compactMap { $0?.lowercased() }
-        return candidates.contains { name in
+        if candidates.contains(where: { name in
             allowed.contains(name) || allowed.contains(where: { name.hasPrefix("\($0)-") })
+        }) {
+            return true
         }
+        // Native Claude Code installer symlinks `~/.local/bin/claude` -> `~/.local/share/claude/versions/<semver>`,
+        // so `--shell=none` launches via canonical path report `foreground.name = "<semver>"` and `path = ".../claude/versions/<semver>"`.
+        if expected == .claude {
+            let paths = [process.foregroundPath, process.foregroundArgv0, process.childPath].compactMap { $0?.lowercased() }
+            if paths.contains(where: { $0.contains("/claude/versions/") }) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Subprocess invocation
@@ -462,17 +473,39 @@ final class RexClient: @unchecked Sendable {
             throw ClientError.malformedJSON("missing valid session_id")
         }
 
-        // Direct top-level window_id / block_id (or nested windows[0].layers[0].blocks[0]).
+        // Direct top-level window_id / block_id / block_ids (live `rex window new --json`),
+        // `initial_windows[0]` (live `rex new --json`), or nested `window` / `windows` / `layers`.
         var wid = obj["window_id"] as? String
-        var bid = obj["block_id"] as? String ?? obj["focused_block_id"] as? String
+        var bid = obj["block_id"] as? String
+            ?? obj["focused_block_id"] as? String
+            ?? (obj["block_ids"] as? [String])?.first
 
+        if (wid == nil || bid == nil), let initial = obj["initial_windows"] as? [[String: Any]], let first = initial.first {
+            if wid == nil { wid = first["window_id"] as? String }
+            if bid == nil {
+                bid = first["block_id"] as? String
+                    ?? first["focused_block_id"] as? String
+                    ?? (first["block_ids"] as? [String])?.first
+                    ?? firstBlockID(in: first)
+            }
+        }
         if (wid == nil || bid == nil), let window = obj["window"] as? [String: Any] {
             if wid == nil { wid = window["window_id"] as? String }
-            if bid == nil { bid = window["focused_block_id"] as? String ?? firstBlockID(in: window) }
+            if bid == nil {
+                bid = window["block_id"] as? String
+                    ?? window["focused_block_id"] as? String
+                    ?? (window["block_ids"] as? [String])?.first
+                    ?? firstBlockID(in: window)
+            }
         }
         if (wid == nil || bid == nil), let windows = obj["windows"] as? [[String: Any]], let first = windows.first {
             if wid == nil { wid = first["window_id"] as? String }
-            if bid == nil { bid = first["focused_block_id"] as? String ?? firstBlockID(in: first) }
+            if bid == nil {
+                bid = first["block_id"] as? String
+                    ?? first["focused_block_id"] as? String
+                    ?? (first["block_ids"] as? [String])?.first
+                    ?? firstBlockID(in: first)
+            }
         }
         if bid == nil { bid = firstBlockID(in: obj) }
 

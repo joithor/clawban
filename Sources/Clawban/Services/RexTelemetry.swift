@@ -252,7 +252,39 @@ final class RexTelemetry: @unchecked Sendable {
         guard line.count <= maxEventLineBytes,
               let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
         let rawType = (obj["type"] as? String) ?? (obj["event"] as? String) ?? (obj["kind"] as? String) ?? ""
-        let eventType = rawType.lowercased()
+        let topType = rawType.lowercased()
+
+        // Unwrap live Rex 1.0.2+ nested `session_event` envelope:
+        // {"type":"session_event","payload":{"session_id":"session:...","event":{"type":"block_event","payload":{"block_id":"block:...","name":"child_exited","payload":{"exit_code":7}}}}}
+        // {"type":"session_event","payload":{"session_id":"session:...","event":{"type":"block_closed","payload":{"block_id":"block:..."}}}}
+        if topType == "session_event",
+           let sessionPayload = obj["payload"] as? [String: Any],
+           let innerEvent = sessionPayload["event"] as? [String: Any],
+           let innerType = (innerEvent["type"] as? String)?.lowercased(),
+           let innerPayload = innerEvent["payload"] as? [String: Any] {
+            let sid = (sessionPayload["session_id"] as? String).flatMap { RexClient.isValidSessionID($0) ? $0 : nil }
+            let bid = (innerPayload["block_id"] as? String).flatMap { RexClient.isValidBlockID($0) ? $0 : nil }
+            guard let bid else { return nil }
+
+            if innerType == "block_closed" || innerType == "block-closed" || innerType == "block_close" || innerType == "block-close" {
+                return .blockClosed(sessionID: sid, blockID: bid)
+            }
+            if innerType == "block_event",
+               let name = (innerPayload["name"] as? String)?.lowercased(),
+               name == "child_exited" || name == "child-exited" || name == "process_exited" {
+                let nested = innerPayload["payload"] as? [String: Any]
+                let code: Int32
+                if let c = nested?["exit_code"] as? Int ?? nested?["code"] as? Int ?? innerPayload["exit_code"] as? Int {
+                    code = Int32(clamping: c)
+                } else {
+                    code = -1
+                }
+                return .childExited(sessionID: sid, blockID: bid, exitCode: code)
+            }
+            return nil
+        }
+
+        let eventType = topType
         let dataObj = (obj["data"] as? [String: Any]) ?? (obj["payload"] as? [String: Any]) ?? obj
         let sessionID = ((obj["session_id"] as? String) ?? (dataObj["session_id"] as? String))
             .flatMap { RexClient.isValidSessionID($0) ? $0 : nil }

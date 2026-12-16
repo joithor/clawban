@@ -98,7 +98,7 @@ struct CardDetailView: View {
                     Button("Settle pane") {
                         Task { await settleRex(cardID: id, removeWorktree: false, keepForks: false) }
                     }
-                    if a.worktreePath != nil, a.rex?.worktreeKind != .none {
+                    if a.worktreePath != nil, let kind = a.rex?.worktreeKind, kind != .none {
                         Button("Settle pane & remove worktree") {
                             Task { await settleRex(cardID: id, removeWorktree: true, keepForks: false) }
                         }
@@ -197,7 +197,8 @@ struct CardDetailView: View {
         if isRex, let rex = a.rex {
             HStack(spacing: 6) {
                 Chip(text: rex.cli.rawValue, mono: true)
-                Chip(text: rex.blockID, mono: true)
+                Chip(text: rex.blockID.count > 14 ? String(rex.blockID.prefix(14)) : rex.blockID, mono: true)
+                    .help(rex.blockID)
                 if let panes = rex.paneCount, panes > 1 {
                     Chip(text: "\(panes) panes", tint: Theme.amber)
                         .accessibilityLabel("\(panes) panes in this Rex window")
@@ -298,7 +299,7 @@ struct CardDetailView: View {
                             .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                             .disabled(settlingAction)
                         }
-                        if !isMultiPane, a.worktreePath != nil, a.rex?.worktreeKind != .none {
+                        if !isMultiPane, a.worktreePath != nil, let kind = a.rex?.worktreeKind, kind != .none {
                             Button("Retry worktree removal") {
                                 Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: false) }
                             }
@@ -379,12 +380,12 @@ struct CardDetailView: View {
                         MenuChevron()
                     }
                     .font(.system(size: 12, weight: .medium))
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 .fixedSize()
                 .accessibilityLabel("Choose Rex repository for card")
             }
@@ -592,12 +593,12 @@ struct CardDetailView: View {
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         .fixedSize()
         .accessibilityLabel("Card column")
         .accessibilityValue(col?.name ?? "None")
@@ -622,12 +623,12 @@ struct CardDetailView: View {
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(Theme.text)
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
         .fixedSize()
         .accessibilityLabel("Card priority")
         .accessibilityValue(card.priority.label)

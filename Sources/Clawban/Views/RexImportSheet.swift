@@ -16,9 +16,25 @@ enum RexImportLogic {
         var id: String { "\(sessionID)|\(blockID)" }
 
         var displayTitle: String {
-            if let b = blockLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { return b }
-            if !windowLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return windowLabel }
+            let generic: Set<String> = ["shell", "terminal", "zsh", "bash"]
+            if let b = blockLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !b.isEmpty, !generic.contains(b.lowercased()) {
+                return b
+            }
+            let w = windowLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !w.isEmpty, !generic.contains(w.lowercased()), !w.hasPrefix("window:"), !w.lowercased().hasPrefix("window ") {
+                return w
+            }
+            if let cwd, !cwd.isEmpty {
+                let folder = URL(fileURLWithPath: cwd).lastPathComponent
+                if !folder.isEmpty && folder != "/" { return folder }
+            }
             return sessionLabel
+        }
+
+        /// Compact display form (`block:01a27c2c`) for narrow list rows; full ID stays in tooltip/accessibility.
+        var shortBlockID: String {
+            blockID.count > 14 ? String(blockID.prefix(14)) : blockID
         }
     }
 
@@ -112,8 +128,10 @@ enum RexImportLogic {
                 group.addTask {
                     try Task.checkCancellation()
                     let proc = try? await client.blockProcess(sessionID: item.session.sessionID, blockID: item.block.blockID)
+                    let procHint = [proc?.foregroundName, proc?.foregroundArgv0, proc?.foregroundPath, item.block.creatorName]
+                        .compactMap { $0 }.joined(separator: " ")
                     let cli = inferCLI(
-                        creatorName: proc?.foregroundName ?? item.block.creatorName,
+                        creatorName: procHint,
                         blockLabel: item.block.label,
                         windowLabel: item.window.label
                     )
@@ -363,9 +381,12 @@ struct RexImportSheet: View {
                     Chip(text: "On \(onBoard)", tint: Theme.textDim)
                         .accessibilityLabel("Already imported on \(onBoard)")
                 } else {
-                    Text(item.blockID)
+                    Text(item.shortBlockID)
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .help(item.blockID)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)

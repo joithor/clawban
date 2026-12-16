@@ -352,6 +352,104 @@ final class RexEndToEndFixtureTests: XCTestCase {
         XCTAssertEqual(helpOut.status, 0)
         XCTAssertTrue(helpOut.stdout.contains("--autostart"), "Expected --autostart flag in installed rex CLI")
     }
+
+    /// Verifies live Rex 1.0.2+ nested `session_event` JSON parsing and native Claude `/claude/versions/` matching.
+    func testLiveRex102WireFormatsAndClaudeVersionPathMatching() throws {
+        // 1. Live `rex new --json` shape (`initial_windows[0].block_ids[0]`).
+        let liveNew = Data(#"{"session_id":"session:01a27c4e-50a5-7256-b86f-c4e63618dc73","initial_windows":[{"window_id":"window:01a27c4e-50b9-7f68-af63-5b08e9cd5af2","block_ids":["block:01a27c4e-50a5-738d-a49e-87349343afc1"],"revision":1}]}"#.utf8)
+        let parsedNew = try RexClient.parseCreatedWindow(liveNew, fallbackSessionID: nil)
+        XCTAssertEqual(parsedNew.sessionID, "session:01a27c4e-50a5-7256-b86f-c4e63618dc73")
+        XCTAssertEqual(parsedNew.windowID, "window:01a27c4e-50b9-7f68-af63-5b08e9cd5af2")
+        XCTAssertEqual(parsedNew.blockID, "block:01a27c4e-50a5-738d-a49e-87349343afc1")
+
+        // 2. Live `rex window new --json` shape (`window_id` + `block_ids[0]`).
+        let liveWin = Data(#"{"window_id":"window:01a27c4e-5386-7aac-aab8-f40bc48afddc","block_ids":["block:01a27c4e-5378-7706-8304-06a724386d0b"],"revision":2}"#.utf8)
+        let parsedWin = try RexClient.parseCreatedWindow(liveWin, fallbackSessionID: "session:01a27c4e-50a5-7256-b86f-c4e63618dc73")
+        XCTAssertEqual(parsedWin.windowID, "window:01a27c4e-5386-7aac-aab8-f40bc48afddc")
+        XCTAssertEqual(parsedWin.blockID, "block:01a27c4e-5378-7706-8304-06a724386d0b")
+
+        // 3. Live `rex events --all --json` nested `session_event` -> `block_event` `child_exited` and `block_closed`.
+        let liveExit = Data(#"{"type":"session_event","payload":{"session_id":"session:01a27c4e-89ea-7da5-86aa-12859bd08082","event":{"type":"block_event","payload":{"block_id":"block:01a27c4e-89ea-7e9f-ac35-961b54ff889b","creator_name":"com.superlogical.terminal","name":"child_exited","payload":{"exit_code":7,"error":"exit status 7"}}}}}"#.utf8)
+        XCTAssertEqual(
+            RexTelemetry.parseEventLine(liveExit),
+            .childExited(sessionID: "session:01a27c4e-89ea-7da5-86aa-12859bd08082", blockID: "block:01a27c4e-89ea-7e9f-ac35-961b54ff889b", exitCode: 7)
+        )
+        let liveClose = Data(#"{"type":"session_event","payload":{"session_id":"session:01a27c4e-fe3a-71ae-b6bf-e5302d6d0080","event":{"type":"block_closed","payload":{"block_id":"block:01a27c4e-fe3a-72a7-81cc-003ab9268102","creator_name":"com.superlogical.terminal","label":"shell","reason":"request"}}}}"#.utf8)
+        XCTAssertEqual(
+            RexTelemetry.parseEventLine(liveClose),
+            .blockClosed(sessionID: "session:01a27c4e-fe3a-71ae-b6bf-e5302d6d0080", blockID: "block:01a27c4e-fe3a-72a7-81cc-003ab9268102")
+        )
+
+        // 4. Native Claude Code symlink target `~/.local/share/claude/versions/<semver>` matches `.claude` (and rejects shells).
+        let claudeProc = RexClient.ProcessInfoSnapshot(
+            lastExitCode: nil,
+            foregroundName: "2.1.348",
+            foregroundArgv0: "/Users/joi/.local/share/claude/versions/2.1.348",
+            foregroundPath: "/Users/joi/.local/share/claude/versions/2.1.348",
+            foregroundCwd: "/private/tmp",
+            childName: "2.1.348",
+            childPath: "/Users/joi/.local/share/claude/versions/2.1.348"
+        )
+        XCTAssertTrue(RexClient.matchesExpectedCLI(claudeProc, expected: .claude))
+        XCTAssertFalse(RexClient.matchesExpectedCLI(claudeProc, expected: .codex))
+    }
+
+    /// Exercises real `RexClient` createSession -> createWindow -> inspectSession -> blockProcess -> capture -> closeBlock
+    /// against the live local Rex Server when running (skips cleanly on headless CI runners without Rex Server).
+    func testLiveRexServerRoundTripIfRunning() async throws {
+        guard let rexPath = TrustedBinaryLocator.locateRex() else {
+            throw XCTSkip("rex CLI not installed")
+        }
+        let client = RexClient(rexBinaryResolver: { rexPath })
+        guard (try? await client.listSessions()) != nil else {
+            throw XCTSkip("Rex Server is not currently running")
+        }
+
+        let label = "clawban-live-rt-\(UUID().uuidString.prefix(8).lowercased())"
+        let created = try await client.createSession(
+            label: label,
+            windowLabel: "w1",
+            cwd: "/tmp",
+            env: ["CLAWBAN_RUNTIME": "rex"],
+            command: ["/bin/sh", "-c", "echo CLAWBAN_LIVE_OK; sleep 20"]
+        )
+        defer {
+            Task {
+                _ = await ProcessRunner.run(rexPath, arguments: ["--autostart=false", "kill", created.sessionID], timeout: 5)
+            }
+        }
+
+        XCTAssertTrue(RexClient.isValidSessionID(created.sessionID))
+        XCTAssertTrue(RexClient.isValidWindowID(created.windowID))
+        XCTAssertTrue(RexClient.isValidBlockID(created.blockID))
+
+        let w2 = try await client.createWindow(
+            sessionID: created.sessionID,
+            label: "w2",
+            cwd: "/tmp",
+            env: ["CLAWBAN_RUNTIME": "rex"],
+            command: ["/bin/sleep", "20"],
+            focus: false
+        )
+        XCTAssertEqual(w2.sessionID, created.sessionID)
+        XCTAssertTrue(RexClient.isValidBlockID(w2.blockID))
+
+        try? await Task.sleep(for: .milliseconds(300))
+
+        let insp = try await client.inspectSession(sessionID: created.sessionID)
+        XCTAssertEqual(insp.windows.count, 2)
+        XCTAssertNotNil(insp.window(containing: created.blockID))
+        XCTAssertNotNil(insp.window(containing: w2.blockID))
+
+        let proc = try await client.blockProcess(sessionID: created.sessionID, blockID: created.blockID)
+        XCTAssertNil(proc.lastExitCode)
+
+        let captured = try await client.capture(sessionID: created.sessionID, blockID: created.blockID)
+        XCTAssertTrue(captured.contains("CLAWBAN_LIVE_OK"), "Expected captured stdout from live Rex pane, got: \(captured)")
+
+        try await client.closeBlock(sessionID: created.sessionID, blockID: w2.blockID)
+        _ = await ProcessRunner.run(rexPath, arguments: ["--autostart=false", "kill", created.sessionID], timeout: 5)
+    }
 }
 
 private final class DirtyBox: @unchecked Sendable {

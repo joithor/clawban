@@ -20,8 +20,14 @@ struct RexLogo: View {
         return nil
     }()
 
+    private static func sizedIcon(_ size: CGFloat) -> NSImage? {
+        guard let base = Self.icon, let copy = base.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: size, height: size)
+        return copy
+    }
+
     var body: some View {
-        if let icon = Self.icon {
+        if let icon = Self.sizedIcon(size) {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
             Image(systemName: "terminal.fill").font(.system(size: max(size - 2, 9)))

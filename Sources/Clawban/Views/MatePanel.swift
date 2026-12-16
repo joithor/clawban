@@ -185,6 +185,12 @@ final class MateChat {
 
     private func refreshRex() async {
         guard let rex = rexRef else { return }
+        if ClawbanApp.isDemoRex && rex.sessionID.hasPrefix("session:de") {
+            rexStatus = .completed
+            runState = .done
+            error = nil
+            return
+        }
         guard let rexRuntime else {
             self.error = "Rex runtime is disabled in Settings."
             return
@@ -215,6 +221,17 @@ final class MateChat {
             guard !polling else { return }
             polling = true
             defer { polling = false }
+            if ClawbanApp.isDemoRex, rexRef?.sessionID.hasPrefix("session:de") == true {
+                if lastRexSourceItems.isEmpty {
+                    lastRexSourceItems = [
+                        TranscriptItem(id: "demo-rex-1", ordinal: 1, status: .completed, streaming: false, updatedAt: "",
+                                       kind: .message(isUser: false, text: "Watching 7 Rex cards across demo-rex-repo. 1 card is waiting for your approval in Rex, and PR #101 is approved and ready to merge.", images: [], fromAgent: true))
+                    ]
+                    applyRexTranscript(sourceItems: lastRexSourceItems)
+                }
+                loaded = true
+                return
+            }
             if let source = rexTranscriptSource {
                 let updated = await source.readUpdates()
                 if !updated.isEmpty {
@@ -651,6 +668,8 @@ struct MatePanel: View {
                     Task { @MainActor in _ = await AgentOpener.open(mate: m, fallbackLink: fallback, store: store) }
                 }
                 .buttonStyle(CardButtonStyle())
+                .lineLimit(1)
+                .fixedSize()
                 .disabled(!AgentOpener.canOpen(mate: m, fallbackLink: c.snapshot?.link))
                 Menu {
                     Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
@@ -812,6 +831,8 @@ struct MateStatusChip: View {
             }
         }
         .font(.system(size: 11, weight: .medium))
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
