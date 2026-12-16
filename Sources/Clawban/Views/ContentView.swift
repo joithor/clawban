@@ -348,8 +348,9 @@ struct BoardRow: View {
                 Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
                     .buttonStyle(.plain)
                     // Open the board on press, like Finder's sidebar: a Button fires on release, and a click that
-                    // moved a pixel became a drag and never opened the board.
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                    // moved a pixel became a drag and never opened the board. A passive mouse-down listener, not a
+                    // SwiftUI DragGesture: a gesture here takes the drag away from `.draggable` and boards can't move.
+                    .background(MouseDownInside {
                         if store.selectedBoardID != board.id { store.selectedBoardID = board.id }
                     })
                     .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
@@ -707,6 +708,42 @@ private struct WindowThemeBridge: NSViewRepresentable {
 }
 
 /// What a sidebar drag carries: a board or a section, as text.
+/// Calls `action` on a plain left mouse-down inside this view, then lets the click carry on untouched, so the
+/// view's buttons, `.draggable` and context menu work as before. Control-click (a context menu) is left alone.
+struct MouseDownInside: NSViewRepresentable {
+    var action: () -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.action = action }
+    static func dismantleNSView(_ view: Probe, coordinator: ()) { view.stop() }
+
+    final class Probe: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, event.window === self.window, !event.modifierFlags.contains(.control),
+                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return }
+                    self.action()
+                }
+                return event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
+
 enum SidebarDrag {
     case board(UUID), section(UUID)
 
