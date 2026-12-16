@@ -724,7 +724,8 @@ struct CardView: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
-        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: working))
+        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: working,
+                             statusTint: board.columns.first { $0.id == card.columnID }.map(Theme.accent(for:))))
         .contentShape(RoundedRectangle(cornerRadius: 9))
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
@@ -912,19 +913,28 @@ private struct CardChrome: ViewModifier {
     var isSelected: Bool
     var special: Color?
     var working: Bool
+    /// The card's column color, used only when Settings → "Color by status" is on.
+    var statusTint: Color?
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
     @State private var hovering = false
     @Environment(\.clawGrip) private var grip
 
     func body(content: Content) -> some View {
         let lift = hovering && !floating
+        let tint = statusColors ? statusTint : nil
         let border = special ?? (isSelected ? Theme.accent : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
-                                 : hovering ? Theme.hairlineStrong : Theme.cardBorder)
+                                 : tint.map { $0.opacity(hovering ? 0.65 : 0.4) }
+                                 ?? (hovering ? Theme.hairlineStrong : Theme.cardBorder))
         let lineWidth = special != nil || isSelected ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
                 DentedCardShape(grip: grip ?? 0).fill(lift ? Theme.cardHover : Theme.card)
                     .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                if let tint, !working {
+                    DentedCardShape(grip: grip ?? 0)
+                        .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                }
                 if working {
                     DentedCardShape(grip: grip ?? 0)
                         .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],

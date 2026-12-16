@@ -54,6 +54,9 @@ enum Theme {
     /// The color of an agent at work: the app icon's claw.
     @MainActor static var working: Color { purple }
 
+    /// Settings → Appearance → "Color by status": off by default. On, each column and its cards are tinted in the column's color.
+    static let statusColorsKey = "statusColors"
+
     /// The lines over the app icon's middle block. Paler than `amber`, and only ever on screen for a moment.
     @MainActor static var spark: Color {
         isDark ? Color(.sRGB, red: 1, green: 0.86, blue: 0.5) : Color(.sRGB, red: 0.87, green: 0.62, blue: 0.10)
@@ -97,13 +100,16 @@ struct ColumnBlock: View {
 /// A column's background: a faint wash of its color that fades out below the header.
 struct ColumnBackground: View {
     var column: BoardColumn
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
 
     var body: some View {
         let color = Theme.accent(for: column)
-        Theme.column.overlay(alignment: .top) {
-            LinearGradient(colors: [color.opacity(0.13), color.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 130)
-        }
+        Theme.column
+            .overlay { if statusColors { color.opacity(0.07) } }
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [color.opacity(statusColors ? 0.24 : 0.13), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: statusColors ? 180 : 130)
+            }
     }
 }
 

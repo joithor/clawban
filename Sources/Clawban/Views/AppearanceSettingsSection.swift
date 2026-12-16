@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings → Appearance: sync Clawban's colors with T3 Code's active theme (including custom themes) or pick a preset.
 struct AppearanceSettingsSection: View {
     @Environment(ThemeStore.self) private var themes
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
 
     private struct Option: Identifiable {
         var id: String
@@ -69,6 +70,9 @@ struct AppearanceSettingsSection: View {
                         .controlSize(.small)
                 }
             }
+
+            Toggle("Color columns and cards by status", isOn: $statusColors)
+                .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
 
             if themes.selectionSupportsAppearancePicker {
                 Picker("Appearance", selection: $themes.appearanceMode) {
