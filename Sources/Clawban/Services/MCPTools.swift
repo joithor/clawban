@@ -141,6 +141,7 @@ final class ToolRouter {
             case "clawban_submit_plan": return try await submitPlan(arguments, context: context)
             case "clawban_review_plan": return try await reviewPlan(arguments, context: context)
             case "clawban_stage_proof": return try stageProof(arguments, context: context)
+            case "clawban_check_result": return try await checkResult(arguments, context: context)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -519,6 +520,20 @@ final class ToolRouter {
                   "summary": str("One line: the verdict's reason."),
                   "findings": ["type": "array", "items": ["type": "string"],
                                "description": "Each one sentence, naming the stage (S1, S2...)."],
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg]),
+            tool("clawban_check_result",
+                 "A mission's closing checks, by the board's minion (or the mate when there's no minion). Clawban asks for them "
+                 + "once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, "
+                 + "and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need "
+                 + "(stages, cards, PRs, proof, decisions). Then call it once per check with `check`, `result` (pass or fail), "
+                 + "a one-line `summary` and `findings`. The user sees each result on the Checks card; the mate hears a failure "
+                 + "and proposes fixes. The mission is done when both pass.",
+                 ["check": enumStr(["performance", "bugs"], "Which sweep: performance (regressions, measured where possible) or bugs (every PR's diff read together, tests run)."),
+                  "result": enumStr(["pass", "fail"], "fail only for something that should be fixed before the mission is called done."),
+                  "summary": str("One line: why it passed or failed, with numbers if you have them."),
+                  "findings": ["type": "array", "items": ["type": "string"],
+                               "description": "Each one sentence, naming the stage (S1, S2...) and the file or the number."],
                   "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg]),
             tool("clawban_delete_board",
@@ -2203,6 +2218,14 @@ final class ToolRouter {
             }
         }
         if m.isReplanning { d["replanning"] = true }
+        if m.phase == .checks || m.phase == .done || !m.checks.isEmpty {
+            d["checks"] = m.checks.map { c -> [String: Any] in
+                var e: [String: Any] = ["check": c.kind.tag, "name": c.kind.label, "state": c.state.rawValue,
+                                        "summary": c.summary, "findings": c.findings]
+                if let by = c.by { e["by"] = by }
+                return e
+            }
+        }
         if let r = m.review { d["review"] = ["verdict": r.verdict.rawValue, "summary": r.summary, "findings": r.findings, "by": r.by] }
         return d
     }
@@ -2416,6 +2439,67 @@ final class ToolRouter {
         let cards = store.cards(in: b.id)
         return Self.missionInfo(m, stageStatuses: Missions.statuses(of: m, cards: cards, board: b),
                                 prs: m.stages.map { Missions.pullRequest(of: Missions.card(for: $0, in: cards)) })
+    }
+
+    /// `clawban_check_result`: the minion (or the mate) runs a closing check, reading with fresh eyes, then records its result.
+    private func checkResult(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let isMinion = context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID
+        if let caller = context.t3ThreadID, !isMinion, caller != b.mate?.threadID {
+            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
+        }
+        let m = try pickMission(args, on: b)
+        guard m.phase == .checks else {
+            throw ToolError("\"\(m.title)\" isn't in Checks (phase: \(m.phase.label)); the closing checks run once every stage is merged.")
+        }
+        let rawCheck = (args["check"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawResult = (args["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (rawCheck ?? "").isEmpty, (rawResult ?? "").isEmpty {
+            let cards = store.cards(in: b.id)
+            var data = infoWithBuild(m, board: b)
+            data["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
+                let card = Missions.card(for: st, in: cards)
+                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "proof": st.proof ?? "missing"]
+                if let c = card { e["card"] = c.id.uuidString; e["card_title"] = c.title }
+                let prs = card?.agent?.pullRequests ?? []
+                e["prs"] = prs.map { ["number": $0.number, "url": $0.url, "state": $0.state ?? "unknown"] }
+                return e
+            }
+            data["sweeps"] = MissionCheckKind.allCases.map { ["check": $0.tag, "means": Missions.sweepMeaning($0)] }
+            return result("Mission \"\(m.title)\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call "
+                          + "clawban_check_result once per check with check, result (pass or fail), summary and findings.", data)
+        }
+        guard let kind = MissionCheckKind(rawValue: rawCheck ?? "") else { throw ToolError("`check` must be performance or bugs.") }
+        guard let outcome = rawResult, ["pass", "fail"].contains(outcome) else { throw ToolError("`result` must be pass or fail.") }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`: one line on why it passed or failed.")
+        }
+        let findings = ((args["findings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(12).map { String($0.prefix(400)) }
+        let entry = MissionCheck(kind: kind, state: outcome == "pass" ? .passed : .failed, summary: String(summary.prefix(400)),
+                                 findings: findings, by: isMinion ? "minion" : "mate", at: .now)
+        guard let recorded = store.recordCheck(m.id, boardID: b.id, entry) else {
+            throw ToolError("\"\(m.title)\" isn't in Checks any more.")
+        }
+        let now = recorded.mission
+        var text = "Recorded \(kind.label) \(outcome == "pass" ? "PASS" : "FAIL") on \"\(now.title)\". The user sees it on the Checks card"
+        if recorded.finished {
+            text += "; both checks passed, so the mission is done."
+            if isMinion, let mate = b.mate {
+                try? await t3Send(mate.threadID, Missions.doneMessage(now))
+                text += " The mate was told."
+            } else {
+                text += " Tell the user in the chat that it's done, with what each check found."
+            }
+        } else if isMinion, let mate = b.mate {
+            try? await t3Send(mate.threadID, Missions.checkResultMessage(now, entry))
+            text += " and the mate was told."
+        } else if outcome == "fail" {
+            text += ". Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge."
+        } else {
+            text += "."
+        }
+        return result(text, Self.missionInfo(now))
     }
 
     /// `clawban_review_plan`: the minion (or the mate) reads the plan, then records one verdict.

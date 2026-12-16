@@ -64,6 +64,7 @@ struct MissionTray: View {
                         MissionHeader(board: board, mission: mission)
                         if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
                         if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
+                        if mission.phase == .checks { ChecksCard(board: board, mission: mission, send: send) }
                         ForEach(mission.questions) { q in
                             DecisionCard(board: board, mission: mission, question: q, send: send)
                         }
@@ -447,5 +448,102 @@ private struct BuildCard: View {
                 }
             }
         }
+    }
+}
+
+/// Checks: the performance sweep and the bug sweep, each with its state, summary and findings and who ran it. They are
+/// checks, not PRs. After fix cards merge the user runs them again; Finish anyway closes the mission with a check failed or
+/// still running. The mission is done when both pass.
+private struct ChecksCard: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+    var mission: Mission
+    var send: (String) -> Void
+    @State private var confirmFinish = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Closing checks").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Text(runnerLabel).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(MissionCheckKind.allCases, id: \.self) { kind in row(kind, mission.check(kind)) }
+            }
+            HStack(spacing: 8) {
+                Button("Run checks again") { rerun() }.buttonStyle(CardButtonStyle())
+                if mission.canFinishAnyway {
+                    Button("Finish anyway") { confirmFinish = true }.buttonStyle(CardButtonStyle())
+                }
+            }
+            Text(footnote).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .confirmationDialog("Finish \"\(mission.title)\" without every check passing?", isPresented: $confirmFinish) {
+            Button("Finish anyway") { finish() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The mission closes and its tab goes away. Nothing is merged.")
+        }
+    }
+
+    private var runnerLabel: String { "Run by the \(mission.checks.first?.by ?? (board.minion != nil ? "minion" : "mate"))" }
+
+    private var footnote: String {
+        if mission.anyCheckFailed {
+            return "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again."
+        }
+        return "Done when both pass. Checks never open or merge anything."
+    }
+
+    private func row(_ kind: MissionCheckKind, _ check: MissionCheck?) -> some View {
+        let state = check?.state ?? .pending
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(kind.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                Spacer(minLength: 4)
+                if let by = check?.by, state == .passed || state == .failed {
+                    Text("by the \(by)").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                }
+                chip(state)
+            }
+            if let c = check, !c.summary.isEmpty {
+                Text(c.summary).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
+            }
+            if let c = check {
+                ForEach(c.findings, id: \.self) { f in
+                    Text("•  \(f)").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                }
+            }
+        }
+    }
+
+    private func chip(_ state: MissionCheckState) -> some View {
+        let (text, color): (String, Color) = switch state {
+        case .pending: ("Starting…", Theme.textFaint)
+        case .running: ("Running…", Theme.amber)
+        case .passed: ("PASS", Theme.green)
+        case .failed: ("FAIL", Theme.red)
+        }
+        return Text(text).font(.system(size: 10, weight: .bold)).foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+    }
+
+    private func rerun() {
+        guard let m = store.rerunChecks(mission.id, boardID: board.id) else { return }
+        // With a minion the mate hears that it's running again; without one the request goes to the mate itself.
+        if board.minion != nil { send(Missions.rerunMessage(m, runner: "minion")) }
+        Task { await agents.deliverMissionChecks() }
+    }
+
+    private func finish() {
+        guard let m = store.finishAnyway(mission.id, boardID: board.id) else { return }
+        send(Missions.finishedAnywayMessage(m))
     }
 }

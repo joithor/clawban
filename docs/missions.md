@@ -237,10 +237,37 @@ with `clawban_mission_ask`; the stepper shows Plan and the Build card says
 "Waiting on your decision" until it is answered. `-demo-build` seeds a mission in
 Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started).
 
-The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: closing
-checks, the full view, board filtering and Linear sync. `-demo -demo-missions` seeds Trailhead with three missions to look at;
-add `-demo-approve` to open on the one waiting for approval, or `-demo-build`
-for one in Build.
+**Closing checks.** When every stage is merged the mission moves to Checks and
+each check (performance sweep, bug sweep) is pending. Clawban sends the board's
+minion (the mate when there is no minion) one request, once, and marks both
+running; a failed send is tried again on the next poll without duplicates. The
+request lists the goal, the user's decisions, each stage with its card, PR and
+proof, and what each sweep means: the performance sweep looks at the merged
+PRs for regressions (main-thread work, extra redraws, repeated network or disk
+work, unbounded lists, memory) and measures in the running app where it can; the
+bug sweep reads every PR's diff together for bugs, edge cases, error paths and
+how the stages fit, and runs the tests. They are checks, not PRs: they never
+open, merge or push anything. The runner calls `clawban_check_result` (minion or
+mate only; Checks phase only): with just `mission` it returns everything the
+sweeps need, then once per check with `check`, `result` (pass or fail),
+`summary` and `findings`. The mate hears each result a minion records. When both
+pass the mission is done and the mate is told once to say so in the chat; the
+tab goes away, so that message is the user's confirmation. A failed check tells
+the mate to propose fixes to the user: fix work is new cards the mate adds with
+`clawban_add_cards` and attaches with `clawban_update_mission` add_cards, and
+merging them is the user's call. The Checks card shows each check's state
+(Running…, PASS, FAIL), summary, findings and who ran it. **Run checks again**
+(after fix cards merge) clears both results and sends the request again;
+**Finish anyway** (shown only while a check failed or is unfinished, with a
+confirmation) closes the mission and tells the mate, which confirms it to the
+user. `-demo-checks` seeds a mission in Checks (stages merged, performance
+passed with two findings, bug sweep failed with three).
+
+The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the full
+view, board filtering and Linear sync. `-demo -demo-missions` seeds Trailhead
+with three missions to look at; add `-demo-approve` to open on the one waiting
+for approval, `-demo-build` for one in Build, or `-demo-checks` for one in
+Checks.
 
 ## Suggested first version
 
@@ -253,7 +280,7 @@ for one in Build.
 5. The mate's full view, and filtering the board to one mission.
 6. The canvas behind each thread, written by the mate, and the switch.
 7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
-8. Closing checks, then Linear project and milestone mapping and sync.
+8. Closing checks (built), then Linear project and milestone mapping and sync.
 
 Not in the first version: mission templates, mate-to-mate handoffs between
 boards, parallel live missions. Later, from Joi's workflow: a check that two

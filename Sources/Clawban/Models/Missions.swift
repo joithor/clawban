@@ -114,6 +114,32 @@ struct MissionReview: Codable, Hashable {
     var at: Date = .now
 }
 
+/// The two closing checks. They are checks, not PRs: read with fresh eyes, they never open, merge or push anything.
+enum MissionCheckKind: String, Codable, CaseIterable {
+    case performance, bugs
+
+    var label: String { self == .performance ? "Performance sweep" : "Bug sweep" }
+    /// The argument value of `clawban_check_result`.
+    var tag: String { rawValue }
+}
+
+enum MissionCheckState: String, Codable {
+    case pending, running, passed, failed
+}
+
+/// One closing check's state and what it found. Run by the board's minion, or the mate when there is none.
+struct MissionCheck: Codable, Hashable, Identifiable {
+    var kind: MissionCheckKind
+    var state: MissionCheckState = .pending
+    var summary: String = ""
+    var findings: [String] = []
+    /// "minion" or "mate": who runs it, then who reported it.
+    var by: String?
+    var at: Date?
+
+    var id: String { kind.rawValue }
+}
+
 /// A goal on one board: planned with the user, then built as cards. See docs/missions.md.
 struct Mission: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
@@ -135,6 +161,11 @@ struct Mission: Codable, Hashable, Identifiable {
     var review: MissionReview?
     /// When Clawban asked a second thread to vet the plan; cleared when the plan changes.
     var reviewRequestedAt: Date?
+    /// The closing checks (performance sweep, bug sweep), once the mission reaches Checks.
+    var checks: [MissionCheck] = []
+    /// When Clawban asked the minion (or mate) to run the checks; nil until the request has been sent, so a failed send
+    /// is tried again. Cleared by Run checks again.
+    var checkRequestedAt: Date?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
@@ -149,6 +180,26 @@ struct Mission: Codable, Hashable, Identifiable {
 
     /// The user can approve the plan: it has stages and the vet pass didn't block it.
     var canApprove: Bool { phase == .approve && !stages.isEmpty && review?.verdict != .blocked }
+
+    /// Both closing checks passed.
+    var allChecksPassed: Bool { !checks.isEmpty && Set(checks.map(\.kind)) == Set(MissionCheckKind.allCases) && checks.allSatisfy { $0.state == .passed } }
+    var anyCheckFailed: Bool { checks.contains { $0.state == .failed } }
+    /// A check hasn't reported yet (not started, or running).
+    var anyCheckUnfinished: Bool {
+        MissionCheckKind.allCases.contains { k in checks.first { $0.kind == k }.map { $0.state == .pending || $0.state == .running } ?? true }
+    }
+    /// The user may close a mission in Checks without waiting for every check to pass.
+    var canFinishAnyway: Bool { phase == .checks && (anyCheckFailed || anyCheckUnfinished) }
+
+    func check(_ kind: MissionCheckKind) -> MissionCheck? { checks.first { $0.kind == kind } }
+
+    /// Both checks present, in order (a mission that reached Checks some other way may have none yet).
+    mutating func ensureChecks() {
+        for kind in MissionCheckKind.allCases where !checks.contains(where: { $0.kind == kind }) {
+            checks.append(MissionCheck(kind: kind))
+        }
+        checks.sort { MissionCheckKind.allCases.firstIndex(of: $0.kind)! < MissionCheckKind.allCases.firstIndex(of: $1.kind)! }
+    }
 
     static func stageTag(_ index: Int) -> String { "S\(index + 1)" }
 
@@ -187,6 +238,8 @@ extension Mission {
         stages = try c.decodeIfPresent([MissionStage].self, forKey: .stages) ?? []
         review = try c.decodeIfPresent(MissionReview.self, forKey: .review)
         reviewRequestedAt = try c.decodeIfPresent(Date.self, forKey: .reviewRequestedAt)
+        checks = try c.decodeIfPresent([MissionCheck].self, forKey: .checks) ?? []
+        checkRequestedAt = try c.decodeIfPresent(Date.self, forKey: .checkRequestedAt)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }
@@ -296,7 +349,8 @@ enum Missions {
         for m in board.allMissions where m.phase == .build && !m.stages.isEmpty && m.stages.allSatisfy({ $0.cardID != nil }) {
             let st = statuses(of: m, cards: cards, board: board)
             if st.allSatisfy({ $0 == .merged }) {
-                notes.append(BuildNote(missionID: m.id, kind: .allMerged, message: allMergedMessage(m)))
+                notes.append(BuildNote(missionID: m.id, kind: .allMerged,
+                                       message: allMergedMessage(m, runner: board.minion != nil ? "minion" : "mate")))
                 continue
             }
             guard m.questions.isEmpty else { continue }
@@ -383,10 +437,106 @@ enum Missions {
         return s
     }
 
-    static func allMergedMessage(_ m: Mission) -> String {
-        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Closing checks come next: "
-            + closingChecks.joined(separator: " and ").lowercased() + " (they are checks, not PRs; don't open cards or PRs for them yet). "
-            + "Tell the user the build is merged."
+    /// Every stage merged: the mission moves to Checks, and Clawban asks `runner` (the minion, else the mate) for the sweeps.
+    static func allMergedMessage(_ m: Mission, runner: String = "mate") -> String {
+        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Clawban has asked the \(runner) "
+            + (runner == "mate" ? "(you) " : "")
+            + "to run the closing checks: " + closingChecks.joined(separator: " and ").lowercased()
+            + " (they are checks, not PRs; don't open cards or PRs for them yourself). "
+            + "Tell the user the build is merged and the checks are running."
+    }
+
+    // MARK: Closing checks
+
+    /// What each sweep means, as the thread that runs it reads it.
+    static func sweepMeaning(_ kind: MissionCheckKind) -> String {
+        switch kind {
+        case .performance:
+            "Performance sweep (`performance`): look at the mission's merged PRs for regressions (main-thread work, extra "
+                + "redraws, repeated network or disk work, unbounded lists, memory), and measure in the running app where you can; "
+                + "report numbers when you have them."
+        case .bugs:
+            "Bug sweep (`bugs`): read every merged PR's diff together for bugs, edge cases and error paths, and for how the "
+                + "stages fit together; run the tests."
+        }
+    }
+
+    /// One line per stage for the sweeps: its card, its PR and its recorded proof.
+    static func stageLines(_ m: Mission, cards: [Card], proofLimit: Int = 300) -> [String] {
+        m.stages.enumerated().map { i, st in
+            let card = card(for: st, in: cards)
+            var s = "\(Mission.stageTag(i)) \"\(st.title)\""
+            if let id = st.cardID { s += " (card \(id.uuidString))" }
+            if let pr = pullRequest(of: card) { s += ", PR #\(pr.number) \(pr.url)" } else { s += ", no PR recorded" }
+            s += st.hasProof ? ", proof: " + String((st.proof ?? "").prefix(proofLimit)) : ", no proof recorded"
+            return s
+        }
+    }
+
+    /// Asks the minion (else the mate) to run both closing checks, reading the build cold.
+    static func checkRequest(_ m: Mission, cards: [Card], toMinion: Bool) -> String {
+        var s = "[Clawban] Run the closing checks for mission \"\(m.title)\" (id \(m.id.uuidString)). Every stage is merged. "
+        s += toMinion
+            ? "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. "
+            : "This board has no minion, so run them yourself, rereading the build cold as a reviewer would. "
+        s += "Goal: \(m.goal)."
+        if !m.decisions.isEmpty {
+            s += " The user's decisions (binding): " + m.decisions.map { "\($0.tag) \($0.answer)" }.joined(separator: "; ") + "."
+        }
+        s += " Stages: " + stageLines(m, cards: cards).joined(separator: " | ") + "."
+        s += " The checks: " + MissionCheckKind.allCases.map { sweepMeaning($0) }.joined(separator: " ")
+        s += " Call `clawban_check_result` with only `mission` to read every stage, PR, proof and decision again. Then call it once "
+            + "per check with `check` (performance or bugs), `result` (pass or fail), a one-line `summary`, and `findings` (each one "
+            + "sentence, naming the stage and the file or number). Fail only for something that should be fixed before the mission "
+            + "is called done. These are checks, not PRs: don't change code, and never open, merge or push anything. The user sees "
+            + "each result on the mission's Checks card."
+        return s
+    }
+
+    private static func resultLine(_ c: MissionCheck) -> String {
+        let word = c.state == .passed ? "PASS" : c.state == .failed ? "FAIL" : "not reported yet"
+        return "\(c.kind.label) \(word)" + (c.summary.isEmpty ? "" : ": " + c.summary)
+    }
+
+    /// Tells the mate what a sweep found (when the minion ran it).
+    static func checkResultMessage(_ m: Mission, _ c: MissionCheck) -> String {
+        var s = "[Clawban] The \(c.by ?? "minion") ran the \(c.kind.label.lowercased()) for mission \"\(m.title)\": "
+            + (c.state == .passed ? "PASS" : "FAIL") + ". \(c.summary)"
+        if !c.findings.isEmpty { s += " Findings: " + c.findings.joined(separator: " | ") }
+        if c.state == .failed {
+            s += " Tell the user what it found and propose fixes. Fixes are new cards: make them with `clawban_add_cards` and attach "
+                + "them with `clawban_update_mission` add_cards; start their agents only once the user agrees. Never merge. "
+                + "When the fix PRs have merged the user presses Run checks again; the mission is done only when both checks pass "
+                + "or the user finishes it."
+        } else if let other = MissionCheckKind.allCases.first(where: { $0 != c.kind }).flatMap({ m.check($0) }), other.state != .passed {
+            s += " " + resultLine(other) + "."
+        }
+        return s
+    }
+
+    /// Both checks passed: the mission is done. The mate says so in the chat, so the user sees it before the tab goes away.
+    static func doneMessage(_ m: Mission) -> String {
+        "[Clawban] Mission \"\(m.title)\" is done: both closing checks passed. "
+            + m.checks.map { resultLine($0) + "." }.joined(separator: " ")
+            + " Its tab closes. Tell the user in the chat now that the mission is done, in a sentence or two, with what each check found."
+            + " Don't start anything more for it."
+    }
+
+    /// The user pressed Finish anyway with a check failed or unfinished.
+    static func finishedAnywayMessage(_ m: Mission) -> String {
+        var s = "[Clawban] The user pressed Finish anyway on mission \"\(m.title)\": it is done, though not every check passed. "
+            + m.checks.map { resultLine($0) + "." }.joined(separator: " ")
+        let open = m.checks.filter { $0.state != .passed }.flatMap(\.findings)
+        if !open.isEmpty { s += " Left open: " + open.joined(separator: " | ") + "." }
+        return s + " Its tab closes. Confirm to the user in the chat that it is closed and what was left open. "
+            + "Don't add cards or run the checks again unless they ask."
+    }
+
+    /// The user pressed Run checks again.
+    static func rerunMessage(_ m: Mission, runner: String) -> String {
+        "[Clawban] The user pressed Run checks again on mission \"\(m.title)\" (after fixes). Clawban has asked the \(runner) "
+            + (runner == "mate" ? "(you) " : "") + "to run both checks again from the start; earlier results are cleared. "
+            + "Tell the user they are running."
     }
 
     /// Tells the mate the user turned a proposal into a plan.
@@ -535,5 +685,60 @@ extension AppStore {
             back = list[i]
         }
         return back
+    }
+
+    /// The mission reached Checks: both checks wait to be asked for. (The monitor sends the request.)
+    func startChecks(_ missionID: UUID, boardID: UUID) {
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }) else { return }
+            list[i].phase = .checks
+            list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
+            list[i].checkRequestedAt = nil
+            list[i].updatedAt = .now
+        }
+    }
+
+    /// The user pressed Run checks again: both checks restart and the request goes out again. Only in Checks.
+    @discardableResult
+    func rerunChecks(_ missionID: UUID, boardID: UUID) -> Mission? {
+        var out: Mission?
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].phase == .checks else { return }
+            list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
+            list[i].checkRequestedAt = nil
+            list[i].updatedAt = .now
+            out = list[i]
+        }
+        return out
+    }
+
+    /// Records one check's result. When both have passed the mission is done. Returns the mission and whether it just finished,
+    /// or nil when it isn't in Checks.
+    @discardableResult
+    func recordCheck(_ missionID: UUID, boardID: UUID, _ result: MissionCheck) -> (mission: Mission, finished: Bool)? {
+        var out: (Mission, Bool)?
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].phase == .checks else { return }
+            list[i].ensureChecks()
+            if let k = list[i].checks.firstIndex(where: { $0.kind == result.kind }) { list[i].checks[k] = result }
+            let finished = list[i].allChecksPassed
+            if finished { list[i].phase = .done }
+            list[i].updatedAt = .now
+            out = (list[i], finished)
+        }
+        return out
+    }
+
+    /// The user pressed Finish anyway: done, with a check failed or unfinished. Only in Checks.
+    @discardableResult
+    func finishAnyway(_ missionID: UUID, boardID: UUID) -> Mission? {
+        var out: Mission?
+        updateMissions(boardID: boardID) { list in
+            guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].canFinishAnyway else { return }
+            list[i].phase = .done
+            list[i].updatedAt = .now
+            out = list[i]
+        }
+        return out
     }
 }

@@ -361,8 +361,8 @@ final class MissionTests: XCTestCase {
     }
 
     /// A 3-stage mission in Build with its cards, and a monitor whose sends are recorded.
-    private func building(_ autonomy: MissionAutonomy = .pauseEachStage) async throws -> Build {
-        let (store, b, r, _, _) = planning(minion: false)
+    private func building(_ autonomy: MissionAutonomy = .pauseEachStage, minion: Bool = false) async throws -> Build {
+        let (store, b, r, _, _) = planning(minion: minion)
         _ = await submit(r, stages: 3)
         let id = try XCTUnwrap(store.board(b.id)?.allMissions.first?.id)
         XCTAssertNotNil(store.approveMission(id, boardID: b.id))
@@ -557,7 +557,7 @@ final class MissionTests: XCTestCase {
         for i in 0..<3 { t.pr(i, "merged") }
         await t.deliver()
         await t.deliver()
-        XCTAssertEqual(t.rec.items.count, 1)
+        XCTAssertEqual(t.rec.items.count, 2, "The move to Checks, then the one request for the sweeps (no minion: to the mate)")
         XCTAssertEqual(t.current.phase, .checks)
         let text = t.rec.items[0].text
         XCTAssertTrue(text.contains("moves to Checks") && text.contains("performance sweep") && text.contains("bug sweep"), text)
@@ -586,7 +586,7 @@ final class MissionTests: XCTestCase {
         await t.deliver()
         await t.deliver()
         XCTAssertEqual(t.current.phase, .checks)
-        XCTAssertEqual(t.rec.items.count, 2)
+        XCTAssertEqual(t.rec.items.count, 3, "Checkpoint, the move to Checks, the checks request")
     }
 
     func testAskIsAllowedInBuildAndTheStepperShowsPlanWhileItIsPending() async throws {
@@ -633,6 +633,237 @@ final class MissionTests: XCTestCase {
         XCTAssertNil(m.stages[0].continuedAt)
         XCTAssertNil(m.stages[0].mergedNoteAt)
         XCTAssertFalse(m.stages[0].hasProof)
+    }
+
+    // MARK: Closing checks
+
+    private let minion = ToolContext(t3ThreadID: "minion-1")
+
+    /// A 3-stage mission with every stage merged and one poll done: it is in Checks and the request has gone out.
+    private func checking(minion: Bool) async throws -> (t: Build, tools: Sent) {
+        let t = try await building(.runToEnd, minion: minion)
+        let tools = Sent()
+        t.router.t3Send = { tools.items.append(($0, $1)) }
+        for i in 0..<3 { t.pr(i, "merged") }
+        await t.deliver()
+        return (t, tools)
+    }
+
+    private func record(_ t: Build, _ ctx: ToolContext, _ check: String, _ result: String, summary: String = "Looks fine",
+                        findings: [String] = []) async -> ToolResult {
+        await t.router.call(name: "clawban_check_result",
+                            arguments: ["check": check, "result": result, "summary": summary, "findings": findings], context: ctx)
+    }
+
+    func testEnteringChecksAsksTheMinionOnceAndMarksBothRunning() async throws {
+        let (t, _) = try await checking(minion: true)
+        XCTAssertEqual(t.current.phase, .checks)
+        let toMinion = t.rec.items.filter { $0.thread == "minion-1" }
+        XCTAssertEqual(toMinion.count, 1)
+        XCTAssertEqual(t.rec.items.filter { $0.thread == "mate-1" }.count, 1, "The mate hears the build merged")
+        let text = toMinion[0].text
+        XCTAssertTrue(text.contains("clawban_check_result") && text.contains("Performance sweep") && text.contains("Bug sweep"), text)
+        XCTAssertTrue(text.contains("fresh eyes") && text.contains("never open, merge or push"), text)
+        XCTAssertTrue(text.contains("S1 \"Stage 1\"") && text.contains("PR #40") && text.contains("D1 When back online"), text)
+        XCTAssertEqual(t.current.checks.map(\.kind), [.performance, .bugs])
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running && $0.by == "minion" })
+        XCTAssertNotNil(t.current.checkRequestedAt)
+        await t.deliver()
+        await t.monitor.deliverMissionChecks()
+        XCTAssertEqual(t.rec.items.count, 2, "A second poll sends nothing more")
+    }
+
+    func testWithoutAMinionTheMateGetsTheRequest() async throws {
+        let (t, _) = try await checking(minion: false)
+        XCTAssertEqual(t.rec.items.count, 2)
+        XCTAssertTrue(t.rec.items.allSatisfy { $0.thread == "mate-1" })
+        XCTAssertTrue(t.rec.items[1].text.contains("no minion"), t.rec.items[1].text)
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running && $0.by == "mate" })
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 2)
+    }
+
+    func testAFailedChecksRequestIsRetriedOnceWithoutDuplicates() async throws {
+        let t = try await building(.runToEnd, minion: true)
+        for i in 0..<3 { t.pr(i, "merged") }
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .checks)
+        let before = t.rec.items.count
+        // Start again from a mission whose request never went out.
+        t.store.startChecks(t.mission, boardID: t.board)
+        t.rec.failing = true
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, before, "Nothing got through")
+        XCTAssertNil(t.current.checkRequestedAt, "Not marked sent, so it is tried again")
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .pending })
+        t.rec.failing = false
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, before + 1)
+        XCTAssertEqual(t.rec.items.last?.thread, "minion-1")
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running })
+    }
+
+    func testCheckResultWithoutArgumentsReadsTheBuild() async throws {
+        let (t, _) = try await checking(minion: true)
+        t.store.updateMissions(boardID: t.board) { $0[0].stages[0].proof = "Ran it; /tmp/p.png" }
+        let res = await t.router.call(name: "clawban_check_result", arguments: [:], context: minion)
+        XCTAssertFalse(res.isError, res.text)
+        let data = try XCTUnwrap(res.data as? [String: Any])
+        let stages = try XCTUnwrap(data["stages"] as? [[String: Any]])
+        XCTAssertEqual(stages.count, 3)
+        XCTAssertEqual(stages[0]["proof"] as? String, "Ran it; /tmp/p.png")
+        XCTAssertEqual(stages[1]["proof"] as? String, "missing")
+        let prs = try XCTUnwrap(stages[0]["prs"] as? [[String: Any]])
+        XCTAssertEqual(prs.first?["number"] as? Int, 40)
+        XCTAssertEqual((data["sweeps"] as? [[String: Any]])?.count, 2)
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running }, "Reading records nothing")
+    }
+
+    func testRecordingAPassAndAFail() async throws {
+        let (t, tools) = try await checking(minion: true)
+        let pass = await record(t, minion, "performance", "pass", summary: "No regressions, 60 fps")
+        XCTAssertFalse(pass.isError, pass.text)
+        XCTAssertEqual(t.current.check(.performance)?.state, .passed)
+        XCTAssertEqual(t.current.check(.performance)?.by, "minion")
+        XCTAssertEqual(t.current.check(.bugs)?.state, .running)
+        XCTAssertEqual(t.current.phase, .checks)
+        XCTAssertEqual(tools.items.count, 1)
+        XCTAssertEqual(tools.items[0].thread, "mate-1")
+
+        let fail = await record(t, minion, "bugs", "fail", summary: "Crash on empty cache", findings: ["S2: TrailCache.swift force-unwraps"])
+        XCTAssertFalse(fail.isError, fail.text)
+        XCTAssertEqual(t.current.check(.bugs)?.state, .failed)
+        XCTAssertEqual(t.current.check(.bugs)?.findings, ["S2: TrailCache.swift force-unwraps"])
+        XCTAssertEqual(t.current.phase, .checks, "A failure doesn't finish it")
+        XCTAssertTrue(t.current.anyCheckFailed && t.current.canFinishAnyway && !t.current.allChecksPassed)
+        XCTAssertEqual(tools.items.count, 2)
+        let msg = tools.items[1].text
+        XCTAssertTrue(msg.contains("FAIL") && msg.contains("S2: TrailCache.swift") && msg.contains("clawban_add_cards") && msg.contains("fix"), msg)
+        XCTAssertFalse(tools.items.contains { $0.text.contains("is done: both") })
+    }
+
+    func testCheckResultRefusals() async throws {
+        let (t, tools) = try await checking(minion: true)
+        let card = await record(t, ToolContext(t3ThreadID: "t-0"), "bugs", "pass")
+        XCTAssertTrue(card.isError, "A card agent can't record checks")
+        let bad = await record(t, minion, "security", "pass")
+        XCTAssertTrue(bad.isError)
+        let badResult = await record(t, minion, "bugs", "maybe")
+        XCTAssertTrue(badResult.isError)
+        let noSummary = await record(t, minion, "bugs", "pass", summary: "  ")
+        XCTAssertTrue(noSummary.isError)
+        let noResult = await t.router.call(name: "clawban_check_result", arguments: ["check": "bugs", "summary": "x"], context: minion)
+        XCTAssertTrue(noResult.isError)
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running }, "Nothing was recorded")
+        XCTAssertTrue(tools.items.isEmpty)
+
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .build }
+        let early = await record(t, minion, "bugs", "pass")
+        XCTAssertTrue(early.isError, "Only in Checks")
+        let earlyRead = await t.router.call(name: "clawban_check_result", arguments: [:], context: minion)
+        XCTAssertTrue(earlyRead.isError)
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .done }
+        let late = await record(t, minion, "bugs", "pass")
+        XCTAssertTrue(late.isError, "Not after it is done")
+    }
+
+    func testBothPassedFinishesTheMissionAndTellsTheMateOnce() async throws {
+        let (t, tools) = try await checking(minion: true)
+        _ = await record(t, minion, "performance", "pass", summary: "Fine")
+        let last = await record(t, minion, "bugs", "pass", summary: "Clean")
+        XCTAssertFalse(last.isError, last.text)
+        XCTAssertEqual(t.current.phase, .done)
+        XCTAssertTrue(t.current.allChecksPassed)
+        let dones = tools.items.filter { $0.text.contains("is done: both") }
+        XCTAssertEqual(dones.count, 1)
+        XCTAssertEqual(dones[0].thread, "mate-1")
+        XCTAssertTrue(dones[0].text.contains("Performance sweep PASS") && dones[0].text.contains("Bug sweep PASS"), dones[0].text)
+        // A repeat is refused and tells nobody.
+        let again = await record(t, minion, "bugs", "pass", summary: "Clean")
+        XCTAssertTrue(again.isError)
+        XCTAssertEqual(tools.items.filter { $0.text.contains("is done: both") }.count, 1)
+        // The monitor leaves a done mission alone.
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, 2)
+    }
+
+    func testTheMateRunsTheChecksItselfWhenThereIsNoMinion() async throws {
+        let (t, tools) = try await checking(minion: false)
+        _ = await record(t, mate, "performance", "pass")
+        XCTAssertEqual(t.current.check(.performance)?.by, "mate")
+        let last = await record(t, mate, "bugs", "pass")
+        XCTAssertEqual(t.current.phase, .done)
+        XCTAssertTrue(last.text.contains("Tell the user"), last.text)
+        XCTAssertTrue(tools.items.isEmpty, "The mate is the caller, so Clawban doesn't message it")
+    }
+
+    func testRunChecksAgainResetsAndResendsOnce() async throws {
+        let (t, _) = try await checking(minion: true)
+        _ = await record(t, minion, "performance", "pass")
+        _ = await record(t, minion, "bugs", "fail", summary: "Broken", findings: ["S1: x"])
+        let before = t.rec.items.count
+        let m = try XCTUnwrap(t.store.rerunChecks(t.mission, boardID: t.board))
+        XCTAssertTrue(m.checks.allSatisfy { $0.state == .pending && $0.findings.isEmpty })
+        XCTAssertNil(m.checkRequestedAt)
+        XCTAssertTrue(Missions.rerunMessage(m, runner: "minion").contains("earlier results are cleared"))
+        await t.monitor.deliverMissionChecks()
+        await t.monitor.deliverMissionChecks()
+        XCTAssertEqual(t.rec.items.count, before + 1)
+        XCTAssertEqual(t.rec.items.last?.thread, "minion-1")
+        XCTAssertTrue(t.current.checks.allSatisfy { $0.state == .running })
+        XCTAssertNil(t.store.rerunChecks(UUID(), boardID: t.board))
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .done }
+        XCTAssertNil(t.store.rerunChecks(t.mission, boardID: t.board), "Only in Checks")
+    }
+
+    func testFinishAnywayClosesTheMissionOnlyFromChecks() async throws {
+        let (t, _) = try await checking(minion: true)
+        XCTAssertTrue(t.current.canFinishAnyway, "Even before the checks report")
+        _ = await record(t, minion, "bugs", "fail", summary: "Broken", findings: ["S3: y"])
+        let done = try XCTUnwrap(t.store.finishAnyway(t.mission, boardID: t.board))
+        XCTAssertEqual(done.phase, .done)
+        let msg = Missions.finishedAnywayMessage(done)
+        XCTAssertTrue(msg.contains("Finish anyway") && msg.contains("S3: y"), msg)
+        XCTAssertNil(t.store.finishAnyway(t.mission, boardID: t.board), "Once")
+        let late = await record(t, minion, "performance", "pass")
+        XCTAssertTrue(late.isError)
+        XCTAssertEqual(t.current.phase, .done)
+    }
+
+    func testAResultRecordedWhileTheRequestWasSendingIsKept() async throws {
+        let t = try await building(.runToEnd, minion: true)
+        for i in 0..<3 { t.pr(i, "merged") }
+        t.store.updateMissions(boardID: t.board) { $0[0].phase = .build }
+        await t.deliver()
+        t.store.startChecks(t.mission, boardID: t.board)
+        // The minion answers during the send.
+        t.monitor.sendToThread = { [store = t.store, board = t.board, id = t.mission] _, _ in
+            await MainActor.run {
+                _ = store.recordCheck(id, boardID: board, MissionCheck(kind: .performance, state: .passed, summary: "ok", by: "minion", at: .now))
+            }
+        }
+        await t.monitor.deliverMissionChecks()
+        XCTAssertEqual(t.current.check(.performance)?.state, .passed)
+        XCTAssertEqual(t.current.check(.bugs)?.state, .running)
+    }
+
+    func testOldSavedMissionsWithoutChecksDecode() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Offline","goal":"g","phase":"checks"}"#
+        var m = try JSONDecoder().decode(Mission.self, from: Data(json.utf8))
+        XCTAssertEqual(m.phase, .checks)
+        XCTAssertTrue(m.checks.isEmpty)
+        XCTAssertNil(m.checkRequestedAt)
+        XCTAssertFalse(m.allChecksPassed)
+        XCTAssertTrue(m.canFinishAnyway)
+        m.ensureChecks()
+        XCTAssertEqual(m.checks.map(\.kind), [.performance, .bugs])
+        let back = try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.checks.count, 2)
+    }
+
+    func testMateRulesMentionTheCheckTool() {
+        XCTAssertTrue(MateSession.missions.contains("clawban_check_result"))
     }
 
     func testMateGetsTheMissionRules() {

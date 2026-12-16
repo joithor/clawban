@@ -1167,7 +1167,39 @@ final class AgentMonitor {
                         }
                     case .allMerged:
                         list[i].phase = .checks
+                        list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
+                        list[i].checkRequestedAt = nil
                     }
+                    list[i].updatedAt = now()
+                }
+            }
+        }
+        await deliverMissionChecks()
+    }
+
+    /// Missions in Checks whose request hasn't gone out: ask the board's minion (else the mate) once to run both closing checks,
+    /// and mark them running. A send that fails is tried again on the next poll, so the request is never sent twice.
+    func deliverMissionChecks() async {
+        for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .checks && $0.checkRequestedAt == nil }) {
+            let toMinion = board.minion != nil
+            guard let thread = board.minion?.threadID ?? board.mate?.threadID else { continue }
+            for m in board.allMissions where m.phase == .checks && m.checkRequestedAt == nil {
+                let key = "\(m.id)|checks"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                let text = Missions.checkRequest(m, cards: store.cards(in: board.id), toMinion: toMinion)
+                do { try await sendToThread(thread, text) } catch {
+                    Self.log.error("Couldn't ask for the closing checks: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == m.id }), list[i].phase == .checks else { return }
+                    list[i].ensureChecks()
+                    // Only checks still waiting: a result recorded while the send was in flight stays.
+                    for k in list[i].checks.indices where list[i].checks[k].state == .pending {
+                        list[i].checks[k] = MissionCheck(kind: list[i].checks[k].kind, state: .running, by: toMinion ? "minion" : "mate")
+                    }
+                    list[i].checkRequestedAt = now()
                     list[i].updatedAt = now()
                 }
             }

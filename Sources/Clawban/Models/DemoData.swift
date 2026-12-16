@@ -72,7 +72,8 @@ enum DemoData {
 
     /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
     /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
-    /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it.
+    /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it;
+    /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
     static func addMissions(to store: AppStore, boardID: UUID) {
         store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
@@ -111,6 +112,11 @@ enum DemoData {
             missions.append(build)
             open = build.id
         }
+        if ProcessInfo.processInfo.arguments.contains("-demo-checks") {
+            let checks = addChecksMission(to: store, boardID: boardID, brief: brief)
+            missions.append(checks)
+            open = checks.id
+        }
         store.updateMissions(boardID: boardID) { $0 = missions }
         store.setLiveMission(open, boardID: boardID)
         store.updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = .chat; $0.missionID = open }
@@ -143,6 +149,55 @@ enum DemoData {
                           (.todo, nil)].enumerated() {
             var c = Card(boardID: boardID, columnID: col[spec.M]!, title: m.stages[i].title, notes: m.stages[i].brief,
                          sortOrder: Double(100 + i), agent: spec.A)
+            c.missionID = m.id
+            m.stages[i].cardID = c.id
+            cards.append(c)
+        }
+        store.syncMutate { $0.cards += cards }
+        return m
+    }
+
+    /// A mission in Checks on Trailhead: its three cards are done with merged PRs, the performance sweep passed with two findings
+    /// and the bug sweep failed with three.
+    private static func addChecksMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
+        var m = Mission(title: "Elevation profile", goal: "Every trail page shows an elevation profile that loads in under a second")
+        m.phase = .checks
+        m.autonomy = .runToEnd
+        m.decisions = [MissionDecision(number: 1, question: "Where does elevation data come from?", answer: "Compute it from the GPX points; no new service."),
+                       MissionDecision(number: 2, question: "How long a trail?", answer: "Down-sample anything over 2,000 points.")]
+        m.stages = [MissionStage(title: "Elevation series from GPX points", brief: brief("Compute an elevation series for a trail.")),
+                    MissionStage(title: "Elevation chart on the trail page", brief: brief("Draw the series as a chart on the trail page.")),
+                    MissionStage(title: "Down-sample long trails", brief: brief("Down-sample a trail over 2,000 points before drawing."))]
+        let proofs = ["Opened Trail 4: the series had 812 points and the min and max matched the GPX file. Screenshot: /tmp/elev-s1.png",
+                      "Opened Trail 4 and Trail 9: the chart shows the climb and the labels read in metres. Screenshot: /tmp/elev-s2.png",
+                      "Opened the 5,400-point Ridge Loop: the chart drew from 1,997 points. Screenshot: /tmp/elev-s3.png"]
+        for i in m.stages.indices {
+            m.stages[i].proof = proofs[i]
+            m.stages[i].provedAt = .now.addingTimeInterval(-9000 + Double(i) * 1500)
+            m.stages[i].checkpointAt = .now.addingTimeInterval(-8800 + Double(i) * 1500)
+            m.stages[i].mergedNoteAt = .now.addingTimeInterval(-8000 + Double(i) * 1500)
+        }
+        m.checks = [MissionCheck(kind: .performance, state: .passed,
+                                 summary: "Trail page opens in 0.4 s with the chart (was 0.3 s); no redraw loops.",
+                                 findings: ["S2: the chart rebuilds its path on every scroll tick; harmless at 2,000 points, but cache it.",
+                                            "S3: down-sampling runs on the main thread, 18 ms for the 5,400-point trail."],
+                                 by: "minion", at: .now.addingTimeInterval(-600)),
+                    MissionCheck(kind: .bugs, state: .failed,
+                                 summary: "Two bugs in the stages' edges; tests pass (212).",
+                                 findings: ["S1: a GPX file with no elevation values yields NaN, and the chart draws nothing without saying why.",
+                                            "S3: a trail of exactly 2,000 points is down-sampled to 1,999, dropping the last point.",
+                                            "S2 and S3: the chart reads the full series, not the down-sampled one, when the trail is edited."],
+                                 by: "minion", at: .now.addingTimeInterval(-300))]
+        m.checkRequestedAt = .now.addingTimeInterval(-900)
+        guard let board = store.board(boardID), let done = board.column(for: .done) else { return m }
+        var cards: [Card] = []
+        for i in m.stages.indices {
+            let pr = PullRequestRef(number: 51 + i, url: "https://github.com/demo/trailhead/pull/\(51 + i)", state: "merged")
+            let agent = CardAgent(threadID: UUID().uuidString, link: nil, status: .completed, pendingRequestCount: 0, branch: "clawban/trl",
+                                  pullRequests: [pr], startedAt: .now.addingTimeInterval(-9500 + Double(i) * 1500),
+                                  updatedAt: .now.addingTimeInterval(-8200 + Double(i) * 1500))
+            var c = Card(boardID: boardID, columnID: done.id, title: m.stages[i].title, notes: m.stages[i].brief,
+                         sortOrder: Double(200 + i), agent: agent)
             c.missionID = m.id
             m.stages[i].cardID = c.id
             cards.append(c)
