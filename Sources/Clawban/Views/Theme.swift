@@ -56,7 +56,7 @@ enum Theme {
 
     /// Settings → Appearance → "Color by status": off by default. On, each column and its cards are tinted in the column's color.
     static let statusColorsKey = "statusColors"
-    /// Settings → Appearance → "Louder working cards": off by default. On, a card an agent is working on glows.
+    /// Settings → Appearance → "Animated border while an agent is working": off by default. On, a light circles a working card's border. (Key kept from when this was a glow.)
     static let loudWorkingKey = "loudWorkingCards"
 
     /// The lines over the app icon's middle block. Paler than `amber`, and only ever on screen for a moment.

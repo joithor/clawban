@@ -943,12 +943,13 @@ private struct CardChrome: ViewModifier {
     func body(content: Content) -> some View {
         let lift = hovering && !floating
         let tint = statusColors ? statusTint : nil
-        let loud = working && loudWorking
-        let border = special ?? (isSelected ? Theme.accent : loud ? Theme.working.opacity(hovering ? 1 : 0.85)
+        // Opt-in: a light runs around the card's border while an agent works. Not while the claw holds it (the outline is dented).
+        let orbit = working && loudWorking && special == nil && !isSelected && grip == nil
+        let border = special ?? (isSelected ? Theme.accent
                                  : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
                                  : tint.map { $0.opacity(hovering ? 0.65 : 0.4) }
                                  ?? (hovering ? Theme.hairlineStrong : Theme.cardBorder))
-        let lineWidth = special != nil || isSelected || loud ? 1.5 : 1
+        let lineWidth = special != nil || isSelected ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
@@ -960,23 +961,22 @@ private struct CardChrome: ViewModifier {
                 }
                 if working {
                     DentedCardShape(grip: grip ?? 0)
-                        .fill(LinearGradient(colors: loud ? [Theme.working.opacity(0.38), Theme.working.opacity(0.1)]
-                                                          : [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
+                        .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
                                              startPoint: .top, endPoint: .bottom))
                 }
                 if let grip { DentShade(grip: grip) }
             }
             .overlay {
-                if let grip {
+                if orbit {
+                    // A comet circling the border. It runs as a Core Animation layer, so it costs no main-thread frames.
+                    RunningBorder(color: Theme.working)
+                } else if let grip {
                     // Twice the width, clipped to the outline: a border that stays inside and follows the dents.
                     DentedCardShape(grip: grip).stroke(border, lineWidth: lineWidth * 2).clipShape(DentedCardShape(grip: grip))
                 } else {
                     RoundedRectangle(cornerRadius: 9).strokeBorder(border, lineWidth: lineWidth)
                 }
             }
-            // The glow: a purple halo around the card, on top of the plain shadow. Static, so a board of working
-            // cards costs no animation frames.
-            .shadow(color: loud ? Theme.working.opacity(hovering ? 0.75 : 0.55) : .clear, radius: loud ? 11 : 0)
             .offset(y: lift ? -1 : 0)
             // One shape for hover hit-testing: without it every pointer move tested each text run and chip.
             .contentShape(RoundedRectangle(cornerRadius: 9))

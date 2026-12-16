@@ -75,8 +75,8 @@ struct AppearanceSettingsSection: View {
             Toggle("Color columns and cards by status", isOn: $statusColors)
                 .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
 
-            Toggle("Louder cards while an agent is working", isOn: $loudWorking)
-                .help("A card an agent is working on gets a brighter purple fill, a stronger border and a glow.")
+            Toggle("Animated border while an agent is working", isOn: $loudWorking)
+                .help("A light circles the border of a card an agent is working on.")
 
             if themes.selectionSupportsAppearancePicker {
                 Picker("Appearance", selection: $themes.appearanceMode) {
