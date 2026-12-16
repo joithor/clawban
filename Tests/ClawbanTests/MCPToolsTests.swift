@@ -143,6 +143,39 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(store.card(b.id)?.priority, .urgent)
     }
 
+    func testCardLookupByGitHubURL() async throws {
+        let (r, store) = router()
+        let board = store.addBoard(Board(name: "GH", columns: Board.projectColumns()))
+        let todo = try XCTUnwrap(board.column(for: .todo))
+        var a = try XCTUnwrap(store.addCard(title: "Fix login bug", boardID: board.id, columnID: todo.id))
+        a.agent = CardAgent(threadID: "t-a", branch: "sid/fix-login", pullRequests: [
+            PullRequestRef(number: 12, url: "https://github.com/acme/web/pull/12", state: "open", repository: "acme/web")])
+        store.updateCard(a)
+        var b = try XCTUnwrap(store.addCard(title: "Ship onboarding", boardID: board.id, columnID: todo.id))
+        b.agent = CardAgent(threadID: "t-b", pullRequests: [
+            PullRequestRef(number: 12, url: "https://github.com/acme/api/pull/12", state: "open")])
+        store.updateCard(b)
+
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/pull/12").id, a.id)
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/pull/12/files#diff-1").id, a.id)
+        XCTAssertEqual(try r.resolveCard("github.com/ACME/API/pull/12").id, b.id, "Repo from the PR URL, any case, no scheme")
+        XCTAssertEqual(try r.resolveCard("acme/web#12").id, a.id)
+        XCTAssertEqual(try r.resolveCard("api#12").id, b.id)
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/tree/sid/fix-login").id, a.id)
+        XCTAssertThrowsError(try r.resolveCard("#12"), "A bare number is too loose")
+        XCTAssertThrowsError(try r.resolveCard("https://github.com/acme/web/pull/99"))
+        XCTAssertThrowsError(try r.resolveCard("https://github.com/acme/other/pull/12"))
+    }
+
+    func testGitHubRefParsing() {
+        XCTAssertEqual(GitHubRef.parse("https://github.com/o/r/pull/7"), .pullRequest(repo: "o/r", number: 7))
+        XCTAssertEqual(GitHubRef.parse("o/r#7"), .pullRequest(repo: "o/r", number: 7))
+        XCTAssertEqual(GitHubRef.parse("https://github.com/o/r/tree/a/b"), .branch(repo: "o/r", name: "a/b"))
+        XCTAssertNil(GitHubRef.parse("https://example.com/o/r/pull/7"))
+        XCTAssertNil(GitHubRef.parse("Fix login bug"))
+        XCTAssertNil(GitHubRef.parse("ENG-42"))
+    }
+
     func testDeleteBoardNeedsExactNameAndPersonalBoard() async throws {
         let (r, store) = router()
         let personal = store.addBoard(Board(name: "Scratch", columns: Board.personalColumns()))

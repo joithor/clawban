@@ -154,7 +154,8 @@ final class ToolRouter {
 
     static var tools: [[String: Any]] {
         let boardArg = str("Board id (UUID), clawban://board/<id> link, or the board's name (case-insensitive).")
-        let cardArg = str("Card id (UUID), Linear identifier like ENG-12, or the card's exact title.")
+        let cardArg = str("Card id (UUID), Linear identifier like ENG-12, the card's exact title, or a GitHub PR URL "
+                          + "(https://github.com/owner/repo/pull/12, or owner/repo#12) or branch URL to find the card whose agent opened it.")
         let priority = enumStr(["urgent", "high", "medium", "low", "none"], "Priority.")
         let column = str("Column name, or a role: backlog, todo, inProgress, review, done.")
         let due = str("Due date as yyyy-mm-dd. An empty string clears it.")
@@ -702,18 +703,28 @@ final class ToolRouter {
 
     func resolveCard(_ value: Any?, board: Board? = nil) throws -> Card {
         guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            throw ToolError("Missing `card`. Pass a card id, Linear identifier (ENG-12) or exact title.")
+            throw ToolError("Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL.")
         }
         let pool = store.data.cards.filter { !$0.pendingArchive && (board == nil || $0.boardID == board!.id) }
         if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url), let c = pool.first(where: { $0.id == id }) { return c }
         if let id = UUID(uuidString: raw), let c = pool.first(where: { $0.id == id }) { return c }
         if let c = pool.first(where: { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }) { return c }
+        if let ref = GitHubRef.parse(raw) {
+            let found = pool.filter { ref.matches($0) }
+            if found.count == 1 { return found[0] }
+            if found.count > 1 {
+                throw ToolError("Several cards have an agent on \(ref.description): "
+                                + "\(found.map { "\"\($0.title)\" (\($0.id.uuidString))" }.joined(separator: ", ")). Use the card id.")
+            }
+            // Not a GitHub thing any agent owns; a card could still be titled with it, so fall through.
+        }
         let titled = pool.filter { $0.title.caseInsensitiveCompare(raw) == .orderedSame }
         if titled.count == 1 { return titled[0] }
         if titled.count > 1 {
             throw ToolError("Several cards are titled \"\(raw)\". Use the card id: \(titled.map(\.id.uuidString).joined(separator: ", "))")
         }
-        throw ToolError("No card \"\(raw)\"\(board.map { " on board \"\($0.name)\"" } ?? ""). Use clawban_get_board to see card ids.")
+        let hint = GitHubRef.parse(raw) != nil ? " No card's agent has opened that PR or branch (only PRs Clawban has seen on an agent are searched)." : ""
+        throw ToolError("No card \"\(raw)\"\(board.map { " on board \"\($0.name)\"" } ?? ""). Use clawban_get_board to see card ids.\(hint)")
     }
 
     static func normalize(_ s: String) -> String {
