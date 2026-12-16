@@ -8,12 +8,25 @@ final class FakeLinearProtocol: URLProtocol {
     nonisolated(unsafe) static var calls: [Call] = []
     nonisolated(unsafe) static var issues: [[String: Any]] = []
     nonisolated(unsafe) static var created = 0
+    /// The project's milestones: listed by `projectMilestones(`, added to by creates and changed by updates.
+    nonisolated(unsafe) static var milestones: [[String: Any]] = []
+    nonisolated(unsafe) static var milestonesCreated = 0
+    static let defaultMilestones: [[String: Any]] = [
+        ["id": "ms-1", "name": "Alpha", "description": "first", "updatedAt": "2026-12-05T10:00:00.000Z"],
+        ["id": "ms-2", "name": "Beta", "description": NSNull(), "updatedAt": NSNull()],
+    ]
     static let lock = NSLock()
 
-    static func reset(issues: [[String: Any]] = []) {
+    static func reset(issues: [[String: Any]] = [], milestones: [[String: Any]]? = nil) {
         lock.lock(); defer { lock.unlock() }
         calls = []; self.issues = issues; created = 0
+        self.milestones = milestones ?? defaultMilestones; milestonesCreated = 0
     }
+
+    static func setIssues(_ list: [[String: Any]]) { lock.lock(); defer { lock.unlock() }; issues = list }
+    static func setMilestones(_ list: [[String: Any]]) { lock.lock(); defer { lock.unlock() }; milestones = list }
+    static func clearCalls() { lock.lock(); defer { lock.unlock() }; calls = [] }
+    static var callList: [Call] { lock.lock(); defer { lock.unlock() }; return calls }
 
     static var ops: [String] { lock.lock(); defer { lock.unlock() }; return calls.map(\.op) }
 
@@ -45,7 +58,27 @@ final class FakeLinearProtocol: URLProtocol {
         let data: [String: Any]
         Self.lock.lock()
         let stamp = "2026-12-05T10:00:00.000Z"
-        if q.contains("issueCreate") {
+        if q.contains("projectMilestoneCreate") {
+            Self.calls.append(Call(op: "milestoneCreate", variables: vars))
+            Self.milestonesCreated += 1
+            let input = vars["input"] as? [String: Any] ?? [:]
+            let m: [String: Any] = ["id": Self.milestonesCreated == 1 ? "ms-new" : "ms-new-\(Self.milestonesCreated)",
+                                    "name": input["name"] ?? "", "description": input["description"] ?? NSNull(),
+                                    "updatedAt": stamp]
+            Self.milestones.append(m)
+            data = ["projectMilestoneCreate": ["success": true, "projectMilestone": m]]
+        } else if q.contains("projectMilestoneUpdate") {
+            Self.calls.append(Call(op: "milestoneUpdate", variables: vars))
+            let id = vars["id"] as? String ?? "?"
+            let input = vars["input"] as? [String: Any] ?? [:]
+            let m: [String: Any] = ["id": id, "name": input["name"] ?? "", "description": input["description"] ?? NSNull(),
+                                    "updatedAt": stamp]
+            if let i = Self.milestones.firstIndex(where: { $0["id"] as? String == id }) { Self.milestones[i] = m }
+            data = ["projectMilestoneUpdate": ["success": true, "projectMilestone": m]]
+        } else if q.contains("projectMilestones(") {
+            Self.calls.append(Call(op: "milestones", variables: vars))
+            data = ["project": ["url": "https://linear.app/x/project/p", "projectMilestones": ["nodes": Self.milestones]]]
+        } else if q.contains("issueCreate") {
             Self.created += 1
             let n = 100 + Self.created
             Self.calls.append(Call(op: "create", variables: vars))

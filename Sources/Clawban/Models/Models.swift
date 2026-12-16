@@ -418,6 +418,9 @@ struct CardLinear: Codable, Hashable {
     /// Linear's workflow state when it differs from the card's column because the card is pinned (auto-move
     /// off): sync left the card where the user put it. Nil when they agree.
     var pinnedStateID: String?
+    /// The issue's project milestone the last time we saw or wrote it (missions mirrored to milestones,
+    /// docs/missions.md). Optional so older store files decode.
+    var milestoneID: String?
 }
 
 /// Thread status values from T3 Code.

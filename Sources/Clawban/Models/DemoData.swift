@@ -65,7 +65,18 @@ enum DemoData {
                 Card(boardID: chores.id, columnID: cc[2], title: "Book dentist", sortOrder: 0),
             ]
         }
-        if ProcessInfo.processInfo.arguments.contains("-demo-missions") { addMissions(to: store, boardID: project.id) }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-demo-missions-linear") {
+            // A Linear board with a project, so the mission header shows Sync to Linear. Demo runs never reach Linear.
+            store.syncMutate { data in
+                guard let i = data.boards.firstIndex(where: { $0.id == project.id }) else { return }
+                data.boards[i].linear = LinearLink(teamID: "demo-team", teamKey: "TRL", teamName: "Trailhead",
+                                                   projectID: "demo-project", projectName: "Trailhead v2")
+            }
+        }
+        if args.contains("-demo-missions") || args.contains("-demo-missions-linear") {
+            addMissions(to: store, boardID: project.id)
+        }
         store.selectedBoardID = project.id
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
     }
@@ -75,6 +86,8 @@ enum DemoData {
     /// fourth mission in Build (S1 merged with proof, S2 with its PR open and no proof, S3 not started) and opens on it;
     /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
     /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the mate's full view.
+    /// `-demo-missions-linear` (implies `-demo-missions` and the Build mission) makes Trailhead a Linear board with a
+    /// project and the Build mission synced to a milestone.
     static func addMissions(to store: AppStore, boardID: UUID) {
         store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
@@ -108,8 +121,16 @@ enum DemoData {
                                        by: "minion")
         var missions = [offline, search, sharing]
         var open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
-        if ProcessInfo.processInfo.arguments.contains("-demo-build") {
-            let build = addBuildMission(to: store, boardID: boardID, brief: brief)
+        let linear = ProcessInfo.processInfo.arguments.contains("-demo-missions-linear")
+        if ProcessInfo.processInfo.arguments.contains("-demo-build") || linear {
+            var build = addBuildMission(to: store, boardID: boardID, brief: brief)
+            if linear {
+                // `-demo-missions-linear`: the Build mission is synced to a milestone already.
+                build.syncToLinear = true
+                build.linear = MissionLinear(milestoneID: "demo-milestone", projectID: "demo-project",
+                                             url: "https://linear.app/demo/project/trailhead-v2", pushedName: build.title,
+                                             pushedGoal: build.goal, remoteUpdatedAt: .now.addingTimeInterval(-600))
+            }
             missions.append(build)
             open = build.id
         }

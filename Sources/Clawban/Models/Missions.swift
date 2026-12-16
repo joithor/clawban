@@ -140,6 +140,22 @@ struct MissionCheck: Codable, Hashable, Identifiable {
     var id: String { kind.rawValue }
 }
 
+/// The Linear project milestone a mission mirrors on a Linear board with a project (docs/missions.md, "Linear").
+/// Only the title and goal sync (as the milestone's name and description), and which issues are in it; the mission's
+/// phase, stages and checks never go to Linear.
+struct MissionLinear: Codable, Hashable {
+    var milestoneID: String
+    /// The project the milestone lives in. A board moved to another project gets a new milestone there.
+    var projectID: String
+    /// Where to open it (the project's page: milestones have no page of their own).
+    var url: String?
+    /// The name and description last written to or read from Linear. A side whose value differs from these changed
+    /// it since, so no dirty flags are needed: Linear's change is taken unless the mission changed it too (local wins).
+    var pushedName: String
+    var pushedGoal: String
+    var remoteUpdatedAt: Date?
+}
+
 /// A goal on one board: planned with the user, then built as cards. See docs/missions.md.
 struct Mission: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
@@ -166,6 +182,14 @@ struct Mission: Codable, Hashable, Identifiable {
     /// When Clawban asked the minion (or mate) to run the checks; nil until the request has been sent, so a failed send
     /// is tried again. Cleared by Run checks again.
     var checkRequestedAt: Date?
+    /// The Linear milestone this mission mirrors, once made (see `MissionLinear`).
+    var linear: MissionLinear?
+    /// Mirror the mission to a Linear milestone (on a Linear board with a project). Opt in: off until the user turns it
+    /// on in the mission's header, and nothing is written to Linear for the mission before that. Turning it off stops
+    /// syncing and leaves the milestone in Linear as it is.
+    var syncToLinear: Bool = false
+    /// Why sync stopped on its own (the milestone was deleted in Linear), shown until the user turns it on again.
+    var linearNote: String?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
@@ -240,6 +264,9 @@ extension Mission {
         reviewRequestedAt = try c.decodeIfPresent(Date.self, forKey: .reviewRequestedAt)
         checks = try c.decodeIfPresent([MissionCheck].self, forKey: .checks) ?? []
         checkRequestedAt = try c.decodeIfPresent(Date.self, forKey: .checkRequestedAt)
+        linear = try c.decodeIfPresent(MissionLinear.self, forKey: .linear)
+        syncToLinear = try c.decodeIfPresent(Bool.self, forKey: .syncToLinear) ?? false
+        linearNote = try c.decodeIfPresent(String.self, forKey: .linearNote)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }

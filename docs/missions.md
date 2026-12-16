@@ -48,9 +48,36 @@ A mission has:
 
 A board already links to a Linear project, and Linear milestones live inside
 projects. So a Linear milestone maps to a mission, and the milestone's issues
-are the mission's cards. The milestone's owner shows on the mission, because not
-every milestone is engineering work. Boards without Linear still get missions,
-made by the mate from the board's own cards.
+are the mission's cards. Boards without Linear still get missions, made by the
+mate from the board's own cards, and nothing about a mission ever needs Linear.
+
+**Mirroring is opt-in, per mission.** A mission writes nothing to Linear until
+the user turns on **Sync to Linear** in its header (off by default, also for
+missions saved before the switch existed). A board without Linear shows no
+switch; a Linear board without a project shows "Pick a Linear project for this
+board to sync missions". Turning it off stops syncing and leaves the milestone
+in Linear as it is. The mate is told the switch exists, and not to manage it.
+
+What syncs, once on and the mission has reached Build (or Checks or Done):
+
+- The mission gets a milestone in the board's project, named after its title
+  with its goal as the description. Title and goal sync both ways, field by
+  field: Linear's change is taken unless the mission changed that field too,
+  in which case the mission wins and is pushed.
+- Its cards' issues are put in the milestone: an edited card carries it on its
+  next push, and other cards are moved by a small separate call (one failure
+  ends that loop until the next pass). A card taken out of the mission is taken
+  out of the milestone.
+- Moving an issue to another synced mission's milestone in Linear moves the
+  card to that mission; taking it out of the mission's milestone takes the card
+  out of the mission. A new issue in a synced milestone arrives in its mission.
+  Milestones no mission mirrors are never imported.
+- A milestone deleted in Linear turns sync off for that mission, with a note in
+  its header ("The Linear milestone was deleted, so sync was turned off.").
+
+What never syncs: the phase, stages, checks, decisions, plan and notes stay in
+Clawban. A milestone error never fails the board's sync; it shows in the
+board's sync status until the next clean pass. Demo runs never reach Linear.
 
 ## How a mission runs: plan first, then build
 
@@ -157,7 +184,8 @@ mission waits on are held and replayed when you switch back to it.
 
 - **A mission is a slice of its board**: a goal and a set of the board's cards.
   Done when its cards are done.
-- **Linear milestones map to missions**, with their issues as the cards.
+- **Linear milestones map to missions**, with their issues as the cards, only
+  for missions the user opts in.
 - **Plan first, then build** (from Joi's workflow): decisions, then an
   approved plan, then cards. The mate starts missions, with a confirm card.
 - **Missions live in the mate chat.** Each mission is a thread with a pinned
@@ -276,9 +304,20 @@ and chat on the right. Esc (also from the composer), **Show board**, the header
 button or the toolbar Mate button go back to the board with the docked panel as
 it was.
 
+**Linear milestones (opt-in).** Built as described under "Linear" above: the
+**Sync to Linear** switch in the mission header, the milestone made and kept in
+step by the board's Linear sync (before the card push), cards following their
+issues' milestones, and the deleted-milestone note. Cards remember their issue's
+last known milestone (`CardLinear.milestoneID`). The GraphQL path is checked by
+tests against a fake server; the MCP tool names it uses (`list_milestones`,
+`save_milestone`, `save_issue` with `milestone`) are unverified against Linear's
+MCP server, so an MCP reply it can't read is treated as unknown, never as a
+deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
+Trailhead a Linear board with a project and a synced Build mission.
+
 The mate prompt teaches all of it (`MateUpdates` v14). Not built yet: the
-five-lens review, automatic proof capture, and Linear milestone and project
-mapping and sync. `-demo -demo-missions` seeds Trailhead with three missions to
+five-lens review, automatic proof capture, and starting a mission from an
+existing Linear project or milestone. `-demo -demo-missions` seeds Trailhead with three missions to
 look at; add `-demo-approve` to open on the one waiting for approval,
 `-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`
 to start with the board filtered to the mission it opens on, or `-demo-full` to
@@ -295,7 +334,7 @@ start in the full view.
 5. The mate's full view, and filtering the board to one mission.
 6. The canvas behind each thread, written by the mate, and the switch.
 7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
-8. Closing checks (built), then Linear project and milestone mapping and sync.
+8. Closing checks (built), then Linear milestone sync (built, opt-in).
 
 Not in the first version: mission templates, mate-to-mate handoffs between
 boards, parallel live missions. Later, from Joi's workflow: a check that two

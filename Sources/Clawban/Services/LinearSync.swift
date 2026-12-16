@@ -90,7 +90,11 @@ final class LinearSync {
 
     var isConfigured: Bool { client != nil }
 
+    /// Demo runs never reach Linear (tests set this to check that).
+    @ObservationIgnored var isDemo = ClawbanApp.isDemo
+
     var client: LinearClient? {
+        if isDemo { return nil }
         if let oauth { return LinearClient(auth: .oauth(oauth)) }
         guard let apiKey, !apiKey.isEmpty else { return nil }
         return LinearClient(apiKey: apiKey)
@@ -190,7 +194,8 @@ final class LinearSync {
         let states = try await client.states(teamID: link.teamID)
         reconcileColumns(boardID: boardID, states: states)
         rejections = []
-        try await push(boardID: boardID, link: link, client: client)
+        let milestones = await syncMissions(boardID: boardID, link: link, client: client)
+        try await push(boardID: boardID, link: link, client: client, milestones: milestones)
         let issues = try await client.issues(teamID: link.teamID, projectID: link.projectID)
         pull(boardID: boardID, issues: issues)
         // The rest of the board synced; surface what Linear refused (shown until the next clean pass).
@@ -238,7 +243,7 @@ final class LinearSync {
     /// Changes Linear refused during the last push, as messages for the board's sync status.
     @ObservationIgnored private var rejections: [String] = []
 
-    private func push(boardID: UUID, link: LinearLink, client: LinearClient) async throws {
+    private func push(boardID: UUID, link: LinearLink, client: LinearClient, milestones: Set<String> = []) async throws {
         // Deletes → archive in Linear (reversible there).
         for card in store.data.cards where card.boardID == boardID && card.pendingArchive {
             if let issueID = card.linear?.issueID, !card.isLocalOnly {
@@ -252,16 +257,18 @@ final class LinearSync {
             guard let board = store.board(boardID) else { return }
             let stateID = board.columns.first { $0.id == card.columnID }?.linearStateID
             let editedAt = card.updatedAt
+            let milestone = Self.milestoneChange(for: card, board: board, link: link, confirmed: milestones)
             let result: LinearClient.IssueResult
             do {
                 if let issueID = card.linear?.issueID {
                     result = try await client.updateIssue(
                         id: issueID, stateID: stateID, title: card.title, description: card.notes,
-                        priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+                        priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate), milestone: milestone)
                 } else {
                     result = try await client.createIssue(
                         teamID: link.teamID, projectID: link.projectID, stateID: stateID, title: card.title,
-                        description: card.notes, priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+                        description: card.notes, priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate),
+                        milestone: milestone)
                 }
             } catch let error as LinearError {
                 // Linear refused this change (e.g. moving to "Duplicate" needs a duplicate relation).
@@ -280,12 +287,154 @@ final class LinearSync {
             store.syncMutate { data in
                 guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
                 let pinned = data.cards[i].linear?.pinnedStateID
+                var milestoneID = data.cards[i].linear?.milestoneID
+                switch milestone {
+                case .keep: break
+                case .set(let id): milestoneID = id
+                case .clear: milestoneID = nil
+                }
                 data.cards[i].linear = CardLinear(issueID: result.id, identifier: result.identifier,
                                                   url: result.url, remoteUpdatedAt: LinearDates.parse(result.updatedAt),
-                                                  pinnedStateID: pinned)
+                                                  pinnedStateID: pinned, milestoneID: milestoneID)
                 // An edit made while the request was in flight stays dirty for the next pass.
                 if data.cards[i].updatedAt == editedAt { data.cards[i].dirty = false }
             }
+        }
+
+        // Cards with nothing else to push that sit in the wrong milestone (put in a mission, or taken out of one, after
+        // their issue was made; or a mission that just started syncing). Not fatal: one failure ends the loop till next pass.
+        guard let board = store.board(boardID), !board.allMissions.isEmpty else { return }
+        for card in store.data.cards where card.boardID == boardID && !card.dirty && !card.pendingArchive
+            && !card.isLocalOnly {
+            guard let issueID = card.linear?.issueID else { continue }
+            let target: String?
+            switch Self.milestoneChange(for: card, board: board, link: link, confirmed: milestones) {
+            case .keep: continue
+            case .set(let id): target = id
+            case .clear: target = nil
+            }
+            guard target != card.linear?.milestoneID else { continue }
+            do {
+                try await client.setIssueMilestone(id: issueID, milestoneID: target)
+            } catch {
+                let name = card.linear?.identifier ?? "“\(card.title)”"
+                rejections.append("\(name): couldn't move it to its mission's Linear milestone (\(error.localizedDescription)).")
+                Self.log("\(name): milestone move failed: \(error.localizedDescription)")
+                break
+            }
+            store.syncMutate { data in
+                guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                data.cards[i].linear?.milestoneID = target
+            }
+        }
+    }
+
+    // MARK: Missions ↔ milestones
+
+    /// A mission mirrored to a milestone of the board's project: opted in, with a milestone made for it in that project.
+    static func syncedMilestone(_ mission: Mission, projectID: String?) -> String? {
+        guard mission.syncToLinear, let ml = mission.linear, let projectID, ml.projectID == projectID else { return nil }
+        return ml.milestoneID
+    }
+
+    /// Missions that sync this pass: opted in, on a board with a project, and built (Build, Checks or Done).
+    static func eligibleMissions(_ board: Board) -> [Mission] {
+        guard board.linear?.projectID != nil else { return [] }
+        return board.allMissions.filter { $0.syncToLinear && [.build, .checks, .done].contains($0.phase) }
+    }
+
+    /// What a push does to a card's issue milestone: into its synced mission's milestone (only one seen in Linear this
+    /// pass, so a stale id can't make Linear refuse the card's edit); out of a synced mission's milestone the card has
+    /// left; otherwise leave it (issues in milestones no mission mirrors are the user's business).
+    static func milestoneChange(for card: Card, board: Board, link: LinearLink, confirmed: Set<String>) -> LinearMilestoneChange {
+        let missions = board.allMissions
+        if let mid = card.missionID, let mission = missions.first(where: { $0.id == mid }),
+           let ms = syncedMilestone(mission, projectID: link.projectID) {
+            return confirmed.contains(ms) ? .set(ms) : .keep
+        }
+        if let current = card.linear?.milestoneID,
+           missions.contains(where: { syncedMilestone($0, projectID: link.projectID) == current }) {
+            return .clear
+        }
+        return .keep
+    }
+
+    /// Mirrors opted-in missions to milestones of the board's project; returns the milestone ids seen in Linear this
+    /// pass. No eligible mission: no calls at all. Every failure goes into `rejections`, never failing the pass.
+    private func syncMissions(boardID: UUID, link: LinearLink, client: LinearClient) async -> Set<String> {
+        guard let projectID = link.projectID, let board = store.board(boardID) else { return [] }
+        let eligible = Self.eligibleMissions(board)
+        guard !eligible.isEmpty else { return [] }
+        let listing: (url: String?, milestones: [LinearMilestone])
+        do {
+            listing = try await client.projectMilestones(projectID: projectID)
+        } catch {
+            rejections.append("Missions: couldn't read the project's Linear milestones (\(error.localizedDescription)).")
+            Self.log("\(board.name): milestones: \(error.localizedDescription)")
+            return []
+        }
+        var confirmed = Set(listing.milestones.map(\.id))
+        let byID = Dictionary(listing.milestones.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // The MCP reply format is unverified: an empty list from it may be a reply we couldn't read, not "none left".
+        let listingTrusted = !listing.milestones.isEmpty || client.mcp == nil
+
+        for mission in eligible {
+            do {
+                if let ml = mission.linear, ml.projectID == projectID {
+                    guard let remote = byID[ml.milestoneID] else {
+                        guard listingTrusted else { continue }
+                        updateMission(boardID: boardID, mission.id) { m in
+                            m.linear = nil
+                            m.syncToLinear = false
+                            m.linearNote = "The Linear milestone was deleted, so sync was turned off."
+                        }
+                        rejections.append("Mission “\(mission.title)”: its Linear milestone was deleted, so sync was turned off.")
+                        continue
+                    }
+                    // Field by field: Linear's change is taken unless the mission changed that field too (local wins).
+                    let remoteGoal = remote.description ?? ""
+                    let name = remote.name != ml.pushedName && mission.title == ml.pushedName ? remote.name : mission.title
+                    let goal = remoteGoal != ml.pushedGoal && mission.goal == ml.pushedGoal ? remoteGoal : mission.goal
+                    var updatedAt = remote.updatedAt
+                    if name != remote.name || goal != remoteGoal {
+                        updatedAt = try await client.updateMilestone(id: ml.milestoneID, name: name, description: goal).updatedAt
+                    }
+                    updateMission(boardID: boardID, mission.id) { m in
+                        // An edit made while Linear was being asked wins; the next pass pushes it.
+                        if m.title == mission.title { m.title = name }
+                        if m.goal == mission.goal { m.goal = goal }
+                        m.linear?.pushedName = name
+                        m.linear?.pushedGoal = goal
+                        if let url = listing.url { m.linear?.url = url }
+                        if let date = LinearDates.parse(updatedAt) { m.linear?.remoteUpdatedAt = date }
+                    }
+                } else {
+                    let made = try await client.createMilestone(projectID: projectID, name: mission.title,
+                                                                description: mission.goal.isEmpty ? nil : mission.goal)
+                    confirmed.insert(made.id)
+                    updateMission(boardID: boardID, mission.id) { m in
+                        // What Linear kept: a description it dropped is pushed again next pass, not read back as a change.
+                    m.linear = MissionLinear(milestoneID: made.id, projectID: projectID, url: listing.url,
+                                                 pushedName: made.name.isEmpty ? mission.title : made.name,
+                                                 pushedGoal: made.description ?? "",
+                                                 remoteUpdatedAt: LinearDates.parse(made.updatedAt))
+                        m.linearNote = nil
+                    }
+                }
+            } catch {
+                rejections.append("Mission “\(mission.title)”: couldn't sync its Linear milestone (\(error.localizedDescription)).")
+                Self.log("\(board.name): mission \(mission.title): \(error.localizedDescription)")
+            }
+        }
+        return confirmed
+    }
+
+    /// Change one mission without asking for another push (the sync's own writes).
+    private func updateMission(boardID: UUID, _ missionID: UUID, _ change: (inout Mission) -> Void) {
+        store.syncMutate { data in
+            guard let bi = data.boards.firstIndex(where: { $0.id == boardID }),
+                  let mi = data.boards[bi].missions?.firstIndex(where: { $0.id == missionID }) else { return }
+            change(&data.boards[bi].missions![mi])
         }
     }
 
@@ -297,6 +446,10 @@ final class LinearSync {
                                             uniquingKeysWith: { a, _ in a })
             let fallback = board.columns.first(where: { !$0.hidden })?.id ?? board.columns.first?.id
             var seen = Set<String>()
+            // Milestones mirrored by this board's synced missions: an issue in one belongs to that mission.
+            let missionForMilestone = Dictionary(
+                board.allMissions.compactMap { m in Self.syncedMilestone(m, projectID: board.linear?.projectID).map { ($0, m.id) } },
+                uniquingKeysWith: { a, _ in a })
             // Where each issue's card is, looked up once (a scan of every card per issue adds up on big stores).
             var indexByIssue: [String: Int] = [:]
             for (i, c) in data.cards.enumerated() {
@@ -318,6 +471,20 @@ final class LinearSync {
                     }
                     var c = data.cards[i]
                     if c.dirty || c.pendingArchive { continue }
+                    // The issue moved to another milestone in Linear (or out of one): the card follows it into that
+                    // milestone's mission, or leaves its synced mission. A milestone the MCP reply didn't carry is unknown.
+                    let milestoneID = issue.projectMilestone?.id
+                    if issue.milestoneUnreported != true, milestoneID != c.linear?.milestoneID {
+                        if let ms = milestoneID, let mission = missionForMilestone[ms] {
+                            c.missionID = mission
+                        } else if let current = c.missionID, let old = c.linear?.milestoneID,
+                                  missionForMilestone[old] == current {
+                            // It was in its mission's milestone and Linear moved it out.
+                            c.missionID = nil
+                        }
+                        c.linear?.milestoneID = milestoneID
+                        data.cards[i] = c
+                    }
                     if let known = c.linear?.remoteUpdatedAt, let remoteDate, remoteDate <= known { continue }
                     c.title = issue.title
                     c.notes = issue.description ?? ""
@@ -345,14 +512,17 @@ final class LinearSync {
                     c.updatedAt = remoteDate ?? .now
                     data.cards[i] = c
                 } else {
-                    data.cards.append(Card(
+                    var card = Card(
                         boardID: boardID, columnID: columnID, title: issue.title, notes: issue.description ?? "",
                         priority: Priority(rawValue: issue.priority) ?? .none,
                         dueDate: LinearDates.fromDay(issue.dueDate), labels: labels,
                         sortOrder: issue.sortOrder ?? 0, updatedAt: remoteDate ?? .now,
                         linear: CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
-                                           remoteUpdatedAt: remoteDate),
-                        parentIdentifier: issue.parent?.identifier))
+                                           remoteUpdatedAt: remoteDate, milestoneID: issue.projectMilestone?.id),
+                        parentIdentifier: issue.parent?.identifier)
+                    // A new issue in a synced mission's milestone joins that mission.
+                    if let ms = issue.projectMilestone?.id { card.missionID = missionForMilestone[ms] }
+                    data.cards.append(card)
                 }
             }
 

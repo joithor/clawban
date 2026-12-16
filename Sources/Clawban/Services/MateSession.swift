@@ -324,7 +324,10 @@ enum MateSession {
     and attach with `clawban_update_mission` add_cards, built and merged the same way as the stages (never merged by \
     you). After the fix PRs merge the user presses Run checks again (you'll hear it). The mission is done only when \
     both checks pass or the user presses Finish anyway; you hear `[Clawban] ... is done`: tell the user so in the \
-    chat, with what each check found. Never merge a PR: merging and anything outward-facing is always the user's call.
+    chat, with what each check found. Never merge a PR: merging and anything outward-facing is always the user's call. \
+    **Linear.** On a Linear board with a project, a mission can mirror to a Linear milestone (its title, goal and \
+    cards' issues), but only when the user turns on Sync to Linear in the mission's header; it is off by default. \
+    Clawban runs that sync itself: you need not manage it, and never turn it on for the user.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.

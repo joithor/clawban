@@ -190,6 +190,7 @@ private struct MissionHeader: View {
             Text(mission.goal).font(.system(size: 12)).foregroundStyle(Theme.textDim)
             Text("\(mission.autonomy.label)" + (mission.milestone.map { "  ·  \($0)" } ?? ""))
                 .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            MissionLinearRow(board: board, mission: mission)
             if !mission.decisions.isEmpty || !mission.agentDefaults.isEmpty {
                 Button { withAnimation(Theme.snappy) { showDecisions.toggle() } } label: {
                     Label("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s"), \(mission.agentDefaults.count) assumed",
@@ -221,6 +222,53 @@ private struct MissionHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cardBorder))
+    }
+}
+
+/// Opt-in mirroring of the mission to a Linear milestone (docs/missions.md, "Linear"). Nothing on a board without Linear.
+private struct MissionLinearRow: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+
+    var body: some View {
+        if let link = board.linear {
+            if link.projectID == nil {
+                Text("Pick a Linear project for this board to sync missions")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            } else {
+                HStack(spacing: 8) {
+                    Toggle("Sync to Linear", isOn: Binding(
+                        get: { mission.syncToLinear },
+                        set: { store.setMissionLinearSync(boardID: board.id, missionID: mission.id, on: $0) }))
+                        .toggleStyle(.switch).controlSize(.mini)
+                        .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                        .help("Mirror this mission's title and goal to a milestone in the board's Linear project, with its cards' issues in it. Phase, stages and checks stay in Clawban.")
+                    status
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if mission.syncToLinear, let ml = mission.linear {
+            if let s = ml.url, let url = URL(string: s) {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Text("Linear milestone: \(ml.pushedName) ↗").font(.system(size: 11)).foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain).help("Open the project in Linear")
+            } else {
+                Text("Linear milestone: \(ml.pushedName)").font(.system(size: 11)).foregroundStyle(Theme.textDim)
+            }
+        } else if mission.syncToLinear {
+            Text("Not synced yet").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .help("The milestone is made once the mission reaches Build")
+        } else {
+            Text(mission.linearNote ?? "Sync is off").font(.system(size: 11))
+                .foregroundStyle(mission.linearNote == nil ? Theme.textFaint : Theme.amber)
+                .lineLimit(2)
+        }
     }
 }
 

@@ -714,9 +714,31 @@ final class AppStore {
         guard list != before else { return }
         live.boards[i].missions = list.isEmpty ? nil : list
         save()
+        // A mission mirrored to a Linear milestone changed what Linear shows (or whether it syncs yet): push soon.
+        if live.boards[i].linear?.projectID != nil, list.contains(where: { m in
+            guard m.syncToLinear else { return false }
+            guard let old = before.first(where: { $0.id == m.id }) else { return true }
+            return old.title != m.title || old.goal != m.goal || old.phase != m.phase
+        }) {
+            onLocalLinearChange?()
+        }
         // A done or cancelled mission stops filtering the board.
         let open = Missions.filterable(list)
         updateMatePanel(for: boardID) { $0.dropFilter(unlessIn: open) }
+    }
+
+    /// Opt a mission in or out of mirroring to a Linear milestone (docs/missions.md, "Linear"). Turning it on clears
+    /// the note on why it stopped and asks for a sync soon; turning it off leaves the milestone in Linear as it is.
+    func setMissionLinearSync(boardID: UUID, missionID: UUID, on: Bool) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              let mi = live.boards[i].missions?.firstIndex(where: { $0.id == missionID }) else { return }
+        var m = live.boards[i].missions![mi]
+        guard m.syncToLinear != on || (on && m.linearNote != nil) else { return }
+        m.syncToLinear = on
+        if on { m.linearNote = nil }
+        live.boards[i].missions![mi] = m
+        save()
+        if on, live.boards[i].linear?.projectID != nil { onLocalLinearChange?() }
     }
 
     /// Make `missionID` the board's live mission (nil: none).
