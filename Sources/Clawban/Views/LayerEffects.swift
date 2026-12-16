@@ -197,61 +197,6 @@ final class RunningBorderView: EffectView {
     }
 }
 
-// MARK: Breathing glow
-
-/// A soft glow that breathes, for cards waiting on you.
-struct BreathingGlow: NSViewRepresentable {
-    var color: Color
-    var cornerRadius: CGFloat = 9
-
-    func makeNSView(context: Context) -> GlowView { GlowView(frame: .zero) }
-
-    func updateNSView(_ view: GlowView, context: Context) {
-        view.configure(color: color, radius: cornerRadius)
-    }
-}
-
-final class GlowView: EffectView {
-    private let glow = CAShapeLayer()
-    private var radius: CGFloat = 9
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        glow.fillColor = nil
-        glow.lineWidth = 1.3
-        glow.shadowOffset = .zero
-        glow.shadowRadius = 9
-        glow.shadowOpacity = 0.45
-        layer?.addSublayer(glow)
-        startAnimations()
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func configure(color: Color, radius: CGFloat) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        glow.strokeColor = cgColor(color, alpha: 0.95)
-        glow.shadowColor = cgColor(color)
-        if self.radius != radius {
-            self.radius = radius
-            layoutEffect()
-        }
-        CATransaction.commit()
-    }
-
-    override func layoutEffect() {
-        glow.frame = bounds
-        glow.path = roundedPath(CGRect(origin: .zero, size: bounds.size), radius: radius, inset: 0.65)
-    }
-
-    override func startAnimations() {
-        glow.ensureAnimation("breathe") {
-            loop("opacity", from: 0.45, to: 1.0, duration: 1.3, timing: .easeInEaseOut, autoreverses: true)
-        }
-    }
-}
-
 // MARK: Pulse dot
 
 /// A dot that pulses outward.

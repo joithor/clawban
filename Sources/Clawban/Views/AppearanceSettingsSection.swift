@@ -3,6 +3,8 @@ import SwiftUI
 /// Settings → Appearance: sync Clawban's colors with T3 Code's active theme (including custom themes) or pick a preset.
 struct AppearanceSettingsSection: View {
     @Environment(ThemeStore.self) private var themes
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
+    @AppStorage(Theme.loudWorkingKey) private var loudWorking = false
 
     private struct Option: Identifiable {
         var id: String
@@ -62,13 +64,19 @@ struct AppearanceSettingsSection: View {
                         .fill(themes.palette.accent)
                         .frame(width: 8, height: 8)
                     Text(themes.syncStatusText)
-                        .font(.caption)
+                        .uiFont(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Refresh") { themes.refreshFromT3() }
                         .controlSize(.small)
                 }
             }
+
+            Toggle("Color columns and cards by status", isOn: $statusColors)
+                .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
+
+            Toggle("Animated border while an agent is working", isOn: $loudWorking)
+                .help("A light circles the border of a card an agent is working on.")
 
             if themes.selectionSupportsAppearancePicker {
                 Picker("Appearance", selection: $themes.appearanceMode) {
@@ -83,7 +91,7 @@ struct AppearanceSettingsSection: View {
         } footer: {
             Text("Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, "
                  + "and custom themes in ~/.t3/userdata/themes.")
-                .font(.caption)
+                .uiFont(.caption)
                 .foregroundStyle(.secondary)
         }
         .onAppear { themes.refreshFromT3() }
@@ -131,11 +139,11 @@ private struct ThemeSwatchTile: View {
                 HStack(spacing: 3) {
                     if syncedBadge {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .uiFont(size: 8.5, weight: .semibold)
                             .foregroundStyle(selected ? palette.accent : .secondary)
                     }
                     Text(title)
-                        .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
+                        .uiFont(size: 10.5, weight: selected ? .semibold : .regular)
                         .foregroundStyle(selected ? .primary : .secondary)
                         .lineLimit(1)
                 }

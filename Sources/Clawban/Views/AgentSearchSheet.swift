@@ -29,7 +29,7 @@ struct AgentSearchSheet: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
                 TextField("Find an agent by title, Linear id, board, PR number or PR URL", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14))
+                    .uiFont(size: 14)
                     .focused($fieldFocused)
                     .onSubmit { if let current { openThread(current) } }
                     .onKeyPress(.downArrow) { move(1, in: results); return .handled }
@@ -40,7 +40,7 @@ struct AgentSearchSheet: View {
             HStack(spacing: 8) {
                 let openName = current?.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
                 Text("↩ open in \(openName) · ⌘↩ show on board · esc close")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Close") { dismiss() }
                     .buttonStyle(CardButtonStyle())
@@ -71,7 +71,7 @@ struct AgentSearchSheet: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if results.isEmpty {
                         Text(store.cardsWithAgents.isEmpty ? "No cards have an agent yet." : "No matching agents.")
-                            .font(.system(size: 11.5)).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                            .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
                     }
                     ForEach(results) { card in
                         row(card, highlighted: card.id == current?.id).id(card.id)
@@ -93,12 +93,12 @@ struct AgentSearchSheet: View {
                 .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     if let board = store.board(card.boardID) { Text(board.name) }
                     if let agent = card.agent { Text("· " + agent.displayState(awaitingUser: yourTurn)) }
                 }
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
             }
             Spacer(minLength: 4)
             if let id = card.linearIssue?.identifier { Chip(text: id, mono: true) }

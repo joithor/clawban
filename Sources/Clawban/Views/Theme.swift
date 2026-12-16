@@ -51,25 +51,68 @@ enum Theme {
         isDark ? darkOpacity : darkOpacity * 0.32
     }
 
+    /// The color of an agent at work: the app icon's claw.
+    @MainActor static var working: Color { purple }
+
+    /// Settings → Appearance → "Color by status": off by default. On, each column and its cards are tinted in the column's color.
+    static let statusColorsKey = "statusColors"
+    /// Settings → Appearance → "Animated border while an agent is working": off by default. On, a light circles a working card's border. (Key kept from when this was a glow.)
+    static let loudWorkingKey = "loudWorkingCards"
+
+    /// The lines over the app icon's middle block. Paler than `amber`, and only ever on screen for a moment.
+    @MainActor static var spark: Color {
+        isDark ? Color(.sRGB, red: 1, green: 0.86, blue: 0.5) : Color(.sRGB, red: 0.87, green: 0.62, blue: 0.10)
+    }
+
+    /// A column's color. Never amber, orange or red: those mean "you're needed". Work in progress has the claw's color.
     @MainActor static func roleColor(_ role: ColumnRole) -> Color {
         switch role {
-        case .triage: Color.orange
-        case .backlog: ink.opacity(0.45)
-        case .todo: blue
-        case .inProgress: amber
-        case .review: purple
+        case .triage: cyan
+        case .backlog: ink.opacity(0.35)
+        case .todo: ink.opacity(0.55)
+        case .inProgress: working
+        case .review: blue
         case .done: green
         case .canceled: ink.opacity(0.3)
         }
     }
 
     @MainActor static func accent(for column: BoardColumn) -> Color {
-        // Linear boards keep the team's state colors; local boards use the role palette.
-        column.linearStateID != nil ? (Color(hex: column.colorHex) ?? roleColor(column.role)) : roleColor(column.role)
+        // Linear boards too: a team's own state colors can be amber or red, which mean "you're needed" here.
+        roleColor(column.role)
     }
 
     static let springy = Animation.spring(response: 0.32, dampingFraction: 0.78)
     static let snappy = Animation.snappy(duration: 0.22)
+}
+
+// MARK: Columns
+
+/// The toy block from the app icon, in its column's color.
+struct ColumnBlock: View {
+    var column: BoardColumn
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent(for: column).gradient)
+            .frame(width: 11, height: 11)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A column's background: a faint wash of its color that fades out below the header.
+struct ColumnBackground: View {
+    var column: BoardColumn
+    @AppStorage(Theme.statusColorsKey) private var statusColors = false
+
+    var body: some View {
+        let color = Theme.accent(for: column)
+        Theme.column
+            .overlay { if statusColors { color.opacity(0.07) } }
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [color.opacity(statusColors ? 0.24 : 0.13), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: statusColors ? 180 : 130)
+            }
+    }
 }
 
 // MARK: Chips
@@ -83,8 +126,8 @@ struct Chip: View {
     var body: some View {
         let base = tint ?? Theme.ink
         HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)) }
-            Text(text).font(mono ? .system(size: 10.5, weight: .semibold, design: .monospaced) : .system(size: 11, weight: .medium))
+            if let symbol { Image(systemName: symbol).uiFont(size: 9, weight: .semibold) }
+            Text(text).uiFont(size: mono ? 10.5 : 11, weight: mono ? .semibold : .medium, design: mono ? .monospaced : nil)
         }
         .lineLimit(1)
         .foregroundStyle(tint ?? Theme.textDim)
@@ -94,6 +137,58 @@ struct Chip: View {
                     in: RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4)
             .strokeBorder(base.opacity(tint == nil ? (Theme.isDark ? 0.10 : 0.14) : 0.3), lineWidth: 0.5))
+    }
+}
+
+/// A Linear user's avatar, or their initials until it loads (or when they have none).
+struct AssigneeAvatar: View {
+    var assignee: CardAssignee
+    var size: CGFloat = 16
+
+    var body: some View {
+        Group {
+            if let url = assignee.avatarURL.flatMap(URL.init(string:)) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { initials }
+                }
+            } else {
+                initials
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var initials: some View {
+        let letters = assignee.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+        return ZStack {
+            Circle().fill(Theme.indigo.opacity(0.22))
+            Text(letters.uppercased()).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(Theme.indigo)
+        }
+    }
+}
+
+/// Who a Linear card is assigned to, or "Unassigned".
+struct AssigneeChip: View {
+    var assignee: CardAssignee?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let assignee {
+                AssigneeAvatar(assignee: assignee, size: 15)
+                Text(assignee.isYou ? "\(assignee.name) (you)" : assignee.name)
+            } else {
+                Image(systemName: "person.crop.circle.dashed").font(.system(size: 12))
+                Text("Unassigned")
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .lineLimit(1)
+        .foregroundStyle(assignee == nil ? Theme.textFaint : Theme.textDim)
+        .padding(.leading, assignee == nil ? 6 : 3).padding(.trailing, 6).padding(.vertical, 2)
+        .background(Theme.ink.opacity(Theme.isDark ? 0.04 : 0.05), in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink.opacity(Theme.isDark ? 0.10 : 0.14), lineWidth: 0.5))
+        .help(assignee.map { "Assigned to \($0.name) in Linear" } ?? "No one is assigned in Linear")
     }
 }
 
@@ -110,7 +205,7 @@ struct CardButtonStyle: ButtonStyle {
             return Theme.accentForeground
         }()
         configuration.label
-            .font(.system(size: 11.5, weight: .semibold))
+            .uiFont(size: 11.5, weight: .semibold)
             .foregroundStyle(prominent ? prominentFg : (tint ?? Theme.text))
             .padding(.horizontal, 9)
             .padding(.vertical, 4.5)
@@ -131,7 +226,7 @@ struct CardButtonStyle: ButtonStyle {
 
 // MARK: Effects
 
-// The animated effects (Shimmer, RunningBorder, BreathingGlow, Spinner, PulseDot, LoadingBar) live in
+// The animated effects (Shimmer, Spinner, PulseDot, LoadingBar) live in
 // LayerEffects.swift: they run as Core Animation layers, off the main thread.
 
 // MARK: Formatting
@@ -173,7 +268,7 @@ struct PanelSection<Content: View>: View {
                     if let symbol { Image(systemName: symbol) }
                     Text(title.uppercased()).tracking(0.6)
                 }
-                .font(.system(size: 10.5, weight: .semibold))
+                .uiFont(size: 10.5, weight: .semibold)
                 .foregroundStyle(Theme.textFaint)
                 .padding(.leading, 2)
             }
@@ -194,7 +289,7 @@ struct PanelRow<Content: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(label)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 64, alignment: .leading)
             content

@@ -94,6 +94,22 @@ enum CardMentions {
         return "[\(safe)](\(DeepLink.card(card.id).string))"
     }
 
+    /// `text` with the card's reference put at `cursor` (⌘-click on a card), spaced from the words around it, and the
+    /// cursor after it. A cursor past the end (or none) appends.
+    static func insert(_ card: Card, into text: String, at cursor: Int?) -> (text: String, cursor: Int) {
+        let ns = text as NSString
+        let at = min(max(cursor ?? ns.length, 0), ns.length)
+        func isSpace(_ i: Int) -> Bool {
+            guard let u = UnicodeScalar(ns.character(at: i)) else { return false }
+            return CharacterSet.whitespacesAndNewlines.contains(u)
+        }
+        let before = at > 0 && !isSpace(at - 1) ? " " : ""
+        let after = at < ns.length && isSpace(at) ? "" : " "
+        let insertion = before + reference(for: card) + after
+        let result = ns.replacingCharacters(in: NSRange(location: at, length: 0), with: insertion)
+        return (result, at + (insertion as NSString).length)
+    }
+
     /// `text` with the `@query` at `range` replaced by the reference and a space, and the cursor after it.
     static func insert(_ card: Card, into text: String, replacing range: NSRange) -> (text: String, cursor: Int) {
         let ns = text as NSString

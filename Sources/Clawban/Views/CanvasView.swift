@@ -28,7 +28,7 @@ struct MateCanvasSurface: View {
                 }
                 if showsPicker, let about = canvas.summary {
                     Text(about)
-                        .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.top, canvases.count > 1 ? 0 : 6).padding(.bottom, 6)
@@ -45,10 +45,10 @@ struct MateCanvasSurface: View {
             }
         } else {
             VStack(spacing: 10) {
-                Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 28)).foregroundStyle(Theme.textFaint)
-                Text("No canvas yet").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
+                Text("No canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
                 Text("The mate keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
-                    .font(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
             }
             .padding(30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,6 +57,7 @@ struct MateCanvasSurface: View {
 
     private func open(_ link: String) {
         guard let url = URL(string: link) else { return }
+        if Navigator.mentionIfCommandHeld(url, store: store) { return }
         if let deep = DeepLink(url: url) { Navigator.open(deep, store: store) } else if url.scheme == "https" || url.scheme == "http" {
             if !ChatLinks.openExternal(url) { NSWorkspace.shared.open(url) }
         }
@@ -89,11 +90,11 @@ struct CanvasTabRow: View {
         return Button { select(c.id) } label: {
             HStack(spacing: 4) {
                 if c.isFavorite {
-                    Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(Theme.amber)
+                    Image(systemName: "star.fill").uiFont(size: 9).foregroundStyle(Theme.amber)
                 }
                 Text(c.title).lineLimit(1).frame(maxWidth: 220)
             }
-            .font(.system(size: 11.5, weight: picked ? .semibold : .regular))
+            .uiFont(size: 11.5, weight: picked ? .semibold : .regular)
             .foregroundStyle(picked ? Theme.text : Theme.textDim)
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(picked ? Theme.accent.opacity(0.18) : Theme.cardHover, in: Capsule())
@@ -131,6 +132,8 @@ struct CanvasWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        let zoom = CGFloat(context.environment.uiTextScale)
+        if web.pageZoom != zoom { web.pageZoom = zoom }  // ⌘+ / ⌘−
         let c = context.coordinator
         c.canvas = canvas
         c.onOpen = onOpen
@@ -239,8 +242,8 @@ struct InlineHTMLCard: View {
         VStack(spacing: 0) {
             if !page.title.isEmpty || natural > 420 {
                 HStack(spacing: 6) {
-                    Image(systemName: "doc.richtext").font(.system(size: 10)).foregroundStyle(Theme.indigo)
-                    Text(page.title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Image(systemName: "doc.richtext").uiFont(size: 10).foregroundStyle(Theme.indigo)
+                    Text(page.title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer()
                     if natural > 420 {
                         Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
@@ -255,7 +258,7 @@ struct InlineHTMLCard: View {
             if let url = page.url, let html = try? String(contentsOf: url, encoding: .utf8) {
                 PlainHTMLView(html: html, key: page.attachmentID, onHeight: { measured = $0 }).frame(height: CGFloat(height))
             } else {
-                Text("This page is no longer available.").font(.caption).foregroundStyle(Theme.textDim).padding(12)
+                Text("This page is no longer available.").uiFont(.caption).foregroundStyle(Theme.textDim).padding(12)
             }
         }
         .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
@@ -279,7 +282,7 @@ struct InboxHTMLCard: View {
                 .frame(height: tall ? natural : min(natural, Self.cap))
             if natural > Self.cap {
                 Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
-                    Text(tall ? "Show less" : "Show all").font(.system(size: 10)).foregroundStyle(Theme.textDim)
+                    Text(tall ? "Show less" : "Show all").uiFont(size: 10).foregroundStyle(Theme.textDim)
                         .frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(.plain)
@@ -317,7 +320,10 @@ struct PlainHTMLView: NSViewRepresentable {
 
     func updateNSView(_ web: WKWebView, context: Context) {
         context.coordinator.onHeight = onHeight
-        let effectiveKey = themed ? "\(key)|\(palette.id):\(palette.appearance.rawValue)" : key
+        // ⌘+ / ⌘−; part of the key so the page is measured again at the new size.
+        let zoom = CGFloat(context.environment.uiTextScale)
+        web.pageZoom = zoom
+        let effectiveKey = (themed ? "\(key)|\(palette.id):\(palette.appearance.rawValue)" : key) + "@\(zoom)"
         guard context.coordinator.loaded != effectiveKey else { return }
         context.coordinator.loaded = effectiveKey
         web.loadHTMLString(themed ? CanvasHTML.inboxDocument(for: html, palette: palette) : CanvasHTML.plainDocument(for: html), baseURL: nil)
@@ -331,7 +337,7 @@ struct PlainHTMLView: NSViewRepresentable {
             let js = "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)"
             webView.evaluateJavaScript(js) { [weak self] value, _ in
                 guard let h = (value as? NSNumber).map({ CGFloat($0.doubleValue) }), h > 0 else { return }
-                DispatchQueue.main.async { self?.onHeight(ceil(h)) }
+                DispatchQueue.main.async { self?.onHeight(ceil(h * webView.pageZoom)) }
             }
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

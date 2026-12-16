@@ -80,6 +80,15 @@ final class ToolRouter {
     var t3Conversation: (_ threadID: String, _ messages: Int) async throws -> (snapshot: T3ThreadSnapshot, messages: [T3Message]) = {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
+    /// The requests (questions, approvals, secrets) an agent's thread waits on; nil when T3's database can't be read.
+    var t3Requests: (_ threadID: String) async -> [T3PendingRequest]? = { id in
+        if ClawbanApp.isDemo { return DemoRequests.requests(threadID: id) }
+        return await Task.detached { T3WaitingRequests.requests(threadID: id) }.value
+    }
+    /// Answers a question an agent's thread waits on (`answers` keyed by question id), as the card's Answer form does.
+    var t3Answer: (_ threadID: String, _ requestID: String, _ answers: [String: Any]) async throws -> Void = {
+        try await T3RequestResponder.current.answer($0, $1, $2)
+    }
     var opener: (DeepLink) -> Bool
     /// Builds the board of tickets due today; nil in tests that don't need it.
     var dueToday: DueTodayAutomation?
@@ -132,6 +141,7 @@ final class ToolRouter {
         "clawban_start_agent",
         "clawban_send_to_agent",
         "clawban_read_agent",
+        "clawban_answer_agent",
         "clawban_detach_agent",
         "clawban_settle_thread",
         "clawban_set_board_icon",
@@ -150,6 +160,13 @@ final class ToolRouter {
         "clawban_inbox_resolve",
         "clawban_tell_minion",
         "clawban_watch_pr",
+        "clawban_start_mission",
+        "clawban_mission_ask",
+        "clawban_update_mission",
+        "clawban_submit_plan",
+        "clawban_review_plan",
+        "clawban_stage_proof",
+        "clawban_check_result",
         "clawban_notify_user",
         "clawban_open",
         "clawban_list_repos",
@@ -185,6 +202,8 @@ final class ToolRouter {
         "clawban_inbox",
         "clawban_inbox_resolve",
         "clawban_watch_pr",
+        "clawban_review_plan",
+        "clawban_check_result",
         "clawban_open",
         "clawban_list_linear_teams",
         "clawban_list_linear_projects",
@@ -358,6 +377,7 @@ final class ToolRouter {
             case "clawban_unlink_canvas": return try unlinkCanvas(arguments, context: context, caller: caller)
             case "clawban_send_to_agent": return try await sendToAgent(arguments, caller: caller)
             case "clawban_read_agent": return try await readAgent(arguments, caller: caller)
+            case "clawban_answer_agent": return try await answerAgent(arguments, context: context, caller: caller)
             case "clawban_detach_agent": return try detachAgent(arguments, caller: caller)
             case "clawban_settle_thread": return try await settleThread(arguments, caller: caller)
             case "clawban_canvas_publish": return try await canvasPublish(arguments, context: context, caller: caller)
@@ -372,6 +392,13 @@ final class ToolRouter {
             case "clawban_inbox_resolve": return try await inboxResolve(arguments, context: context, caller: caller)
             case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, caller: caller, toMinion: true)
             case "clawban_watch_pr": return try await watchPR(arguments, context: context, caller: caller)
+            case "clawban_start_mission": return try startMission(arguments, context: context, caller: caller)
+            case "clawban_mission_ask": return try missionAsk(arguments, context: context, caller: caller)
+            case "clawban_update_mission": return try updateMission(arguments, context: context, caller: caller)
+            case "clawban_submit_plan": return try await submitPlan(arguments, context: context, caller: caller)
+            case "clawban_review_plan": return try await reviewPlan(arguments, context: context, caller: caller)
+            case "clawban_stage_proof": return try stageProof(arguments, context: context, caller: caller)
+            case "clawban_check_result": return try await checkResult(arguments, context: context, caller: caller)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -384,7 +411,8 @@ final class ToolRouter {
 
     static var tools: [[String: Any]] {
         let boardArg = str("Board id (UUID), clawban://board/<id> link, or the board's name (case-insensitive).")
-        let cardArg = str("Card id (UUID), Linear identifier like ENG-12, or the card's exact title.")
+        let cardArg = str("Card id (UUID), Linear identifier like ENG-12, the card's exact title, or a GitHub PR URL "
+                          + "(https://github.com/owner/repo/pull/12, or owner/repo#12) or branch URL to find the card whose agent opened it.")
         let priority = enumStr(["urgent", "high", "medium", "low", "none"], "Priority.")
         let column = str("Column name, or a role: backlog, todo, inProgress, review, done.")
         let due = str("Due date as yyyy-mm-dd. An empty string clears it.")
@@ -571,8 +599,9 @@ final class ToolRouter {
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
                  + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
-                 + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (steer a card's "
-                 + "agent; never answer its questions to the user), clawban_settle_thread and clawban_detach_agent.",
+                 + "with clawban_read_agent (an agent's status, PRs, recent messages and questions to the user), "
+                 + "clawban_send_to_agent (steer a card's agent), clawban_answer_agent (pass on the user's answer to an "
+                 + "agent's question), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_show_board",
                  "Draw the board as a page the user can see in this thread from any device with T3 Code (their phone, another "
@@ -582,7 +611,11 @@ final class ToolRouter {
                  ["board": boardArg]),
             tool("clawban_set_mate",
                  "Set (or clear) the thread/pane that coordinates a board. Without thread_id on T3, the calling thread is used; "
-                 + "on Rex boards, spawns a Rex mate pane (optional cli and model). Interactive callers only.",
+                 + "on Rex boards, spawns a Rex mate pane (optional cli and model). Interactive callers only. "
+                 + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
+                 + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
+                 + "clawban_send_to_agent (never to answer an agent's question to the user: ask the user, then "
+                 + "clawban_answer_agent) and read more with clawban_read_agent.",
                  ["board": boardArg,
                   "thread_id": str("T3 thread id. Omit to use the calling thread."),
                   "cli": enumStr(["claude", "codex", "agy"], "For Rex boards: CLI provider override."),
@@ -701,6 +734,97 @@ final class ToolRouter {
                   "why": str("One line on what you promised, e.g. \"tell the user when it's ready to merge\"."),
                   "stop": ["type": "boolean", "description": "Stop watching this PR."],
                   "board": boardArg]),
+            tool("clawban_start_mission",
+                 "Mate only: propose a mission to the user, for a job big enough that you'd lose track of it (many "
+                 + "cards, many decisions). A mission is a goal on this board that you plan with the user first and build "
+                 + "after. Nothing starts: the user sees a card in the chat with Start planning and Not now, and you get a "
+                 + "[Clawban] message with what they chose. Don't propose one for a small job, or one the user said not now to.",
+                 ["goal": str("One sentence: what done looks like."),
+                  "title": str("A short name, a few words. Defaults to the first words of the goal."),
+                  "autonomy": ["type": "string", "enum": ["pause_each_stage", "run_to_end"],
+                               "description": "How much you do before stopping for the user. Default pause_each_stage."],
+                  "milestone": str("A Linear milestone or project this follows, by name."),
+                  "board": boardArg],
+                 required: ["goal"]),
+            tool("clawban_mission_ask",
+                 "Mate only: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is "
+                 + "wrong (stop that card first; the mission shows Plan again until they answer). It shows in the chat as a card with "
+                 + "your options as buttons and a box to reply in their own words; their answer comes back as a "
+                 + "[Clawban] message \"Decision D<n>\" and is saved with that number. Give background and a concrete "
+                 + "example in `context`, and 2-4 options. Ask one at a time; don't carry on with a guess.",
+                 ["question": str("The decision, as one question."),
+                  "context": str("Why it matters, with a real example."),
+                  "options": ["type": "array", "items": ["type": "string"], "description": "2-4 likely answers."],
+                  "blocks": str("The card or stage this holds up, if any."),
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg],
+                 required: ["question"]),
+            tool("clawban_update_mission",
+                 "Mate only: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
+                 + "hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on "
+                 + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
+                 + "attach cards the board already has to the mission (a card belongs to at most one mission). Without "
+                 + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, notes.",
+                 ["mission": str("The mission (id or name). Default: the live one."),
+                  "goal": str("A corrected goal."),
+                  "title": str("A corrected short name."),
+                  "notes": str("Your notes on where the mission stands, for resuming after a switch."),
+                  "agent_defaults": ["type": "array", "items": ["type": "string"]],
+                  "add_cards": ["type": "array", "items": ["type": "string"], "description": "Card ids, Linear identifiers or titles."],
+                  "remove_cards": ["type": "array", "items": ["type": "string"]],
+                  "board": boardArg]),
+            tool("clawban_submit_plan",
+                 "Mate only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
+                 + "PR, but only when the user approves: until then nothing is created. Clawban asks the board's minion to vet "
+                 + "the plan (without a minion, you vet it yourself with clawban_review_plan), and the user sees an approve card "
+                 + "with the stages and the verdict. Resubmitting replaces the stages and clears the old verdict. Write each "
+                 + "brief as a full card brief: " + CardBrief.missionSections,
+                 ["summary": str("The plan in a few sentences: the approach and the order, citing decisions (D1, D2...)."),
+                  "stages": ["type": "array", "description": "In build order, 1-\(Missions.maxStages). Each is one card and one PR.",
+                             "items": ["type": "object", "properties": ["title": str("Card title."), "brief": str("The card's notes.")],
+                                       "required": ["title", "brief"]]],
+                  "agent_defaults": ["type": "array", "items": ["type": "string"],
+                                     "description": "What you still assume (replaces the list). The user sees these before approving."],
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg],
+                 required: ["summary", "stages"]),
+            tool("clawban_stage_proof",
+                 "Mate only, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
+                 + "before its PR (the steps run, what was seen, and a screenshot path). Clawban records it on its own from a "
+                 + "PR description's `## Proof` section; call this for a stage whose PR has none. Clawban tells "
+                 + "you when a stage's PR is up and the user sees on the Build card whether proof is missing. Recording again "
+                 + "replaces the earlier proof, including one taken from the PR. Green tests alone are not proof.",
+                 ["stage": str("The stage: S1, S2, ... Or pass `card`."),
+                  "card": str("The stage's card (id, Linear identifier or title)."),
+                  "proof": str("What was shown working in the running app: numbered steps, what you saw, the screenshot path."),
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg],
+                 required: ["proof"]),
+            tool("clawban_review_plan",
+                 "The vet pass on a submitted mission plan, by the board's minion (or the mate when there's no minion). Call it "
+                 + "with only `mission` to read the whole plan: goal, decisions, assumptions, every stage's brief. Then call it "
+                 + "once with your verdict. The user sees it on the approve card and the mate hears it.",
+                 ["verdict": ["type": "string", "enum": ["pass", "needs_work", "blocked"],
+                              "description": "blocked: it would build the wrong thing or break something. needs_work: fixable gaps."],
+                  "summary": str("One line: the verdict's reason."),
+                  "findings": ["type": "array", "items": ["type": "string"],
+                               "description": "Each one sentence, naming the stage (S1, S2...)."],
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg]),
+            tool("clawban_check_result",
+                 "A mission's closing checks, by the board's minion (or the mate when there's no minion). Clawban asks for them "
+                 + "once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, "
+                 + "and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need "
+                 + "(stages, cards, PRs, proof, decisions). Then call it once per check with `check`, `result` (pass or fail), "
+                 + "a one-line `summary` and `findings`. The user sees each result on the Checks card; the mate hears a failure "
+                 + "and proposes fixes. The mission is done when both pass.",
+                 ["check": enumStr(["performance", "bugs"], "Which sweep: performance (regressions, measured where possible) or bugs (every PR's diff read together, tests run)."),
+                  "result": enumStr(["pass", "fail"], "fail only for something that should be fixed before the mission is called done."),
+                  "summary": str("One line: why it passed or failed, with numbers if you have them."),
+                  "findings": ["type": "array", "items": ["type": "string"],
+                               "description": "Each one sentence, naming the stage (S1, S2...) and the file or the number."],
+                  "mission": str("The mission (id or name). Default: the live one."),
+                  "board": boardArg]),
             tool("clawban_delete_board",
                  "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. "
                  + "Linear boards can't be deleted here (the user can remove them in the app). confirm_name must "
@@ -732,6 +856,8 @@ final class ToolRouter {
                   "title": str("A short title, shown on the canvas's tab."),
                   "description": CanvasGuide.descriptionArg,
                   "favorite": CanvasGuide.favoriteArg,
+                  "mission": str("Make this the mission's canvas (mission id or name): its high-level plan. The mission "
+                                 + "panel in the chat links to it."),
                   "html": str("The page: a complete HTML document or just the body's markup, with inline <style> and <script>."),
                   "data": ["type": "object",
                            "description": "Named Grafana queries the page can run with clawban.query(name, {range}). Each: "
@@ -789,9 +915,9 @@ final class ToolRouter {
                  "Unlink a canvas from a board. The canvas itself is left alone.",
                  ["board": boardArg, "canvas": str("Canvas link or id.")], required: ["canvas"]),
             tool("clawban_send_to_agent",
-                 "Send a message to the T3 agent working on a card: give feedback or ask for changes. Never answers the "
-                 + "agent's questions to the user: refused while the agent is waiting for the user's answer (the user "
-                 + "answers in T3 themselves). Errors if the card has no agent. Refused on hands-off cards.",
+                 "Send a message to the T3 agent working on a card: give feedback or ask for changes. Refused while the "
+                 + "agent waits on the user's answer to its question: ask the user, then pass their answer on with "
+                 + "clawban_answer_agent. Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread."),
                   "deliver": enumStr(["queue", "now"], "queue (default): the message waits for the agent's current turn "
@@ -802,11 +928,28 @@ final class ToolRouter {
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
-                 + "(role and text, each cut to about 2,000 characters). Refused on hands-off cards.",
+                 + "(role and text, each cut to about 2,000 characters). When it asked the user something, "
+                 + "`pending_questions` has each question's id, text and options (answer with clawban_answer_agent once "
+                 + "the user has), and `other_requests` lists approvals and secrets it waits on (the user answers those "
+                 + "with the card's Answer button in Clawban). Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "messages": ["type": "integer", "minimum": 1, "maximum": 50,
                                "description": "How many recent messages to return. Default 10, at most 50."]],
                  required: ["card"]),
+            tool("clawban_answer_agent",
+                 "Pass the user's answer to a question a card's agent asked them (`pending_questions` in "
+                 + "clawban_read_agent). Only ever the user's own answer: put the agent's questions and options to them "
+                 + "with your question tool first, then send exactly what they picked or typed. Never pick an answer "
+                 + "yourself. Approvals and secrets can't be answered here; the user answers those with the card's Answer "
+                 + "button in Clawban. Refused for the minion and on hands-off cards.",
+                 ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
+                  "answers": ["type": "object",
+                              "description": "Question id (from pending_questions) to the user's answer: an option's label "
+                                  + "or their own words, or a list of labels for a multi-select question. Every question "
+                                  + "of the request needs an answer.",
+                              "additionalProperties": ["anyOf": [["type": "string"],
+                                                                 ["type": "array", "items": ["type": "string"]]]]]],
+                 required: ["card", "answers"]),
             tool("clawban_detach_agent",
                  "Stop tracking a card's T3 agent in Clawban. The thread itself keeps going in T3 Code (Clawban can't "
                  + "stop threads); a new agent can then be started on the card. Refused on hands-off cards.",
@@ -874,18 +1017,28 @@ final class ToolRouter {
 
     func resolveCard(_ value: Any?, board: Board? = nil) throws -> Card {
         guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            throw ToolError("Missing `card`. Pass a card id, Linear identifier (ENG-12) or exact title.")
+            throw ToolError("Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL.")
         }
         let pool = store.data.cards.filter { !$0.pendingArchive && (board == nil || $0.boardID == board!.id) }
         if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url), let c = pool.first(where: { $0.id == id }) { return c }
         if let id = UUID(uuidString: raw), let c = pool.first(where: { $0.id == id }) { return c }
         if let c = pool.first(where: { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }) { return c }
+        if let ref = GitHubRef.parse(raw) {
+            let found = pool.filter { ref.matches($0) }
+            if found.count == 1 { return found[0] }
+            if found.count > 1 {
+                throw ToolError("Several cards have an agent on \(ref.description): "
+                                + "\(found.map { "\"\($0.title)\" (\($0.id.uuidString))" }.joined(separator: ", ")). Use the card id.")
+            }
+            // Not a GitHub thing any agent owns; a card could still be titled with it, so fall through.
+        }
         let titled = pool.filter { $0.title.caseInsensitiveCompare(raw) == .orderedSame }
         if titled.count == 1 { return titled[0] }
         if titled.count > 1 {
             throw ToolError("Several cards are titled \"\(raw)\". Use the card id: \(titled.map(\.id.uuidString).joined(separator: ", "))")
         }
-        throw ToolError("No card \"\(raw)\"\(board.map { " on board \"\($0.name)\"" } ?? ""). Use clawban_get_board to see card ids.")
+        let hint = GitHubRef.parse(raw) != nil ? " No card's agent has opened that PR or branch (only PRs Clawban has seen on an agent are searched)." : ""
+        throw ToolError("No card \"\(raw)\"\(board.map { " on board \"\($0.name)\"" } ?? ""). Use clawban_get_board to see card ids.\(hint)")
     }
 
     static func normalize(_ s: String) -> String {
@@ -973,6 +1126,15 @@ final class ToolRouter {
         return d
     }
 
+    /// A card's Linear issue as the mate reads it. `assignee` is who the issue is assigned to in Linear, and
+    /// `is_you` says whether that's the user; "unassigned" when Linear has no assignee.
+    static func linearInfo(_ l: CardLinear) -> [String: Any] {
+        var d: [String: Any] = ["identifier": l.identifier, "url": l.url]
+        if let a = l.assignee { d["assignee"] = ["name": a.name, "is_you": a.isYou] as [String: Any] }
+        else { d["assignee"] = "unassigned" }
+        return d
+    }
+
     static let parentNote = "This card is a parent: the work happens on its subtasks and its column follows them. "
         + "Don't start an agent on it (start them on the subtasks); the mate moves it as they progress."
 
@@ -982,11 +1144,11 @@ final class ToolRouter {
             "priority": c.priority == .none ? "none" : c.priority.label.lowercased(),
             "link": DeepLink.card(c.id).string,
         ]
-        if let l = c.linear { d["linear"] = ["identifier": l.identifier, "url": l.url] }
+        if let l = c.linear { d["linear"] = Self.linearInfo(l) }
         else if board.isLinear && c.isLocalOnly { d["local_only"] = true }
         else if board.isLinear { d["linear"] = "pending sync" }
         if c.linear == nil, let l = c.importedFrom {
-            d["imported_from"] = ["identifier": l.identifier, "url": l.url, "syncs": false] as [String: Any]
+            d["imported_from"] = Self.linearInfo(l).merging(["syncs": false]) { $1 }
         }
         if !c.labels.isEmpty { d["labels"] = c.labels }
         // Only when the card's PR labels differ from the board's.
@@ -2414,6 +2576,14 @@ final class ToolRouter {
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
             + "The user sees it in the mate panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+        if let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            if let m = Missions.find(raw, in: b.allMissions, live: nil) {
+                store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
+                text += ". It is the canvas of mission \"\(m.title)\""
+            } else {
+                warnings.append("No mission \"\(raw)\", so the canvas isn't linked to one.")
+            }
+        }
         if canvas.isFavorite { text += " (a favorite: one of the board's main canvases)" }
         if canvas.summary == nil {
             warnings.append("This canvas has no description. Publish it again with `description`: one line on what it is for.")
@@ -2555,10 +2725,10 @@ final class ToolRouter {
             waitingOnUser = waitingOnUser || snap.status == .waiting || snap.pendingRequestCount > 0
         }
         if waitingOnUser {
-            throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question. Don't answer "
-                            + "or steer it: the user answers in T3 themselves, and Clawban tells you what they said once they "
-                            + "have. Tell the user it is waiting for them (clawban_read_agent shows the question). "
-                            + DeepLink.card(card.id).markdown)
+            throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question, so it can't "
+                            + "take messages now. Read the question with clawban_read_agent, ask the user it with your "
+                            + "question tool (same questions and options), then pass on exactly what they answer with "
+                            + "clawban_answer_agent. Never answer it yourself. " + DeepLink.card(card.id).markdown)
         }
         var how = ""
         if (args["deliver"] as? String) == "now" {
@@ -2801,6 +2971,386 @@ final class ToolRouter {
                       + "thread when it changes in a way that matters, until it merges or closes.", data)
     }
 
+    // MARK: Missions
+
+    private func sendCoordinatorMessage(_ target: MateLink, _ message: String) async throws {
+        if target.effectiveRuntime == .rex {
+            if let custom = rexSendCoordinator {
+                try await custom(target, message)
+            } else if let rt = agents?.runtimes.runtime(for: .rex) as? RexRuntime {
+                try await rt.sendToCoordinator(target, message: message, automated: true)
+            } else {
+                throw ToolError("Rex runtime is not enabled.")
+            }
+        } else {
+            try await t3Send(target.threadID, message)
+        }
+    }
+
+    private func missionMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller, tool: String) throws -> Board {
+        let b = try callerBoard(args, context: context, caller: caller, tool: tool)
+        guard let mate = b.mate else { throw ToolError("\"\(b.name)\" has no mate; missions run through it.") }
+        if caller.role == .minion || caller.role == .card {
+            throw ToolError("\(tool) is for \"\(b.name)\"'s mate: the thread the user talks to.")
+        }
+        if let t3Caller = context.t3ThreadID, t3Caller != mate.threadID {
+            throw ToolError("\(tool) is for \"\(b.name)\"'s mate: the thread the user talks to.")
+        }
+        return b
+    }
+
+    static func missionInfo(_ m: Mission, stageStatuses: [StageStatus]? = nil, prs: [PullRequestRef?]? = nil) -> [String: Any] {
+        var d: [String: Any] = ["id": m.id.uuidString, "title": m.title, "goal": m.goal, "phase": m.phase.rawValue,
+                                "autonomy": m.autonomy.rawValue]
+        if let milestone = m.milestone { d["milestone"] = milestone }
+        if let notes = m.notes { d["notes"] = notes }
+        if let canvas = m.canvasID { d["canvas"] = canvas }
+        d["decisions"] = m.decisions.map { ["id": $0.tag, "question": $0.question, "answer": $0.answer] }
+        d["agent_defaults"] = m.agentDefaults
+        d["waiting_on_user"] = m.questions.map { $0.question }
+        if let plan = m.plan { d["plan"] = plan }
+        if !m.stages.isEmpty {
+            d["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
+                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title]
+                if let c = st.cardID { e["card"] = c.uuidString }
+                if let all = stageStatuses, i < all.count { e["status"] = all[i].rawValue }
+                if let all = prs, i < all.count, let pr = all[i] { e["pr"] = pr.number; e["pr_url"] = pr.url }
+                if m.phase == .build || m.phase == .checks {
+                    e["proof"] = st.proof ?? "missing"
+                    if st.proofFromPR { e["proof_source"] = "pr" }
+                }
+                return e
+            }
+        }
+        if m.isReplanning { d["replanning"] = true }
+        if m.phase == .checks || m.phase == .done || !m.checks.isEmpty {
+            d["checks"] = m.checks.map { c -> [String: Any] in
+                var e: [String: Any] = ["check": c.kind.tag, "name": c.kind.label, "state": c.state.rawValue,
+                                        "summary": c.summary, "findings": c.findings]
+                if let by = c.by { e["by"] = by }
+                return e
+            }
+        }
+        if let r = m.review { d["review"] = ["verdict": r.verdict.rawValue, "summary": r.summary, "findings": r.findings, "by": r.by] }
+        return d
+    }
+
+    private func pickMission(_ args: [String: Any], on b: Board) throws -> Mission {
+        let list = b.allMissions
+        if let m = Missions.find(args["mission"] as? String, in: list, live: b.liveMissionID) { return m }
+        let open = list.filter(\.isOpen)
+        let names = open.map { "\"\($0.title)\"" }.joined(separator: ", ")
+        throw ToolError(open.isEmpty ? "\"\(b.name)\" has no mission yet. Propose one with clawban_start_mission."
+                                     : "Which mission? Pass `mission` (id or name). Open: \(names).")
+    }
+
+    /// `clawban_start_mission`: the mate proposes; the user starts or declines from the chat.
+    private func startMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
+        let b = try missionMate(args, context: context, caller: caller, tool: "clawban_start_mission")
+        guard let goal = (args["goal"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !goal.isEmpty else {
+            throw ToolError("Missing `goal`: one sentence on what done looks like.")
+        }
+        let key = Missions.normalize(goal)
+        if let same = b.allMissions.first(where: { $0.isOpen && Missions.normalize($0.goal) == key }) {
+            return result("That mission already exists (\(same.phase.label)); the user answers it in the chat.", Self.missionInfo(same))
+        }
+        if b.allMissions.filter(\.isOpen).count >= Missions.openLimit {
+            throw ToolError("\"\(b.name)\" already has \(Missions.openLimit) open missions; finish or cancel one first.")
+        }
+        var m = Mission(title: "", goal: goal)
+        let t = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        m.title = t.isEmpty ? Missions.title(from: goal) : t
+        if let a = (args["autonomy"] as? String).flatMap(MissionAutonomy.init(rawValue:)) { m.autonomy = a }
+        if let ms = (args["milestone"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !ms.isEmpty { m.milestone = ms }
+        store.updateMissions(boardID: b.id) { $0.append(m) }
+        return result("Proposed mission \"\(m.title)\". The user sees a card in the chat with Start planning and Not now; "
+                      + "you'll get a [Clawban] message with their choice. Until then, don't plan it, create cards or start agents for it.",
+                      Self.missionInfo(m))
+    }
+
+    /// `clawban_mission_ask`: one decision for the user, as a card in the chat.
+    private func missionAsk(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
+        let b = try missionMate(args, context: context, caller: caller, tool: "clawban_mission_ask")
+        let m = try pickMission(args, on: b)
+        guard m.phase == .planning || m.phase == .build else {
+            throw ToolError(m.phase == .proposed ? "The user hasn't started planning \"\(m.title)\" yet; wait for their [Clawban] message."
+                                                 : "\"\(m.title)\" is in the \(m.phase.label) phase; decisions are asked while it's in Plan "
+                                                 + "(or in Build, when the build shows the plan is wrong).")
+        }
+        guard let question = (args["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
+            throw ToolError("Missing `question`.")
+        }
+        if m.questions.count >= Missions.pendingQuestionLimit {
+            throw ToolError("\(m.questions.count) decisions already wait on the user. Wait for their answers before asking more.")
+        }
+        if m.questions.contains(where: { Missions.normalize($0.question) == Missions.normalize(question) }) {
+            return result("The user already has that question to answer.", Self.missionInfo(m))
+        }
+        var q = MissionQuestion(question: question)
+        q.context = (args["context"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        q.options = ((args["options"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(Missions.maxOptions).map { $0 }
+        q.blocks = (args["blocks"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        store.updateMissions(boardID: b.id) { list in
+            if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].questions.append(q); list[i].updatedAt = .now }
+        }
+        return result("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D\(m.nextDecisionNumber)\" "
+                      + "message. Don't continue past it on a guess.", ["mission": m.title, "question": question])
+    }
+
+    /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
+    private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
+        let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
+        let m = try pickMission(args, on: b)
+        func strings(_ key: String) -> [String]? {
+            guard let raw = args[key] as? [Any] else { return nil }
+            return raw.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        func text(_ key: String) -> String? {
+            (args[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+        var attach: [UUID] = [], detach: [UUID] = []
+        for ref in strings("add_cards") ?? [] {
+            let c = try resolveCard(ref, board: b)
+            if let other = c.missionID, other != m.id, b.allMissions.contains(where: { $0.id == other && $0.isOpen }) {
+                throw ToolError("\"\(c.title)\" already belongs to another mission; a card is in at most one.")
+            }
+            attach.append(c.id)
+        }
+        for ref in strings("remove_cards") ?? [] {
+            let c = try resolveCard(ref, board: b)
+            if c.missionID == m.id { detach.append(c.id) }
+        }
+        let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
+            || !attach.isEmpty || !detach.isEmpty
+        guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
+        store.updateMissions(boardID: b.id) { list in
+            guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
+            if let g = text("goal"), !g.isEmpty { list[i].goal = g }
+            if let t = text("title"), !t.isEmpty { list[i].title = t }
+            if let n = text("notes") { list[i].notes = n.isEmpty ? nil : String(n.prefix(4000)) }
+            if let d = strings("agent_defaults") { list[i].agentDefaults = Array(d.prefix(30)) }
+            list[i].updatedAt = .now
+        }
+        for id in attach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = m.id; store.updateCard(c) } }
+        for id in detach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = nil; store.updateCard(c) } }
+        let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
+        return result("Updated mission \"\(now.title)\".", infoWithBuild(now, board: b))
+    }
+
+    /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.
+    private func submitPlan(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try missionMate(args, context: context, caller: caller, tool: "clawban_submit_plan")
+        let m = try pickMission(args, on: b)
+        switch m.phase {
+        case .planning, .approve: break
+        case .proposed: throw ToolError("The user hasn't started planning \"\(m.title)\" yet.")
+        default: throw ToolError("\"\(m.title)\" is past approval (\(m.phase.label)); its cards already exist.")
+        }
+        if !m.questions.isEmpty {
+            throw ToolError("\(m.questions.count) decision(s) still wait on the user. Submit the plan once they've answered.")
+        }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`.")
+        }
+        guard let specs = args["stages"] as? [[String: Any]], !specs.isEmpty else {
+            throw ToolError("`stages` must be a non-empty array of {title, brief}.")
+        }
+        guard specs.count <= Missions.maxStages else {
+            throw ToolError("At most \(Missions.maxStages) stages (got \(specs.count)). A bigger job is two missions.")
+        }
+        var stages: [MissionStage] = []
+        var thin: [String] = [], noProof: [String] = []
+        for (i, spec) in specs.enumerated() {
+            let title = (spec["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let brief = (spec["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !title.isEmpty else { throw ToolError("Stage \(Mission.stageTag(i)) has no title.") }
+            if CardBrief.isThin(brief) { thin.append(Mission.stageTag(i)) } else if !CardBrief.hasProof(brief) { noProof.append(Mission.stageTag(i)) }
+            stages.append(MissionStage(title: title, brief: brief))
+        }
+        if !thin.isEmpty {
+            throw ToolError("These briefs are too thin to hand to an agent: \(thin.joined(separator: ", ")). " + CardBrief.missionSections)
+        }
+        if !noProof.isEmpty {
+            throw ToolError("These briefs have no **Proof** section: \(noProof.joined(separator: ", ")). " + CardBrief.proof)
+        }
+        let defaults = (args["agent_defaults"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var submitted = m
+        store.updateMissions(boardID: b.id) { list in
+            guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
+            list[i].plan = String(summary.prefix(2000))
+            list[i].stages = stages
+            if let defaults { list[i].agentDefaults = Array(defaults.prefix(30)) }
+            list[i].phase = .approve
+            list[i].review = nil
+            list[i].reviewRequestedAt = nil
+            list[i].updatedAt = .now
+            submitted = list[i]
+        }
+        var summaryText = "Submitted the plan for \"\(submitted.title)\" (\(stages.count) stage\(stages.count == 1 ? "" : "s")). "
+            + "The user sees an approve card; no cards exist until they approve. "
+        if let minion = b.minion {
+            do {
+                try await sendCoordinatorMessage(minion, Missions.vetRequest(submitted))
+                store.updateMissions(boardID: b.id) { list in
+                    if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].reviewRequestedAt = .now }
+                }
+                summaryText += "The minion is vetting it; you'll get a [Clawban] message with its verdict."
+            } catch {
+                summaryText += "Couldn't reach the minion (\(error.localizedDescription)), so vet it yourself: reread it cold "
+                    + "and call clawban_review_plan."
+            }
+        } else {
+            summaryText += "This board has no minion, so vet it yourself: reread it cold as a reviewer and call clawban_review_plan."
+        }
+        return result(summaryText, Self.missionInfo(store.board(b.id)?.allMissions.first { $0.id == m.id } ?? submitted))
+    }
+
+    /// `clawban_stage_proof`: what was shown working in the running app for one stage.
+    private func stageProof(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
+        let b = try missionMate(args, context: context, caller: caller, tool: "clawban_stage_proof")
+        let m = try pickMission(args, on: b)
+        guard m.phase == .build else {
+            throw ToolError("\"\(m.title)\" is in the \(m.phase.label) phase; proof is recorded for a stage while it's in Build.")
+        }
+        guard let proof = (args["proof"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !proof.isEmpty else {
+            throw ToolError("Missing `proof`: the steps run in the running app, what was seen, and a screenshot path.")
+        }
+        var index: Int?
+        if let raw = (args["stage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            index = m.stages.indices.first { Mission.stageTag($0).lowercased() == raw.lowercased() }
+            guard index != nil else { throw ToolError("\"\(m.title)\" has no stage \"\(raw)\"; its stages are S1 to S\(m.stages.count).") }
+        } else if let ref = args["card"] as? String, !ref.isEmpty {
+            let c = try resolveCard(ref, board: b)
+            index = m.stages.firstIndex { $0.cardID == c.id }
+            guard index != nil else { throw ToolError("\"\(c.title)\" isn't a stage of \"\(m.title)\".") }
+        }
+        guard let i = index else { throw ToolError("Which stage? Pass `stage` (S1, S2, ...) or `card`.") }
+        store.updateMissions(boardID: b.id) { list in
+            guard let k = list.firstIndex(where: { $0.id == m.id }), i < list[k].stages.count else { return }
+            list[k].stages[i].proof = String(proof.prefix(4000))
+            list[k].stages[i].provedAt = .now
+            list[k].stages[i].proofSource = MissionStage.fromMate
+            list[k].updatedAt = .now
+        }
+        let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
+        return result("Recorded proof for \(Mission.stageTag(i)) \"\(now.stages[i].title)\". The user sees it on the Build card.",
+                      infoWithBuild(now, board: b))
+    }
+
+    /// `missionInfo` with each stage's status and PR, read from its card.
+    private func infoWithBuild(_ m: Mission, board: Board) -> [String: Any] {
+        let b = store.board(board.id) ?? board
+        let cards = store.cards(in: b.id)
+        return Self.missionInfo(m, stageStatuses: Missions.statuses(of: m, cards: cards, board: b),
+                                prs: m.stages.map { Missions.pullRequest(of: Missions.card(for: $0, in: cards)) })
+    }
+
+    /// `clawban_check_result`: the minion (or the mate) runs a closing check, reading with fresh eyes, then records its result.
+    private func checkResult(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_check_result")
+        let isMinion = caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID)
+        if caller.role == .card {
+            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
+        }
+        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID {
+            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
+        }
+        let m = try pickMission(args, on: b)
+        guard m.phase == .checks else {
+            throw ToolError("\"\(m.title)\" isn't in Checks (phase: \(m.phase.label)); the closing checks run once every stage is merged.")
+        }
+        let rawCheck = (args["check"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawResult = (args["result"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (rawCheck ?? "").isEmpty, (rawResult ?? "").isEmpty {
+            let cards = store.cards(in: b.id)
+            var data = infoWithBuild(m, board: b)
+            data["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
+                let card = Missions.card(for: st, in: cards)
+                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "proof": st.proof ?? "missing"]
+                if st.proofFromPR { e["proof_source"] = "pr" }
+                if let c = card { e["card"] = c.id.uuidString; e["card_title"] = c.title }
+                let prs = card?.agent?.pullRequests ?? []
+                e["prs"] = prs.map { ["number": $0.number, "url": $0.url, "state": $0.state ?? "unknown"] }
+                return e
+            }
+            data["sweeps"] = MissionCheckKind.allCases.map { ["check": $0.tag, "means": Missions.sweepMeaning($0)] }
+            return result("Mission \"\(m.title)\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call "
+                          + "clawban_check_result once per check with check, result (pass or fail), summary and findings.", data)
+        }
+        guard let kind = MissionCheckKind(rawValue: rawCheck ?? "") else { throw ToolError("`check` must be performance or bugs.") }
+        guard let outcome = rawResult, ["pass", "fail"].contains(outcome) else { throw ToolError("`result` must be pass or fail.") }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`: one line on why it passed or failed.")
+        }
+        let findings = ((args["findings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(12).map { String($0.prefix(400)) }
+        let entry = MissionCheck(kind: kind, state: outcome == "pass" ? .passed : .failed, summary: String(summary.prefix(400)),
+                                 findings: findings, by: isMinion ? "minion" : "mate", at: .now)
+        guard let recorded = store.recordCheck(m.id, boardID: b.id, entry) else {
+            throw ToolError("\"\(m.title)\" isn't in Checks any more.")
+        }
+        let now = recorded.mission
+        var text = "Recorded \(kind.label) \(outcome == "pass" ? "PASS" : "FAIL") on \"\(now.title)\". The user sees it on the Checks card"
+        if recorded.finished {
+            text += "; both checks passed, so the mission is done."
+            if isMinion, let mate = b.mate {
+                try? await sendCoordinatorMessage(mate, Missions.doneMessage(now))
+                text += " The mate was told."
+            } else {
+                text += " Tell the user in the chat that it's done, with what each check found."
+            }
+        } else if isMinion, let mate = b.mate {
+            try? await sendCoordinatorMessage(mate, Missions.checkResultMessage(now, entry))
+            text += " and the mate was told."
+        } else if outcome == "fail" {
+            text += ". Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge."
+        } else {
+            text += "."
+        }
+        return result(text, Self.missionInfo(now))
+    }
+
+    /// `clawban_review_plan`: the minion (or the mate) reads the plan, then records one verdict.
+    private func reviewPlan(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_review_plan")
+        let isMinion = caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID)
+        if caller.role == .card {
+            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
+        }
+        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID {
+            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
+        }
+        let m = try pickMission(args, on: b)
+        guard m.phase == .approve else {
+            throw ToolError("\"\(m.title)\" has no plan waiting for approval (phase: \(m.phase.label)).")
+        }
+        guard let raw = args["verdict"] as? String else {
+            var data = Self.missionInfo(m)
+            data["stages"] = m.stages.enumerated().map { i, st in
+                ["id": Mission.stageTag(i), "title": st.title, "brief": st.brief]
+            }
+            return result("The plan for \"\(m.title)\". Vet it, then call clawban_review_plan with a verdict.", data)
+        }
+        guard let verdict = MissionVerdict(rawValue: raw) else { throw ToolError("verdict must be pass, needs_work or blocked.") }
+        guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
+            throw ToolError("Missing `summary`: one line on the verdict's reason.")
+        }
+        let findings = ((args["findings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(12).map { String($0.prefix(400)) }
+        let review = MissionReview(verdict: verdict, summary: String(summary.prefix(400)), findings: findings,
+                                   by: isMinion ? "minion" : "mate")
+        store.updateMissions(boardID: b.id) { list in
+            if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].review = review; list[i].updatedAt = .now }
+        }
+        if isMinion, let mate = b.mate {
+            try? await sendCoordinatorMessage(mate, Missions.reviewMessage(m, review))
+        }
+        return result("Recorded \(verdict.label) on \"\(m.title)\". The user sees it on the approve card"
+                      + (isMinion ? " and the mate was told." : "."), ["mission": m.title, "verdict": verdict.rawValue])
+    }
+
     /// `clawban_tell_minion` (from the mate).
     private func tellCoordinator(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller, toMinion: Bool) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: toMinion ? "clawban_tell_minion" : "clawban_tell_mate")
@@ -2824,17 +3374,7 @@ final class ToolRouter {
             ? " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
             : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
         do {
-            if target.effectiveRuntime == .rex {
-                if let custom = rexSendCoordinator {
-                    try await custom(target, prefix + message + hint)
-                } else if let rt = agents?.runtimes.runtime(for: .rex) as? RexRuntime {
-                    try await rt.sendToCoordinator(target, message: prefix + message + hint, automated: true)
-                } else {
-                    throw ToolError("Rex runtime is not enabled.")
-                }
-            } else {
-                try await t3Send(target.threadID, prefix + message + hint)
-            }
+            try await sendCoordinatorMessage(target, prefix + message + hint)
         } catch let e as ToolError {
             throw e
         } catch {
@@ -2917,8 +3457,101 @@ final class ToolRouter {
         ]
         if let branch = snap.branch ?? agent.branch { data["branch"] = branch }
         if let link = snap.link ?? agent.link { data["t3_link"] = link }
+        let requests = await t3Requests(agent.threadID) ?? []
+        data.merge(Self.requestInfo(requests)) { _, new in new }
+        var asks = ""
+        if requests.contains(where: { if case .question = $0.form { return true }; return false }) {
+            asks = " It asked the user a question (pending_questions): ask them it with your question tool, then pass on "
+                + "their answer with clawban_answer_agent."
+        }
         return result("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : ""), "
-                      + "\(messages.count) message(s). \(DeepLink.card(card.id).markdown)", data)
+                      + "\(messages.count) message(s).\(asks) \(DeepLink.card(card.id).markdown)", data)
+    }
+
+    /// `pending_questions` (each question of every open question request) and `other_requests` (approvals, secrets,
+    /// links) for `clawban_read_agent`.
+    static func requestInfo(_ requests: [T3PendingRequest]) -> [String: Any] {
+        var d: [String: Any] = [:]
+        let questions = requests.flatMap { r -> [UserQuestions.Question] in
+            if case .question(let q) = r.form { return q.questions }
+            return []
+        }
+        if !questions.isEmpty {
+            d["pending_questions"] = questions.map { q -> [String: Any] in
+                ["id": q.id, "question": q.text, "multi_select": q.multiSelect,
+                 "options": q.options.map { o -> [String: Any] in
+                     o.detail.map { ["label": o.label, "description": $0] } ?? ["label": o.label]
+                 }]
+            }
+        }
+        let others = requests.filter { if case .question = $0.form { return false }; return true }
+        if !others.isEmpty {
+            d["other_requests"] = others.map { ["kind": $0.kind.rawValue, "title": $0.title] }
+        }
+        return d
+    }
+
+    private func answerAgent(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let (card, agent) = try agentCard(args, tool: "clawban_answer_agent", caller: caller)
+        if caller.role == .minion || (context.t3ThreadID != nil && store.board(card.boardID)?.minion?.threadID == context.t3ThreadID) {
+            throw ToolError("The minion doesn't answer agents' questions to the user: the mate asks the user and passes "
+                            + "their answer on.")
+        }
+        if agent.effectiveRuntime == .rex {
+            throw ToolError("Rex agents are answered directly in Rex, not through clawban_answer_agent.")
+        }
+        guard let given = args["answers"] as? [String: Any], !given.isEmpty else {
+            throw ToolError("Missing `answers`: question id (from clawban_read_agent's pending_questions) to the user's answer.")
+        }
+        guard let requests = await t3Requests(agent.threadID) else {
+            throw ToolError("Couldn't read the agent's questions from T3. Is T3 Code running?")
+        }
+        let link = DeepLink.card(card.id).markdown
+        let asked = requests.compactMap { r -> UserQuestions? in
+            if case .question(let q) = r.form { return q }
+            return nil
+        }
+        guard !asked.isEmpty else {
+            if let other = requests.first {
+                throw ToolError("The agent on \"\(card.title)\" waits on \(other.kind.headline.lowercased()) (\(other.title)), "
+                                + "not a question. Only the user can answer that, with the card's Answer button in Clawban. \(link)")
+            }
+            throw ToolError("The agent on \"\(card.title)\" isn't waiting on a question (it may have been answered already). \(link)")
+        }
+        let ids = Set(given.keys)
+        guard let request = asked.first(where: { ids.isSubset(of: Set($0.questions.map(\.id))) }) else {
+            let known = asked.flatMap { $0.questions.map(\.id) }.joined(separator: ", ")
+            throw ToolError("Unknown question id(s) \(ids.subtracting(asked.flatMap { $0.questions.map(\.id) }).sorted().joined(separator: ", ")). "
+                            + "The agent's questions: \(known). Use the ids from clawban_read_agent's pending_questions.")
+        }
+        var answers: [String: Any] = [:]
+        for q in request.questions {
+            let trim = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let values: [String]
+            if let s = given[q.id] as? String {
+                values = trim(s).isEmpty ? [] : [trim(s)]
+            } else if let list = given[q.id] as? [Any] {
+                values = list.compactMap { ($0 as? String).map(trim) }.filter { !$0.isEmpty }
+            } else {
+                values = []
+            }
+            guard !values.isEmpty else {
+                throw ToolError("No answer for \(q.id) (\"\(q.text)\"). Ask the user every question of the request, then "
+                                + "send all their answers together.")
+            }
+            answers[q.id] = q.multiSelect ? values : values.joined(separator: ", ")
+        }
+        do {
+            try await t3Answer(agent.threadID, request.requestID, answers)
+        } catch {
+            throw ToolError("Couldn't send the answer to T3: \(error.localizedDescription). Is T3 Code running?")
+        }
+        let summary = request.questions.map { q -> String in
+            let a = answers[q.id].map { ($0 as? [String])?.joined(separator: ", ") ?? "\($0)" } ?? ""
+            return "\(q.text) → \(a)"
+        }.joined(separator: "; ")
+        return result("Sent the user's answer to the agent on \"\(card.title)\": \(summary). It carries on from here. \(link)",
+                      ["card": card.id.uuidString, "request_id": request.requestID, "answers": answers])
     }
 
     private func detachAgent(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
@@ -3092,6 +3725,28 @@ enum CardBrief {
         + "naming exact files, paths, commands, services and accounts). **Done when** (a checklist of verifiable "
         + "acceptance criteria). **Verify** (the exact commands, tests or checks that prove it). **Out of scope** "
         + "(what not to touch). Name things exactly; don't write 'fix the config' when you mean a specific file."
+
+    /// A mission stage must say how its change gets shown working in the running app before its PR.
+    static let proof = "Add a **Proof** section: how to show the change working in the running app (the steps to run in the app, "
+        + "what you should see, and a screenshot saved to a path), not just that tests pass. " + proofInPR
+
+    /// Where a mission stage's agent writes its proof: Clawban reads the PR's Proof section and records it for the stage.
+    static let proofInPR = "Put the proof in the PR description under a `## Proof` heading (numbered steps, what you saw, "
+        + "screenshot or video links)."
+
+    /// `sections` for a mission stage: the same brief plus the Proof section.
+    static let missionSections = sections + " " + proof
+
+    /// A **Proof** section: a line that starts with the word Proof (bold, a heading or `Proof:`), with real content
+    /// before the next section.
+    static func hasProof(_ notes: String) -> Bool {
+        guard let head = notes.range(of: #"(?im)^[ \t>#*_-]*proof\b[*_:]*"#, options: .regularExpression) else { return false }
+        var rest = String(notes[head.upperBound...])
+        if let next = rest.range(of: #"(?im)^[ \t>#*_-]*(goal|context|steps|done when|verify|out of scope)\b"#, options: .regularExpression) {
+            rest = String(rest[..<next.lowerBound])
+        }
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "*_:#-"))).count >= 20
+    }
 
     static let guidance = "IMPORTANT: a card's notes are the entire prompt an agent gets when someone presses "
         + "Start Agent. That agent does not see this conversation, so write every card so a capable engineer "

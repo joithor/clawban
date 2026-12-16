@@ -125,7 +125,7 @@ struct BoardSettingsSheet: View {
                              : kind == .dueDay
                              ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
                              : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .uiFont(.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -225,7 +225,7 @@ struct BoardSettingsSheet: View {
                 NSApp.orderFrontCharacterPalette(nil)
             }
             if !emoji.isEmpty && BoardIcons.emoji(from: emoji) == nil {
-                Text("Not an emoji").font(.caption).foregroundStyle(.red)
+                Text("Not an emoji").uiFont(.caption).foregroundStyle(.red)
             }
         }
     }
@@ -245,7 +245,7 @@ struct BoardSettingsSheet: View {
             }
             .frame(maxWidth: 330)
             Text(imageError ?? "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate.")
-                .font(.caption).foregroundStyle(imageError == nil ? Color.secondary : Color.red)
+                .uiFont(.caption).foregroundStyle(imageError == nil ? Color.secondary : Color.red)
         }
     }
 
@@ -288,18 +288,18 @@ struct BoardSettingsSheet: View {
                     ? "A Rex pane or T3 thread becomes the mate when it creates the board or calls clawban_set_mate."
                     : "A T3 thread becomes the mate when it creates the board or calls clawban_set_mate.")
                  : "Tells the mate when a card's agent needs input, opens or merges a PR, finishes, or fails.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Instructions for this board's mate")
                 TextEditor(text: $mateInstructions)
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .frame(minHeight: 80)
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                 Text("Added to the global instructions in Settings. The mate re-reads them with every status check, "
                      + "so edits reach a running mate.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -335,9 +335,9 @@ struct BoardSettingsSheet: View {
             DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
             Toggle("Include overdue tickets", isOn: $dueOverdue)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Mate instructions (optional)").font(.caption).foregroundStyle(.secondary)
+                Text("Mate instructions (optional)").uiFont(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $dueInstructions)
-                    .font(.system(size: 12))
+                    .uiFont(size: 12)
                     .frame(minHeight: 70)
                     .scrollContentBackground(.hidden)
                     .padding(4)
@@ -347,9 +347,9 @@ struct BoardSettingsSheet: View {
                        + "the last Due Today (or Misc) board's."
                      : "With instructions and a T3 project below, a mate starts on the board. Leave the project off to inherit "
                        + "the last Due Today (or Misc) board's.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
-            if let dueError { Text(dueError).font(.caption).foregroundStyle(.red) }
+            if let dueError { Text(dueError).uiFont(.caption).foregroundStyle(.red) }
         }
     }
 
@@ -376,9 +376,9 @@ struct BoardSettingsSheet: View {
                 }
                 .disabled(teamID == nil)
                 if loadingLinear { ProgressView().controlSize(.small) }
-                if let linearError { Text(linearError).foregroundStyle(.red).font(.caption) }
+                if let linearError { Text(linearError).foregroundStyle(.red).uiFont(.caption) }
                 Text("The board shows this team's issues. Pick a project to only show that project's issues.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -394,7 +394,7 @@ struct BoardSettingsSheet: View {
                  : (showsRexUI
                     ? "Hand cards to a coding agent workspace above to start a mate."
                     : "Hand cards to a T3 Code project above to start a mate."))
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -435,7 +435,7 @@ struct BoardSettingsSheet: View {
             Text(showsRexUI
                  ? "Lets a card start a coding agent in T3 Code or Rex. Each agent works on its own branch of the repo you pick here."
                  : "Lets a card start a coding agent in T3 Code. Each agent works on its own branch of the repo you pick here.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
             if useT3 {
                 if showsRexUI {
                     Picker("Runtime", selection: runtimeSelectionBinding) {
@@ -464,7 +464,7 @@ struct BoardSettingsSheet: View {
             Text(activeRuntime == .rex && showsRexUI
                  ? "Once its agent stops. Skips dirty worktrees or panes with multiple tabs unless confirmed."
                  : "Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -495,16 +495,16 @@ struct BoardSettingsSheet: View {
                  ? "Agents work on a new branch in a new worktree off the base branch."
                  : "Agents work in the project folder itself, one after another, with no new branch or worktree. "
                     + "Folders that aren't git repos always work this way.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
             if useWorktrees { TextField("Base branch", text: $baseBranch) }
             if t3ProjectID != nil { cloveRows }
             Toggle("Move cards as agents progress", isOn: $autoMove)
             Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
             if autoMove {
                 Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
                 Text("For review, triage and research boards whose agents don't open PRs.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -552,7 +552,7 @@ struct BoardSettingsSheet: View {
                 .accessibilityLabel("Add local git repository")
         }
         if let rexRepoError {
-            Text(rexRepoError).font(.caption).foregroundStyle(.red)
+            Text(rexRepoError).uiFont(.caption).foregroundStyle(.red)
         }
         Toggle("Give each agent its own worktree", isOn: $useWorktrees)
             .accessibilityLabel("Give each agent its own worktree")
@@ -560,7 +560,7 @@ struct BoardSettingsSheet: View {
         Text(useWorktrees
              ? "Agents work on a new branch in a new worktree off the base branch."
              : "Agents work in the repository folder itself without creating a worktree.")
-            .font(.caption).foregroundStyle(.secondary)
+            .uiFont(.caption).foregroundStyle(.secondary)
         if useWorktrees {
             TextField("Base branch", text: $baseBranch)
             Toggle("Create worktrees with Clove", isOn: $rexUseClove)
@@ -569,27 +569,27 @@ struct BoardSettingsSheet: View {
             Text(selectedLocalRepo?.isCloveInitialized == true
                  ? "Uses `clove new` directly for fast copy-on-write clones; falls back to `git worktree` if Clove is unavailable."
                  : "Runs `clove new` when the repo is initialized with Clove, otherwise falls back to `git worktree`.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
             if rexUseClove {
                 Toggle("Run repo Clove setup/teardown hooks", isOn: $rexApproveCloveSteps)
                     .accessibilityLabel("Run repo Clove setup and teardown hooks")
                     .accessibilityValue(rexApproveCloveSteps ? "On" : "Off")
                 Text("Off by default (--no-setup/--no-teardown). Turn on only for repos whose clove.toml hooks you trust.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
             Toggle("Auto-remove clean worktrees when cards move to Done", isOn: $rexAutoRemoveCleanWorktree)
                 .accessibilityLabel("Auto-remove clean worktrees on Done")
                 .accessibilityValue(rexAutoRemoveCleanWorktree ? "On" : "Off")
             Text("Off by default. Always skips dirty worktrees or panes with multiple tabs unless confirmed.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
         Toggle("Move cards as agents progress", isOn: $autoMove)
         Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
-            .font(.caption).foregroundStyle(.secondary)
+            .uiFont(.caption).foregroundStyle(.secondary)
         if autoMove {
             Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
             Text("For review, triage and research boards whose agents don't open PRs.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -636,7 +636,7 @@ struct BoardSettingsSheet: View {
                     Text("Clove makes each agent's worktree as a copy-on-write clone with dependencies and build caches "
                          + "already warm. Install it first:")
                     HStack {
-                        Text(Clove.installCommand).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(Clove.installCommand).uiFont(.caption) { $0.monospaced() }.textSelection(.enabled)
                         Link("clove.fast", destination: Clove.docsURL)
                     }
                 }
@@ -646,8 +646,8 @@ struct BoardSettingsSheet: View {
                      + "commands in T3 Code (the project's settings, Worktree layout).")
             }
         }
-        .font(.caption).foregroundStyle(.secondary)
-        if let cloveError { Text(cloveError).font(.caption).foregroundStyle(.red) }
+        .uiFont(.caption).foregroundStyle(.secondary)
+        if let cloveError { Text(cloveError).uiFont(.caption).foregroundStyle(.red) }
     }
 
     private func loadClove() {
@@ -719,7 +719,7 @@ struct BoardSettingsSheet: View {
             Text(isNew && kind == .dueDay
                  ? "Left on Use Settings, the board takes over the models of the last Due Today (or Misc) board."
                  : "For threads this board starts from now on; running threads keep their model.")
-                .font(.caption).foregroundStyle(.secondary)
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -746,15 +746,15 @@ struct BoardSettingsSheet: View {
                 }
             }
             if gh == .missing || gh == .signedOut {
-                Text("PRs aren't labelled until gh is installed and signed in.").font(.caption).foregroundStyle(.secondary)
+                Text("PRs aren't labelled until gh is installed and signed in.").uiFont(.caption).foregroundStyle(.secondary)
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error { Text(error).uiFont(.caption).foregroundStyle(.red) }
             if !isNew {
                 HStack {
                     Button("Label existing PRs") { Task { await labelExisting() } }
                         .disabled(parsedPRLabels.isEmpty || labellingExisting || gh != .ready)
                     if labellingExisting { ProgressView().controlSize(.small) }
-                    if let labelReport { Text(labelReport).font(.caption).foregroundStyle(.secondary) }
+                    if let labelReport { Text(labelReport).uiFont(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
@@ -840,14 +840,14 @@ struct BoardSettingsSheet: View {
                 Text("Columns")
             } footer: {
                 Text("The role tells agents which column means In Progress, In Review and Done.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         } else if !columns.isEmpty {
             Section {
                 ForEach($columns) { $col in
                     Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
                         HStack {
-                            Circle().fill(Color(hex: col.colorHex) ?? .gray).frame(width: 8, height: 8)
+                            ColumnBlock(column: col)
                             Text(col.name)
                         }
                     }
@@ -857,7 +857,7 @@ struct BoardSettingsSheet: View {
                 Text("Columns (from Linear)")
             } footer: {
                 Text("Drag to reorder. The order is kept on this Mac only; Linear's workflow order doesn't change.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         }
     }

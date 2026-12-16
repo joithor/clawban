@@ -35,7 +35,8 @@ struct ComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        // Turned on only once the text is taller than the field (`recalcHeight`).
+        scroll.hasVerticalScroller = false
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
 
@@ -46,7 +47,9 @@ struct ComposerTextView: NSViewRepresentable {
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: fontSize)
+        let size = fontSize * context.environment.uiTextScale
+        context.coordinator.lastFontSize = size
+        tv.font = .systemFont(ofSize: size)
         let textNSColor = Theme.palette.textColor.nsColor
         let accentNSColor = Theme.palette.accentColor.nsColor
         tv.textColor = textNSColor
@@ -60,7 +63,7 @@ struct ComposerTextView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
-        tv.pillFont = .systemFont(ofSize: fontSize)
+        tv.pillFont = .systemFont(ofSize: size)
         tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
         tv.restyle()
         context.coordinator.lastThemeRevision = Theme.revision
@@ -81,12 +84,21 @@ struct ComposerTextView: NSViewRepresentable {
             tv.textColor = textNSColor
             tv.insertionPointColor = accentNSColor
         }
-        if !tv.hasMarkedText(), (tv.markdown != text || themeChanged) {
+        // ⌘+ / ⌘− changed the text size.
+        let size = fontSize * context.environment.uiTextScale
+        let sizeChanged = context.coordinator.lastFontSize != size
+        if sizeChanged {
+            context.coordinator.lastFontSize = size
+            tv.font = .systemFont(ofSize: size)
+            tv.pillFont = .systemFont(ofSize: size)
+        }
+        let restyled = themeChanged || sizeChanged
+        if !tv.hasMarkedText(), (tv.markdown != text || restyled) {
             let selection = tv.selectedRange()
             tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
             tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: textNSColor)
             tv.restyle()
-            if themeChanged, selection.location <= (tv.textStorage?.length ?? 0) {
+            if restyled, selection.location <= (tv.textStorage?.length ?? 0) {
                 tv.setSelectedRange(selection)
             }
             context.coordinator.recalcHeight(tv)
@@ -108,6 +120,7 @@ struct ComposerTextView: NSViewRepresentable {
         var lastFocusRequest = 0
         var lastCursorRequest: UUID?
         var lastThemeRevision = -1
+        var lastFontSize: CGFloat = 0
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -132,7 +145,7 @@ struct ComposerTextView: NSViewRepresentable {
         /// Text typed next to a pill must not inherit the attachment.
         private func resetTypingAttributes(_ tv: NSTextView) {
             guard let c = tv as? ComposerNSTextView else { return }
-            tv.typingAttributes = ComposerPills.baseAttributes(font: c.pillFont, color: tv.textColor ?? .white)
+            tv.typingAttributes = ComposerPills.baseAttributes(font: c.pillFont, color: Theme.palette.textColor.nsColor)
         }
 
         /// The draft is markdown, so the cursor goes out as a markdown offset too.
@@ -179,7 +192,13 @@ struct ComposerTextView: NSViewRepresentable {
         func recalcHeight(_ tv: NSTextView) {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
-            let h = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
+            // Whole points: a field a fraction shorter than its text showed a scroller, which narrowed the text,
+            // which rewrapped it, so the scroller came and went as you typed.
+            let h = ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2)
+            let overflows = h > parent.maximumHeight
+            if let scroll = tv.enclosingScrollView, scroll.hasVerticalScroller != overflows {
+                scroll.hasVerticalScroller = overflows
+            }
             let clamped = min(max(h, ComposerTextView.minHeight), parent.maximumHeight)
             if abs(clamped - parent.height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = clamped }
@@ -201,10 +220,48 @@ final class ComposerNSTextView: NSTextView {
     var pillFont: NSFont = .systemFont(ofSize: 12.5)
 
     /// Fonts and colours for bullets, `code` and fenced blocks; the text itself is untouched.
+    /// Base colour comes from the theme, never `textColor`: that reads the first character's colour, which is the
+    /// accent when the draft starts with a list marker, and everything then turned blue.
     func restyle() {
         guard !hasMarkedText(), let storage = textStorage else { return }
-        ComposerMarkdown.style(storage, font: pillFont, color: textColor ?? .white,
+        ComposerMarkdown.style(storage, font: pillFont, color: Theme.palette.textColor.nsColor,
                                accent: Theme.palette.accentColor.nsColor)
+        // A code block's box spans lines the edit didn't touch.
+        if !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty || hadCodeBlocks { needsDisplay = true }
+        hadCodeBlocks = !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty
+    }
+    private var hadCodeBlocks = false
+
+    /// The box behind a code block: darker than the field in dark themes, a light grey wash in light ones.
+    private var codeBlockFill: NSColor {
+        let text = (textColor ?? .white).usingColorSpace(.deviceRGB)
+        let darkTheme = (text?.brightnessComponent ?? 1) > 0.5
+        return darkTheme ? NSColor.black.withAlphaComponent(0.42) : NSColor.black.withAlphaComponent(0.06)
+    }
+
+    /// One rounded box per fenced block, drawn under the text.
+    override func draw(_ dirtyRect: NSRect) {
+        if let storage = textStorage, let lm = layoutManager, let tc = textContainer {
+            let origin = textContainerOrigin
+            let padding = tc.lineFragmentPadding
+            for chars in ComposerMarkdown.codeBlockRanges(in: storage) {
+                let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                var box = NSRect.null
+                lm.enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, _, _ in
+                    // The line's own height, without the spacing above the opening fence or below the closing one.
+                    box = box.union(NSRect(x: rect.minX, y: used.minY, width: rect.width, height: used.height))
+                }
+                guard !box.isNull else { continue }
+                box = box.offsetBy(dx: origin.x, dy: origin.y)
+                box.origin.x += padding
+                box.size.width -= padding * 2
+                box = box.insetBy(dx: 0, dy: -4)
+                guard box.intersects(dirtyRect) else { continue }
+                codeBlockFill.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+            }
+        }
+        super.draw(dirtyRect)
     }
 
     /// What the draft is: the text with each pill written back as its markdown link.
@@ -260,7 +317,7 @@ struct ComposerThumbnail: View {
             .onTapGesture(perform: onOpen)
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 14))
+                    .uiFont(size: 14)
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, Color.black.opacity(0.75))
             }

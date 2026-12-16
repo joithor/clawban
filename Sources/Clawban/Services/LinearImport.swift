@@ -56,7 +56,7 @@ enum LinearImport {
     /// must be in the board's team (and project, if it has one), and the card goes to the column of the issue's state.
     static func card(from issue: LinearIssueDetail, board: Board, columnID: UUID?, sortOrder: Double) throws -> Card {
         let link = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
-                              remoteUpdatedAt: LinearDates.parse(issue.updatedAt))
+                              remoteUpdatedAt: LinearDates.parse(issue.updatedAt), assignee: CardAssignee(issue.assignee))
         let requested = columnID.flatMap { id in board.columns.first { $0.id == id }?.id }
         let fallback = requested ?? board.column(for: .todo)?.id ?? board.columns.first(where: { !$0.hidden })?.id
             ?? board.columns.first?.id
@@ -133,7 +133,8 @@ enum LinearImport {
         }
         let remoteDate = LinearDates.parse(issue.updatedAt)
         var c = card
-        c.linear = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url, remoteUpdatedAt: remoteDate)
+        c.linear = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url, remoteUpdatedAt: remoteDate,
+                              assignee: CardAssignee(issue.assignee))
         c.localOnly = nil
         c.dirty = false
         if useTicketTitle {
@@ -166,7 +167,7 @@ enum LinearImport {
         }
         var c = card
         c.importedFrom = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
-                                    remoteUpdatedAt: LinearDates.parse(issue.updatedAt))
+                                    remoteUpdatedAt: LinearDates.parse(issue.updatedAt), assignee: CardAssignee(issue.assignee))
         if let parent = issue.parent?.identifier { c.parentIdentifier = parent; c.parentCardID = nil }
         if useTicketTitle {
             c.title = issue.title

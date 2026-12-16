@@ -43,15 +43,15 @@ struct BoardCanvasMenu: View {
     }
 }
 
-/// The board's canvases in the stats bar: one click opens each in the browser.
+/// The board's canvases in the next bar: one click opens each in the browser.
 struct BoardCanvasChips: View {
     var board: Board
     var body: some View {
         ForEach(board.linkedCanvases) { c in
             Button { NSWorkspace.shared.open(c.url) } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "rectangle.on.rectangle.fill").foregroundStyle(Theme.indigo)
-                    Text(c.title).foregroundStyle(Theme.text).lineLimit(1)
+                    Image(systemName: "rectangle.on.rectangle.fill").foregroundStyle(Theme.textFaint)
+                    Text(c.title).foregroundStyle(Theme.textDim).lineLimit(1)
                 }
             }
             .buttonStyle(.plain)
@@ -85,21 +85,21 @@ struct LinkCanvasSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
             if !text.trimmingCharacters(in: .whitespaces).isEmpty && parsed == nil {
-                Text("That isn't a Studio canvas link or id.").font(.system(size: 11)).foregroundStyle(Theme.red)
+                Text("That isn't a Studio canvas link or id.").uiFont(size: 11).foregroundStyle(Theme.red)
             }
             if let board, !board.linkedCanvases.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Linked").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                    Text("Linked").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
                     ForEach(board.linkedCanvases) { c in
                         HStack {
                             Text(c.title).foregroundStyle(Theme.text)
-                            Text(c.id).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.textFaint)
+                            Text(c.id).uiFont(size: 11, design: .monospaced).foregroundStyle(Theme.textFaint)
                             Spacer()
                             Button { store.unlinkCanvas(id: c.id, from: boardID) } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.plain).foregroundStyle(Theme.textDim)
                                 .help("Unlink")
                         }
-                        .font(.system(size: 12))
+                        .uiFont(size: 12)
                     }
                 }
             }

@@ -30,13 +30,13 @@ struct ThreadSwitchSheet: View {
             list
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack {
                 Text("The card follows the picked thread. Its current one stays in T3 and can be switched back to.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -64,12 +64,12 @@ struct ThreadSwitchSheet: View {
                 if listing == nil {
                     HStack(spacing: 6) {
                         Spinner(color: Theme.indigo, size: 10)
-                        Text("Loading T3 sessions…").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        Text("Loading T3 sessions…").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                     }
                     .padding(.vertical, 6)
                 } else if rows.isEmpty {
                     Text("No other T3 threads for this card.")
-                        .font(.system(size: 11.5)).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
                 }
                 ForEach(rows) { t in rowView(t, highlighted: t.id == current?.id) }
             }
@@ -81,14 +81,14 @@ struct ThreadSwitchSheet: View {
         let agent = T3Import.agent(for: t)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(ThreadTitle.stripped(t.title)).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(ThreadTitle.stripped(t.title)).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
                 HStack(spacing: 6) {
                     Text(T3Import.key(t.id).prefix(8)).monospaced()
                     if let started = t.createdAt { Text("started " + started.formatted(.relative(presentation: .named))) }
                     if let updated = t.updatedAt { Text("· updated " + updated.formatted(.relative(presentation: .named))) }
                     if !t.pullRequests.isEmpty { Text("· " + t.pullRequests.map { "#\($0.number)" }.joined(separator: " ")) }
                 }
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
             }
             Spacer(minLength: 4)
             if agent.isSettled { Chip(text: "Settled") }

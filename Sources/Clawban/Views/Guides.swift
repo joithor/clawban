@@ -9,10 +9,10 @@ struct SheetHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 15, weight: .semibold))
+                .uiFont(size: 15, weight: .semibold)
                 .foregroundStyle(Theme.text)
             Text(subtitle)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
                 .foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
         }

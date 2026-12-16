@@ -45,14 +45,16 @@ final class RexNotificationsAndRedactionTests: XCTestCase {
         let t3WaitingNoReq = CardAgent(threadID: "t3-1", status: .waiting, pendingRequestCount: 0, waitingRequest: nil)
         XCTAssertTrue(MateNotifications.userNotifications(for: [.needsInput(lastMessage: nil)], agent: t3WaitingNoReq).isEmpty)
 
-        // Mate line branches to "answer in Rex" for Rex cards and stays "answer in T3" for T3 cards.
+        // Mate line branches to "answer in Rex" for Rex cards and keeps the T3 `clawban_answer_agent` path for T3 cards.
         var rexCard = Card(boardID: board.id, columnID: board.columns[0].id, title: "Fix auth")
         rexCard.agent = rexWaiting
         XCTAssertTrue(MateNotifications.line(for: rexCard, .needsInput(lastMessage: nil)).contains("answer in Rex"))
 
         var t3Card = Card(boardID: board.id, columnID: board.columns[0].id, title: "Fix auth")
         t3Card.agent = t3WaitingNoReq
-        XCTAssertTrue(MateNotifications.line(for: t3Card, .needsInput(lastMessage: nil)).contains("answer in T3"))
+        let t3Line = MateNotifications.line(for: t3Card, .needsInput(lastMessage: nil))
+        XCTAssertTrue(t3Line.contains("clawban_answer_agent"))
+        XCTAssertFalse(t3Line.contains("answer in Rex"))
 
         // Notification content carries rexSession & rexBlock in userInfo.
         let content = AgentMonitor.notificationContent(

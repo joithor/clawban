@@ -20,7 +20,7 @@ struct T3Logo: View {
         if let icon = Self.icon {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
-            Image(systemName: "arrow.up.forward.app").font(.system(size: size - 2))
+            Image(systemName: "arrow.up.forward.app").uiFont(size: size - 2)
         }
     }
 }

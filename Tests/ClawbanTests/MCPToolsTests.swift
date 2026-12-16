@@ -23,6 +23,7 @@ final class MCPToolsTests: XCTestCase {
         router.t3Threads = { _ in T3ThreadListing() }
         router.detectBranch = { _ in "main" }
         router.opener = { _ in true }
+        router.t3Requests = { _ in [] }
         return (router, store)
     }
 
@@ -141,6 +142,39 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertFalse(moved.isError, moved.text)
         XCTAssertEqual(store.card(b.id)?.columnID, board.column(for: .review)?.id)
         XCTAssertEqual(store.card(b.id)?.priority, .urgent)
+    }
+
+    func testCardLookupByGitHubURL() async throws {
+        let (r, store) = router()
+        let board = store.addBoard(Board(name: "GH", columns: Board.projectColumns()))
+        let todo = try XCTUnwrap(board.column(for: .todo))
+        var a = try XCTUnwrap(store.addCard(title: "Fix login bug", boardID: board.id, columnID: todo.id))
+        a.agent = CardAgent(threadID: "t-a", branch: "sid/fix-login", pullRequests: [
+            PullRequestRef(number: 12, url: "https://github.com/acme/web/pull/12", state: "open", repository: "acme/web")])
+        store.updateCard(a)
+        var b = try XCTUnwrap(store.addCard(title: "Ship onboarding", boardID: board.id, columnID: todo.id))
+        b.agent = CardAgent(threadID: "t-b", pullRequests: [
+            PullRequestRef(number: 12, url: "https://github.com/acme/api/pull/12", state: "open")])
+        store.updateCard(b)
+
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/pull/12").id, a.id)
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/pull/12/files#diff-1").id, a.id)
+        XCTAssertEqual(try r.resolveCard("github.com/ACME/API/pull/12").id, b.id, "Repo from the PR URL, any case, no scheme")
+        XCTAssertEqual(try r.resolveCard("acme/web#12").id, a.id)
+        XCTAssertEqual(try r.resolveCard("api#12").id, b.id)
+        XCTAssertEqual(try r.resolveCard("https://github.com/acme/web/tree/sid/fix-login").id, a.id)
+        XCTAssertThrowsError(try r.resolveCard("#12"), "A bare number is too loose")
+        XCTAssertThrowsError(try r.resolveCard("https://github.com/acme/web/pull/99"))
+        XCTAssertThrowsError(try r.resolveCard("https://github.com/acme/other/pull/12"))
+    }
+
+    func testGitHubRefParsing() {
+        XCTAssertEqual(GitHubRef.parse("https://github.com/o/r/pull/7"), .pullRequest(repo: "o/r", number: 7))
+        XCTAssertEqual(GitHubRef.parse("o/r#7"), .pullRequest(repo: "o/r", number: 7))
+        XCTAssertEqual(GitHubRef.parse("https://github.com/o/r/tree/a/b"), .branch(repo: "o/r", name: "a/b"))
+        XCTAssertNil(GitHubRef.parse("https://example.com/o/r/pull/7"))
+        XCTAssertNil(GitHubRef.parse("Fix login bug"))
+        XCTAssertNil(GitHubRef.parse("ENG-42"))
     }
 
     func testDeleteBoardNeedsExactNameAndPersonalBoard() async throws {
@@ -317,6 +351,77 @@ final class MCPToolsTests: XCTestCase {
         }
     }
 
+    private static func questionRequest(thread: String) -> T3PendingRequest? {
+        T3PendingRequest(turnItemType: "user_input_request", turnItemID: "item-1", threadID: thread, payload: [
+            "requestId": "req-1",
+            "questions": [["id": "apply", "header": "Apply", "question": "Apply infra/planetscale now?", "multiSelect": false,
+                           "options": [["label": "Apply", "description": "Run terraform apply"], ["label": "Wait"]]],
+                          ["id": "envs", "question": "Which branches get the SQL?", "multiSelect": true,
+                           "options": [["label": "dev-a"], ["label": "dev-b"]]]],
+        ])
+    }
+
+    func testMateAsksTheUserAnAgentsQuestionAndPassesTheirAnswerOn() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store, "Agents")
+        let card = try XCTUnwrap(store.addCard(title: "Debezium S1", boardID: b.id, columnID: b.columns[0].id))
+        store.setAgent(CardAgent(threadID: "t-1", status: .waiting), for: card.id)
+        var requests = [try XCTUnwrap(Self.questionRequest(thread: "t-1"))]
+        r.t3Requests = { _ in requests }
+        r.t3Conversation = { id, _ in (T3ThreadSnapshot(threadID: id, status: .waiting, pendingRequestCount: 1, pullRequests: []), []) }
+        var answered: [(String, String, [String: Any])] = []
+        r.t3Answer = { answered.append(($0, $1, $2)) }
+
+        // read_agent shows the questions, with ids and options, so the mate can ask them word for word.
+        let read = await call(r, "clawban_read_agent", ["card": "debezium s1"])
+        XCTAssertFalse(read.isError, read.text)
+        XCTAssertTrue(read.text.contains("clawban_answer_agent"), read.text)
+        let qs = try XCTUnwrap((read.data as? [String: Any])?["pending_questions"] as? [[String: Any]])
+        XCTAssertEqual(qs.map { $0["id"] as? String }, ["apply", "envs"])
+        XCTAssertEqual(qs[0]["question"] as? String, "Apply infra/planetscale now?")
+        let options = try XCTUnwrap(qs[0]["options"] as? [[String: String]])
+        XCTAssertEqual(options, [["label": "Apply", "description": "Run terraform apply"], ["label": "Wait"]])
+        XCTAssertEqual(qs[1]["multi_select"] as? Bool, true)
+
+        // Every question needs an answer, and the ids must be the agent's.
+        let partial = await call(r, "clawban_answer_agent", ["card": "debezium s1", "answers": ["apply": "Wait"]])
+        XCTAssertTrue(partial.isError)
+        XCTAssertTrue(partial.text.contains("No answer for envs"), partial.text)
+        let unknown = await call(r, "clawban_answer_agent", ["card": "debezium s1", "answers": ["q9": "Wait"]])
+        XCTAssertTrue(unknown.isError)
+        XCTAssertTrue(unknown.text.contains("Unknown question id(s) q9"), unknown.text)
+        XCTAssertTrue(answered.isEmpty)
+
+        // The minion never answers.
+        store.setMinion(MateLink(threadID: "minion-1"), for: b.id)
+        let byMinion = await call(r, "clawban_answer_agent", ["card": "debezium s1", "answers": ["apply": "Wait", "envs": ["dev-b"]]],
+                                  thread: "minion-1")
+        XCTAssertTrue(byMinion.isError)
+        XCTAssertTrue(answered.isEmpty)
+
+        // The user's answer goes to T3 as the card's Answer form sends it: a string, or a list for multi-select.
+        let ok = await call(r, "clawban_answer_agent", ["card": "debezium s1",
+                                                        "answers": ["apply": " Wait until Monday ", "envs": "dev-b"]],
+                            thread: "mate-1")
+        XCTAssertFalse(ok.isError, ok.text)
+        XCTAssertEqual(answered.count, 1)
+        XCTAssertEqual(answered[0].0, "t-1")
+        XCTAssertEqual(answered[0].1, "req-1")
+        XCTAssertEqual(answered[0].2["apply"] as? String, "Wait until Monday")
+        XCTAssertEqual(answered[0].2["envs"] as? [String], ["dev-b"])
+
+        // Approvals and secrets stay with the user's Answer button.
+        requests = [try XCTUnwrap(T3PendingRequest(turnItemType: "secret_request", turnItemID: "s-1", threadID: "t-1",
+                                                   payload: ["label": "DEBEZIUM_PASSWORD", "secretStatus": "pending"]))]
+        let secret = await call(r, "clawban_answer_agent", ["card": "debezium s1", "answers": ["apply": "x"]])
+        XCTAssertTrue(secret.isError)
+        XCTAssertTrue(secret.text.contains("Answer button"), secret.text)
+        let readSecret = await call(r, "clawban_read_agent", ["card": "debezium s1"])
+        let other = try XCTUnwrap((readSecret.data as? [String: Any])?["other_requests"] as? [[String: String]])
+        XCTAssertEqual(other.first?["kind"], "secret")
+        XCTAssertEqual(answered.count, 1)
+    }
+
     func testReadSendAndDetachAgent() async throws {
         let (r, store) = router()
         let b = makeBoard(store, "Agents")
@@ -466,8 +571,9 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("Card: clawban://card/\(id.uuidString)."), line)
         let one = MateNotifications.message(lines: [line])
         XCTAssertTrue(one.hasSuffix(MateNotifications.replyHint))
-        XCTAssertTrue(MateNotifications.replyHint.contains("never to answer an agent's question"))
-        XCTAssertTrue(line.contains("This is the user's to answer in T3: do not answer it"), line)
+        XCTAssertTrue(MateNotifications.replyHint.contains("clawban_answer_agent: never answer it yourself"))
+        XCTAssertTrue(line.contains("ask them it here with your question tool"), line)
+        XCTAssertTrue(line.contains("never answer it yourself, and don't send them to T3"), line)
         let answered = MateNotifications.line(for: card, .answered("Use Postgres"))
         XCTAssertTrue(answered.contains("the user answered the agent's question — \"Use Postgres\""), answered)
         XCTAssertEqual(MateNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)

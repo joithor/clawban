@@ -17,15 +17,15 @@ struct UpdatesSettingsSection: View {
                         Button("Restart to Update") { updates.installWaitingUpdate() }
                     }
                     Text("It installs by itself after 10 minutes without keyboard or mouse input, or when you quit.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .uiFont(.caption).foregroundStyle(.secondary)
                 }
                 if !updates.canCheck {
                     Text("An update check is in progress. If it gets stuck, Clawban resets it after 15 minutes.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .uiFont(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 Text("This is a local build, so it doesn't update itself. Releases published from GitHub do.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .uiFont(.caption).foregroundStyle(.secondary)
             }
         } header: {
             Text("Updates")

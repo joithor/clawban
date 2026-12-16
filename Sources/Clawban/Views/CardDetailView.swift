@@ -60,7 +60,7 @@ struct CardDetailView: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             TextField("", text: binding(card, \.title), prompt: Text("Title"), axis: .vertical)
                 .labelsHidden()
-                .font(.system(size: 14, weight: .semibold))
+                .uiFont(size: 14, weight: .semibold)
                 .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
                 .lineLimit(1...3)
@@ -69,7 +69,7 @@ struct CardDetailView: View {
                 cardMenuItems(card, board)
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 12, weight: .bold))
+                    .uiFont(size: 12, weight: .bold)
                     .foregroundStyle(Theme.textDim)
                     .frame(width: 24, height: 22)
                     .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
@@ -239,15 +239,15 @@ struct CardDetailView: View {
         }
         if yourTurn {
             Text("Finished without a PR — your turn.")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
         }
         if a.status == .failed || (isRex && a.status == .missing) {
             VStack(alignment: .leading, spacing: 6) {
                 Label(a.status == .missing ? "Rex pane no longer exists."
-                      : (a.failure ?? T3Failures.genericMessage),
+                      : (a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage),
                       systemImage: "xmark.octagon.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.red)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.red)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -276,7 +276,7 @@ struct CardDetailView: View {
         if let msg = a.lastMessage, !msg.isEmpty {
             Button { replyExpanded.toggle() } label: {
                 Text(String(msg.prefix(600)))
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    .uiFont(size: 12).foregroundStyle(Theme.textDim)
                     .lineLimit(replyExpanded ? 12 : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -288,7 +288,7 @@ struct CardDetailView: View {
         }
         if let settleError {
             VStack(alignment: .leading, spacing: 6) {
-                Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
+                Text(settleError).uiFont(size: 11.5).foregroundStyle(Theme.red).textSelection(.enabled)
                 if isRex {
                     let isMultiPane = (a.rex?.paneCount ?? 1) > 1
                     FlowLayout(spacing: 6) {
@@ -472,7 +472,7 @@ struct CardDetailView: View {
     private func t3StartBlock(_ card: Card, _ board: Board) -> some View {
         let t3 = AppStore.effectiveT3(card, board)
         if t3 == nil && !T3Client.isInstalled {
-            Text("T3 Code isn't installed (~/.t3/bin/t3).").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+            Text("T3 Code isn't installed (~/.t3/bin/t3).").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
         } else {
             let ticket = card.linearIssue
             let fromTicket = ticket != nil && useTicketPrompt
@@ -483,7 +483,7 @@ struct CardDetailView: View {
                 HStack(spacing: 6) {
                     Spinner(color: Theme.indigo)
                     Text(fetchingTicket ? "Fetching \(ticket?.identifier ?? "the ticket")…" : "Starting thread…")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                        .uiFont(size: 12).foregroundStyle(Theme.textDim)
                 }
             } else {
                 HStack(spacing: 8) {
@@ -514,15 +514,15 @@ struct CardDetailView: View {
                     .panelField()
                 Toggle("New worktree off \(t3?.baseBranch ?? "main")",
                        isOn: Binding(get: { useWorktree ?? t3?.usesWorktrees ?? true }, set: { useWorktree = $0 }))
-                    .toggleStyle(.checkbox).font(.system(size: 12))
+                    .toggleStyle(.checkbox).uiFont(size: 12)
                 if ticket != nil {
                     Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)
-                        .toggleStyle(.checkbox).font(.system(size: 12)).disabled(fetchingTicket)
+                        .toggleStyle(.checkbox).uiFont(size: 12).disabled(fetchingTicket)
                 }
             }
             if let ticketError {
                 Label(ticketError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
@@ -567,6 +567,7 @@ struct CardDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .help(card.linear == nil ? "Open the ticket. Not synced: edits here stay on this board." : "Open the ticket")
+                AssigneeChip(assignee: l.assignee)
             }
         }
     }
@@ -694,12 +695,12 @@ struct CardDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(Theme.snappy) { showingNotes.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
                         .rotationEffect(.degrees(showingNotes ? 90 : 0))
-                    Text("Notes").font(.system(size: 11, weight: .medium))
+                    Text("Notes").uiFont(size: 11, weight: .medium)
                     if !showingNotes {
                         Text(card.notes.isEmpty ? "none" : card.notes.replacingOccurrences(of: "\n", with: " "))
-                            .font(.system(size: 11)).lineLimit(1).foregroundStyle(Theme.textFaint)
+                            .uiFont(size: 11).lineLimit(1).foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 0)
                 }
@@ -740,7 +741,7 @@ struct NotesField: View {
             let long = !expanded && isLong
             VStack(alignment: .leading, spacing: 6) {
                 Text(text.isEmpty ? "Add notes…" : (long ? String(text.prefix(Self.previewChars)) : text))
-                    .font(.body)
+                    .uiFont(.body)
                     .foregroundStyle(text.isEmpty ? Theme.textFaint : Theme.text)
                     .lineLimit(long ? Self.previewLines : nil)
                     .padding(.horizontal, 5)
@@ -753,7 +754,7 @@ struct NotesField: View {
                 if long {
                     Button("Show all") { expanded = true }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .uiFont(size: 11.5, weight: .medium)
                         .foregroundStyle(Theme.blue)
                         .padding(.leading, 5)
                 }
@@ -772,13 +773,13 @@ struct GrowingTextEditor: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Text(text.isEmpty ? " " : text + "\n")
-                .font(.body)
+                .uiFont(.body)
                 .padding(.horizontal, 5)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hidden()
             TextEditor(text: $text)
-                .font(.body)
+                .uiFont(.body)
                 .focused(focused)
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)

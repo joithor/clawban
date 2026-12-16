@@ -20,7 +20,7 @@ struct ParentChip: View {
         let label = "↳ " + (parent.identifier ?? String((parent.title ?? "parent").prefix(22)))
         if let id = parent.cardID {
             Button { store.selectedCardID = id } label: {
-                Chip(text: label, tint: Theme.cyan, mono: parent.identifier != nil)
+                Chip(text: label, mono: parent.identifier != nil)
             }
             .buttonStyle(.plain)
             .help("Subtask of \(parent.title ?? parent.label). Click to select it.")
@@ -37,12 +37,12 @@ struct SubtaskProgressChip: View {
     /// Subtasks on the board, canceled ones included.
     var count: Int
 
-    private var tint: Color { rollup.isComplete ? Theme.green : Theme.cyan }
+    private var tint: Color { Theme.textDim }
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").font(.system(size: 9, weight: .semibold))
-            Text(rollup.summary).font(.system(size: 11, weight: .medium))
+            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").uiFont(size: 9, weight: .semibold)
+            Text(rollup.summary).uiFont(size: 11, weight: .medium)
             ProgressBar(done: rollup.done, started: rollup.inProgress, total: rollup.total, tint: tint)
                 .frame(width: 26, height: 3)
         }

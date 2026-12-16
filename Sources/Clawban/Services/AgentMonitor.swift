@@ -44,6 +44,8 @@ final class AgentMonitor {
     @ObservationIgnored private var seenUserMessage: [String: String] = [:]
     /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
     @ObservationIgnored private var answeredAt: [String: Date] = [:]
+    /// Mission build notes being sent right now, so a slow send isn't repeated by the next poll.
+    @ObservationIgnored private var missionNotesSending: Set<String> = []
     /// The latest message the user typed into each thread themselves; replaced in tests.
     @ObservationIgnored var userMessages: @Sendable (_ threadIDs: [String]) -> [String: T3UserMessages.Message] = {
         T3UserMessages.latest(threadIDs: $0)
@@ -309,6 +311,39 @@ final class AgentMonitor {
         return "clawban/\(slug)-\(card.id.uuidString.prefix(4).lowercased())"
     }
 
+    /// The branch to try on the nth attempt: `branch` itself, then `branch-2`, `branch-3`…
+    nonisolated static func branchName(_ branch: String, attempt: Int) -> String {
+        guard attempt > 1 else { return branch }
+        // The title is cut at 40 characters, which can leave a trailing dash.
+        return branch.trimmingCharacters(in: CharacterSet(charactersIn: "-")) + "-\(attempt)"
+    }
+
+    /// T3 refused to start a thread because this branch is taken, e.g.
+    /// `Branch "clawban/x" already exists in project "web-app". No thread was created. …`
+    nonisolated static func isBranchTaken(_ error: Error, branch: String) -> Bool {
+        error.localizedDescription.localizedCaseInsensitiveContains("branch \"\(branch)\" already exists")
+    }
+
+    nonisolated static let maxBranchAttempts = 20
+
+    /// Starts the thread. A card only starts an agent when it has no thread to go on with, so a branch left by an
+    /// earlier one (e.g. its thread was deleted in T3) is kept as it is and the new thread gets the next free name.
+    private func startThreadOnFreeBranch(_ request: StartRequest) async throws -> (id: String, link: String?) {
+        guard let branch = request.branch else { return try await startThread(request) }
+        var request = request
+        var attempt = 1
+        while true {
+            let name = Self.branchName(branch, attempt: attempt)
+            request.branch = name
+            do {
+                return try await startThread(request)
+            } catch where attempt < Self.maxBranchAttempts && Self.isBranchTaken(error, branch: name) {
+                Self.log.info("Branch \(name, privacy: .public) is taken; trying the next name")
+                attempt += 1
+            }
+        }
+    }
+
     static func prompt(for card: Card, board: Board, extra: String) -> String {
         // Gate `/` slash-command passthrough strictly on `card.allowSlashPassthrough == true`
         // (set only by local QuickTaskSheet creation and cleared on any MCP `notes` edit).
@@ -331,6 +366,8 @@ final class AgentMonitor {
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+        // A mission stage's proof is read from its PR (`PRProof`), so its agent must write it there.
+        if card.missionID != nil { p += CardBrief.proofInPR + "\n\n" }
         return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
     }
 
@@ -509,7 +546,7 @@ final class AgentMonitor {
             branch: worktree ? Self.branchName(for: card) : nil,
             model: model ?? T3Client.configuredModel(for: .agent, board: board))
         do {
-            let result = try await startThread(request)
+            let result = try await startThreadOnFreeBranch(request)
             var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
             agent.startedAt = now()
             agent.titlePrefixed = generate ? false : true
@@ -944,6 +981,7 @@ final class AgentMonitor {
         labeler.retryDue()
         announceSettledReady()
         await deliverWatchedPRs()
+        await deliverMissionBuildNotes()
         await reportUserMessages()
         await reconcileMateTitles()
         await sendInstructionUpdates()
@@ -1615,6 +1653,10 @@ final class AgentMonitor {
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
+            } else if case .needsInput = event, let talker = store.board(card.boardID)?.mate?.threadID, talker != mate {
+                // The agent's question goes to the thread that talks with the user (the mate, not the minion): it
+                // asks the user and passes their answer on.
+                mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
             } else {
                 lines.append(MateNotifications.line(for: card, event))
             }
@@ -1833,6 +1875,74 @@ final class AgentMonitor {
                 store.updatePRWatches(boardID: item.boardID) { list in
                     guard let i = list.firstIndex(where: { $0.url == item.watch.url && $0.threadID == thread }) else { return }
                     if item.snapshot.isFinal { list.remove(at: i) } else { list[i].lastReported = item.snapshot }
+                }
+            }
+        }
+    }
+
+    /// Missions in Build: tell the board's mate once when a stage's PR is up (a checkpoint), once when a stage has merged and
+    /// the next can start, and once when every stage has merged (the mission moves to Checks). Reads the cards' own agent and column
+    /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll. First, a stage's proof is
+    /// taken from its PR description's Proof section when the poll has read one (`AppStore.captureStageProofs`).
+    func deliverMissionBuildNotes() async {
+        for snapshot in store.boards where !snapshot.isCompleted && snapshot.allMissions.contains(where: { $0.phase == .build }) {
+            store.captureStageProofs(boardID: snapshot.id, details: { [prs] in prs.details($0) }, now: now())
+            let board = store.board(snapshot.id) ?? snapshot
+            guard let mate = board.mate?.threadID else { continue }
+            for note in Missions.buildNotes(board: board, cards: store.cards(in: board.id)) {
+                let key = "\(note.missionID)|\(note.kind)"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                do { try await sendToThread(mate, note.message) } catch {
+                    Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == note.missionID }) else { return }
+                    switch note.kind {
+                    case .checkpoint(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) { list[i].stages[k].checkpointAt = now() }
+                    case .merged(let stageID):
+                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) {
+                            list[i].stages[k].mergedNoteAt = now()
+                            list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
+                        }
+                    case .allMerged:
+                        list[i].phase = .checks
+                        list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
+                        list[i].checkRequestedAt = nil
+                    }
+                    list[i].updatedAt = now()
+                }
+            }
+        }
+        await deliverMissionChecks()
+    }
+
+    /// Missions in Checks whose request hasn't gone out: ask the board's minion (else the mate) once to run both closing checks,
+    /// and mark them running. A send that fails is tried again on the next poll, so the request is never sent twice.
+    func deliverMissionChecks() async {
+        for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .checks && $0.checkRequestedAt == nil }) {
+            let toMinion = board.minion != nil
+            guard let thread = board.minion?.threadID ?? board.mate?.threadID else { continue }
+            for m in board.allMissions where m.phase == .checks && m.checkRequestedAt == nil {
+                let key = "\(m.id)|checks"
+                guard missionNotesSending.insert(key).inserted else { continue }
+                defer { missionNotesSending.remove(key) }
+                let text = Missions.checkRequest(m, cards: store.cards(in: board.id), toMinion: toMinion)
+                do { try await sendToThread(thread, text) } catch {
+                    Self.log.error("Couldn't ask for the closing checks: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+                store.updateMissions(boardID: board.id) { list in
+                    guard let i = list.firstIndex(where: { $0.id == m.id }), list[i].phase == .checks else { return }
+                    list[i].ensureChecks()
+                    // Only checks still waiting: a result recorded while the send was in flight stays.
+                    for k in list[i].checks.indices where list[i].checks[k].state == .pending {
+                        list[i].checks[k] = MissionCheck(kind: list[i].checks[k].kind, state: .running, by: toMinion ? "minion" : "mate")
+                    }
+                    list[i].checkRequestedAt = now()
+                    list[i].updatedAt = now()
                 }
             }
         }

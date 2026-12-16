@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// App-wide text/UI size, like a browser's zoom: ⌘+ and ⌘− step it, ⌘0 resets. The window's content is laid out
-/// at 1/scale of the window and drawn at `scale`, so every fixed point size, spacing and web view grows together.
+/// App-wide text size: ⌘+ and ⌘− step it, ⌘0 resets. Text and icons are laid out at the new size (`uiFont` and
+/// `\.uiTextScale`), not drawn scaled up, so they stay sharp and clicks land where they're drawn; spacing stays put.
 enum UIZoom {
     static let key = "uiZoom"
     static let range: ClosedRange<Double> = 0.7...1.8
@@ -17,58 +17,71 @@ enum UIZoom {
     static func zoomedOut(_ z: Double) -> Double { clamped(z - step) }
 }
 
-/// Zooms the window the way AppKit does natively: the content view's bounds are made 1/zoom of its frame, so
-/// SwiftUI lays out in the smaller space, everything is drawn `zoom` times bigger, and AppKit converts mouse points
-/// through the bounds, so buttons, text fields, menus and web views all stay clickable. (A SwiftUI `scaleEffect`
-/// looked the same but left AppKit-backed controls hit-testing at their unscaled positions.)
-private struct ZoomApplier: NSViewRepresentable {
-    var zoom: Double
-
-    final class Coordinator { var observer: NSObjectProtocol?; weak var view: NSView? }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView(frame: .zero)
-        context.coordinator.view = v
-        return v
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        let zoom = zoom
-        let coordinator = context.coordinator
-        DispatchQueue.main.async {
-            guard let window = nsView.window, let content = window.contentView else { return }
-            Self.apply(zoom, to: content)
-            // Resizing the window resets the bounds ratio on some paths; re-assert it.
-            if coordinator.observer == nil {
-                coordinator.observer = NotificationCenter.default.addObserver(
-                    forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak window] _ in
-                    guard let window, let content = window.contentView else { return }
-                    let z = UserDefaults.standard.object(forKey: UIZoom.key) as? Double ?? 1
-                    Self.apply(UIZoom.clamped(z), to: content)
-                }
-            }
-        }
-    }
-
-    static func apply(_ zoom: Double, to content: NSView) {
-        let size = NSSize(width: content.frame.width / zoom, height: content.frame.height / zoom)
-        if abs(content.bounds.width - size.width) > 0.5 || abs(content.bounds.height - size.height) > 0.5 {
-            content.setBoundsSize(size)
-        }
-    }
-}
-
-/// Wraps the window content; see `ZoomApplier`.
+/// Wraps the window content and hands the text scale down to every `uiFont`, sheet and popover inside.
+/// (An earlier version laid the content out smaller and drew it bigger with `scaleEffect`: text went blurry and
+/// AppKit-backed views, the board's scroll views among them, took clicks at their unzoomed positions.)
 struct UIZoomContainer<Content: View>: View {
     @AppStorage(UIZoom.key) private var stored = 1.0
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
-            .background(ZoomApplier(zoom: UIZoom.clamped(stored)))
+            .environment(\.uiTextScale, UIZoom.clamped(stored))
             // ⌘+ without Shift (the "=" key) alongside the menu's ⌘+.
             .background(Button("") { stored = UIZoom.zoomedIn(stored) }.keyboardShortcut("=", modifiers: .command).opacity(0).accessibilityHidden(true))
+    }
+}
+
+extension EnvironmentValues {
+    /// The ⌘+ / ⌘− text scale; 1 is actual size.
+    @Entry var uiTextScale: Double = 1
+}
+
+extension View {
+    /// `.font(.system(size:weight:design:))` at the ⌘+ / ⌘− text scale. `transform` adds `.monospacedDigit()` and such.
+    func uiFont(size: CGFloat, weight: Font.Weight? = nil, design: Font.Design? = nil,
+                _ transform: @escaping (Font) -> Font = { $0 }) -> some View {
+        modifier(UIFontModifier(size: size, style: nil, weight: weight, design: design, transform: transform))
+    }
+
+    /// `.font(.caption)` and the other text styles at the ⌘+ / ⌘− text scale.
+    func uiFont(_ style: Font.TextStyle, _ transform: @escaping (Font) -> Font = { $0 }) -> some View {
+        modifier(UIFontModifier(size: UIFontModifier.pointSize(of: style), style: style, weight: nil, design: nil,
+                                transform: transform))
+    }
+}
+
+struct UIFontModifier: ViewModifier {
+    @Environment(\.uiTextScale) private var scale
+    var size: CGFloat
+    var style: Font.TextStyle?
+    var weight: Font.Weight?
+    var design: Font.Design?
+    var transform: (Font) -> Font
+
+    func body(content: Content) -> some View {
+        content.font(transform(font))
+    }
+
+    /// At actual size a text style stays the system's own font; zoomed it's the same point size times the scale.
+    private var font: Font {
+        if let style, scale == 1 { return .system(style) }
+        return .system(size: size * scale, weight: style == .headline ? .bold : weight, design: design)
+    }
+
+    /// The macOS point size of each text style.
+    static func pointSize(of style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: 26
+        case .title: 22
+        case .title2: 17
+        case .title3: 15
+        case .headline, .body: 13
+        case .callout: 12
+        case .subheadline: 11
+        case .footnote, .caption, .caption2: 10
+        @unknown default: 13
+        }
     }
 }
 

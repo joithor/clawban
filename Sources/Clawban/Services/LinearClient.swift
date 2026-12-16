@@ -40,6 +40,21 @@ struct LinearState: Decodable, Identifiable, Hashable {
     var color: String?
 }
 
+/// A project milestone, the Linear side of a Mission.
+struct LinearMilestone: Decodable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var description: String?
+    var updatedAt: String?
+}
+
+/// What an issue write does to the issue's project milestone: leave it, move it to one, or take it out of any.
+enum LinearMilestoneChange: Equatable {
+    case keep
+    case set(String)
+    case clear
+}
+
 struct LinearIssue: Decodable, Identifiable {
     struct Ref: Decodable { var id: String }
     /// The issue this one is a sub-issue of.
@@ -63,6 +78,30 @@ struct LinearIssue: Decodable, Identifiable {
     var labels: Labels?
     /// Nil for a top-level issue (and when a response leaves it out).
     var parent: Parent?
+    /// Nil when unassigned (and when a response leaves it out).
+    var assignee: Assignee?
+    /// The project milestone the issue belongs to (GraphQL only reports it when asked for).
+    var projectMilestone: Ref?
+    /// Set by the MCP backend when its reply carried no milestone we could read: that is "unknown", not "cleared".
+    /// Nil from GraphQL, which always says.
+    var milestoneUnreported: Bool?
+}
+
+extension LinearIssue {
+    /// Who the issue is assigned to. `isMe` is Linear's flag for the signed-in user.
+    struct Assignee: Decodable, Hashable {
+        var name: String
+        var isMe: Bool?
+        var avatarUrl: String?
+    }
+}
+
+extension CardAssignee {
+    /// The card's copy of an issue's assignee; nil when the issue is unassigned.
+    init?(_ assignee: LinearIssue.Assignee?) {
+        guard let assignee, !assignee.name.isEmpty else { return nil }
+        self.init(name: assignee.name, isYou: assignee.isMe == true, avatarURL: assignee.avatarUrl)
+    }
 }
 
 /// One issue in full, for importing it as a card or using it as an agent prompt.
@@ -93,6 +132,8 @@ struct LinearIssueDetail: Decodable, Identifiable {
     var parent: LinearIssue.Parent?
     /// Only fetched when asked for.
     var comments: Comments?
+    /// Nil when unassigned.
+    var assignee: LinearIssue.Assignee?
 
     var labelNames: [String] { labels?.nodes.map(\.name) ?? [] }
 }
@@ -262,7 +303,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate sortOrder archivedAt
-              state { id } project { id } labels { nodes { name } } parent { id identifier }
+              state { id } project { id } projectMilestone { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -301,7 +342,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate
-              state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
+              state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -333,7 +374,7 @@ struct LinearClient {
         query($id: String!, $withComments: Boolean!) {
           issue(id: $id) {
             id identifier title description priority url updatedAt dueDate
-            state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
+            state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             comments(first: 50) @include(if: $withComments) { nodes { body createdAt user { name } } }
           }
         }
@@ -364,10 +405,12 @@ struct LinearClient {
     }
 
     func createIssue(teamID: String, projectID: String?, stateID: String?, title: String,
-                     description: String, priority: Int, dueDate: String?) async throws -> IssueResult {
+                     description: String, priority: Int, dueDate: String?,
+                     milestone: LinearMilestoneChange = .keep) async throws -> IssueResult {
         if let mcp {
             return try await mcp.createIssue(teamID: teamID, projectID: projectID, stateID: stateID, title: title,
-                                             description: description, priority: priority, dueDate: dueDate)
+                                             description: description, priority: priority, dueDate: dueDate,
+                                             milestone: milestone)
         }
         struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueCreate: P }
         var input: [String: Any] = ["teamId": teamID, "title": title, "priority": priority]
@@ -375,6 +418,7 @@ struct LinearClient {
         if let projectID { input["projectId"] = projectID }
         if let stateID { input["stateId"] = stateID }
         if let dueDate { input["dueDate"] = dueDate }
+        Self.apply(milestone, to: &input)
         let q = """
         mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url updatedAt } } }
         """
@@ -383,22 +427,96 @@ struct LinearClient {
         return issue
     }
 
+    /// `teamID` / `projectID` re-home the issue (a card moved to another board); `clearProject` takes it out of its
+    /// project (when it changes team and the new board has none). Left alone when nil / false.
     func updateIssue(id: String, stateID: String?, title: String, description: String,
-                     priority: Int, dueDate: String?) async throws -> IssueResult {
+                     priority: Int, dueDate: String?, teamID: String? = nil, projectID: String? = nil,
+                     clearProject: Bool = false,
+                     milestone: LinearMilestoneChange = .keep) async throws -> IssueResult {
         if let mcp {
             return try await mcp.updateIssue(id: id, stateID: stateID, title: title, description: description,
-                                             priority: priority, dueDate: dueDate)
+                                             priority: priority, dueDate: dueDate, teamID: teamID,
+                                             projectID: projectID, clearProject: clearProject, milestone: milestone)
         }
         struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueUpdate: P }
         var input: [String: Any] = ["title": title, "description": description, "priority": priority,
                                     "dueDate": dueDate ?? NSNull()]
         if let stateID { input["stateId"] = stateID }
+        if let teamID { input["teamId"] = teamID }
+        if let projectID { input["projectId"] = projectID } else if clearProject { input["projectId"] = NSNull() }
+        Self.apply(milestone, to: &input)
         let q = """
         mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier url updatedAt } } }
         """
         let r = try await query(q, variables: ["id": id, "input": input], as: R.self).issueUpdate
         guard r.success, let issue = r.issue else { throw LinearError(message: "Linear did not update the issue.") }
         return issue
+    }
+
+    /// `projectMilestoneId` in an issue input: absent for keep, null for clear.
+    static func apply(_ change: LinearMilestoneChange, to input: inout [String: Any]) {
+        switch change {
+        case .keep: break
+        case .set(let id): input["projectMilestoneId"] = id
+        case .clear: input["projectMilestoneId"] = NSNull()
+        }
+    }
+
+    // MARK: Milestones
+
+    /// A project's milestones and its URL.
+    func projectMilestones(projectID: String) async throws -> (url: String?, milestones: [LinearMilestone]) {
+        if let mcp { return try await mcp.projectMilestones(projectID: projectID) }
+        struct R: Decodable {
+            struct P: Decodable {
+                struct C: Decodable { var nodes: [LinearMilestone] }
+                var url: String?
+                var projectMilestones: C
+            }
+            var project: P
+        }
+        let q = """
+        query($id: String!) { project(id: $id) { url projectMilestones(first: 100) { nodes { id name description updatedAt } } } }
+        """
+        let p = try await query(q, variables: ["id": projectID], as: R.self).project
+        return (p.url, p.projectMilestones.nodes)
+    }
+
+    func createMilestone(projectID: String, name: String, description: String?) async throws -> LinearMilestone {
+        if let mcp { return try await mcp.createMilestone(projectID: projectID, name: name, description: description) }
+        struct R: Decodable { struct P: Decodable { var success: Bool; var projectMilestone: LinearMilestone? }; var projectMilestoneCreate: P }
+        var input: [String: Any] = ["projectId": projectID, "name": name]
+        if let description { input["description"] = description }
+        let q = """
+        mutation($input: ProjectMilestoneCreateInput!) { projectMilestoneCreate(input: $input) { success projectMilestone { id name description updatedAt } } }
+        """
+        let r = try await query(q, variables: ["input": input], as: R.self).projectMilestoneCreate
+        guard r.success, let m = r.projectMilestone else { throw LinearError(message: "Linear did not create the milestone.") }
+        return m
+    }
+
+    func updateMilestone(id: String, name: String, description: String?) async throws -> LinearMilestone {
+        if let mcp { return try await mcp.updateMilestone(id: id, name: name, description: description) }
+        struct R: Decodable { struct P: Decodable { var success: Bool; var projectMilestone: LinearMilestone? }; var projectMilestoneUpdate: P }
+        var input: [String: Any] = ["name": name]
+        if let description { input["description"] = description }
+        let q = """
+        mutation($id: String!, $input: ProjectMilestoneUpdateInput!) { projectMilestoneUpdate(id: $id, input: $input) { success projectMilestone { id name description updatedAt } } }
+        """
+        let r = try await query(q, variables: ["id": id, "input": input], as: R.self).projectMilestoneUpdate
+        guard r.success, let m = r.projectMilestone else { throw LinearError(message: "Linear did not update the milestone.") }
+        return m
+    }
+
+    /// Only move an issue into a milestone (or out of any, with nil).
+    func setIssueMilestone(id: String, milestoneID: String?) async throws {
+        if let mcp { return try await mcp.setIssueMilestone(id: id, milestoneID: milestoneID) }
+        struct R: Decodable { struct P: Decodable { var success: Bool }; var issueUpdate: P }
+        let q = """
+        mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }
+        """
+        let r = try await query(q, variables: ["id": id, "input": ["projectMilestoneId": milestoneID.map { $0 as Any } ?? NSNull()]], as: R.self).issueUpdate
+        guard r.success else { throw LinearError(message: "Linear did not update the issue.") }
     }
 
     /// The workflow states of the team that owns `issueID`, in board order.

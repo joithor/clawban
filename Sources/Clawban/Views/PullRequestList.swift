@@ -31,23 +31,13 @@ extension Theme {
         case .closed: red.opacity(0.8)
         }
     }
-
-    @MainActor static func prColor(_ a: PRAggregate) -> Color {
-        switch a {
-        case .failing: red
-        case .merged: purple
-        case .open: green
-        case .draft: textDim
-        case .closed, .none: textFaint
-        }
-    }
 }
 
 struct PRStateIcon: View {
     var state: PRState
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
+            .uiFont(size: 11, weight: .semibold)
             .foregroundStyle(Theme.prColor(state))
             .frame(width: 14)
             .help(state.rawValue.capitalized)
@@ -127,31 +117,10 @@ struct ReviewStatusIndicators: View {
                 Text(verbatim: "×" + String(status.liveCount)).foregroundStyle(Theme.textDim)
             }
         }
-        .font(.system(size: 10.5, weight: .semibold))
+        .uiFont(size: 10.5, weight: .semibold)
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.text)
-    }
-}
-
-/// Approved / changes requested / merge queue / auto-merge chips for a card's open PRs.
-struct PRBadgeChips: View {
-    @Environment(AgentMonitor.self) private var agents
-    var pullRequests: [PullRequestRef]
-
-    var body: some View {
-        let badges = PRLogic.badges(pullRequests.map { ($0, agents.prs.box($0.url).details) })
-        HStack(spacing: 4) {
-            ForEach(badges, id: \.self) { b in
-                switch b {
-                case .approved(let n): Chip(text: n > 1 ? "\(n) approved" : "Approved", tint: Theme.green, symbol: "checkmark")
-                case .changesRequested(let n): Chip(text: n > 1 ? "\(n) changes requested" : "Changes requested", tint: Color.orange, symbol: "arrow.uturn.backward")
-                case .queued(let pos, let n):
-                    if n > 1 { Chip(text: "\(n) in merge queue", tint: Theme.purple, symbol: "arrow.triangle.merge") } else { QueueChip(position: pos) }
-                case .autoMerge(let n): Chip(text: n > 1 ? "\(n) auto-merge" : "Auto-merge", symbol: "bolt.horizontal")
-                }
-            }
-        }
     }
 }
 
@@ -173,10 +142,10 @@ struct PullRequestRow: View {
         HStack(spacing: 7) {
             PRStateIcon(state: state)
             Text(verbatim: "#\(ref.number)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .uiFont(size: 11, weight: .semibold, design: .monospaced)
                 .foregroundStyle(Theme.textDim)
             Text(title)
-                .font(.system(size: 12))
+                .uiFont(size: 12)
                 .foregroundStyle(state.isLive ? Theme.text : Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -194,7 +163,7 @@ struct PullRequestRow: View {
                         Text(verbatim: "+\(a)").foregroundStyle(Theme.green.opacity(0.9))
                         Text(verbatim: "−\(r)").foregroundStyle(Theme.red.opacity(0.9))
                     }
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
                     .fixedSize()
                 }
             }
@@ -204,7 +173,7 @@ struct PullRequestRow: View {
                 Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
             } label: {
                 Image(systemName: copied ? "checkmark" : "link")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .uiFont(size: 10.5, weight: .semibold)
                     .foregroundStyle(copied ? Theme.green : Theme.textDim)
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
@@ -254,14 +223,14 @@ struct GHHint: View {
         switch agents.prs.gh {
         case .missing:
             Text("Install the GitHub CLI (gh) to see titles, checks and reviews.")
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
         case .signedOut:
             Text("Run `gh auth login` to see titles, checks and reviews.")
-                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
         case .unknown, .ready:
             if let until = agents.prs.pausedUntil {
                 Text("GitHub rate limit low · PR updates paused until \(until.formatted(date: .omitted, time: .shortened))")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .help("Clawban stops polling PRs while fewer than \(PRPolling.lowRemaining) GitHub API points are left this hour.")
             }
         }
@@ -278,10 +247,10 @@ struct CardPRPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if let l = card.linearIssue {
-                    Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint)
+                    Text(l.identifier).uiFont(size: 11, weight: .semibold, design: .monospaced).foregroundStyle(Theme.textFaint)
                 }
                 Text(prs.count == 1 ? "1 pull request" : "\(prs.count) pull requests")
-                    .font(.system(size: 13, weight: .semibold))
+                    .uiFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if agents.prs.isRefreshing { Spinner(color: Theme.textDim, size: 10) }

@@ -41,7 +41,7 @@ struct LinearImportSheet: View {
             if linear.client == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Connect Linear in Settings to import issues.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.amber)
+                        .uiFont(size: 12).foregroundStyle(Theme.amber)
                     Button("Open Settings…") { openSettings() }.buttonStyle(CardButtonStyle())
                 }
             } else {
@@ -55,12 +55,12 @@ struct LinearImportSheet: View {
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             HStack {
-                Text(destination).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                Text(destination).uiFont(size: 11).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if importing != nil { Spinner(color: Theme.indigo, size: 12) }
@@ -85,17 +85,17 @@ struct LinearImportSheet: View {
     private var results: some View {
         if let reference {
             Text("Press Return to import \(reference).")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
         } else if searchTerm.count >= 2 {
             VStack(alignment: .leading, spacing: 2) {
                 if searching && hits.isEmpty {
                     HStack(spacing: 6) {
                         Spinner(color: Theme.indigo, size: 10)
-                        Text("Searching…").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        Text("Searching…").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                     }
                     .padding(.vertical, 6)
                 } else if hits.isEmpty && !searching && error == nil {
-                    Text("No matching issues.").font(.system(size: 11.5)).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                    Text("No matching issues.").uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
                 }
                 ForEach(hits) { hit in hitRow(hit) }
             }
@@ -107,10 +107,10 @@ struct LinearImportSheet: View {
         return Button { importIssue(hit.identifier) } label: {
             HStack(spacing: 8) {
                 Text(hit.identifier)
-                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .uiFont(size: 11.5, weight: .semibold, design: .monospaced)
                     .foregroundStyle(Theme.textFaint)
                     .frame(minWidth: 64, alignment: .leading)
-                Text(hit.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(hit.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 4)
                 if onBoard { Chip(text: "On board", tint: Theme.green) }
                 if let state = hit.state?.name { Chip(text: state) }

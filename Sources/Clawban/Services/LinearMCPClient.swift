@@ -90,7 +90,7 @@ struct LinearMCPClient {
     // MARK: Reads
 
     static let issueFields = ["uuid", "title", "description", "priority", "url", "updatedAt", "dueDate", "archivedAt",
-                              "status", "statusType", "labels", "projectId", "parentId", "team", "teamId"]
+                              "status", "statusType", "labels", "projectId", "parentId", "assignee", "team", "teamId"]
 
     func viewerName() async throws -> String {
         let reply = try await call("whoami", [:]) as? J
@@ -165,9 +165,10 @@ struct LinearMCPClient {
         var args: J = ["team": key ?? teamID, "includeSubTeams": false, "limit": 250, "includeArchived": false,
                        "fields": Self.issueFields]
         if let projectID { args["project"] = projectID }
+        let viewer = try? await viewerName()
         return try await pages("list_issues", args, key: "issues", maxPages: 8)
             .filter { ($0["teamId"] as? String) == teamID }
-            .compactMap { Self.issue($0, states: states) }
+            .compactMap { Self.issue($0, states: states, viewer: viewer) }
     }
 
     /// Open issues assigned to the signed-in user that are due on `day`, or on or before it with `includeOverdue`.
@@ -185,10 +186,11 @@ struct LinearMCPClient {
         var statesByTeam: [String: [LinearState]] = [:]
         var out: [LinearIssueDetail] = []
         var seen = Set<String>()
+        let viewer = try? await viewerName()
         for r in due {
             guard let teamID = r["teamId"] as? String, let id = Self.uuid(r), seen.insert(id).inserted else { continue }
             if statesByTeam[teamID] == nil { statesByTeam[teamID] = try await states(teamID: teamID) }
-            if let d = Self.detail(r, states: statesByTeam[teamID] ?? [], comments: nil) { out.append(d) }
+            if let d = Self.detail(r, states: statesByTeam[teamID] ?? [], comments: nil, viewer: viewer) { out.append(d) }
         }
         return out
     }
@@ -199,6 +201,7 @@ struct LinearMCPClient {
             throw LinearError(message: "Linear has no issue \(idOrIdentifier).")
         }
         let states = try await states(teamID: teamID)
+        let viewer = try? await viewerName()
         var notes: LinearIssueDetail.Comments?
         if comments {
             let rows = try await pages("list_comments", ["issueId": idOrIdentifier, "limit": 50], key: "comments", maxPages: 1)
@@ -208,7 +211,7 @@ struct LinearMCPClient {
                              user: ((c["author"] as? J)?["name"] as? String).map { .init(name: $0) })
             })
         }
-        guard let d = Self.detail(r, states: states, comments: notes) else {
+        guard let d = Self.detail(r, states: states, comments: notes, viewer: viewer) else {
             throw LinearError(message: "Linear has no issue \(idOrIdentifier).")
         }
         return d
@@ -229,21 +232,116 @@ struct LinearMCPClient {
     // MARK: Writes
 
     func createIssue(teamID: String, projectID: String?, stateID: String?, title: String,
-                     description: String, priority: Int, dueDate: String?) async throws -> LinearClient.IssueResult {
+                     description: String, priority: Int, dueDate: String?,
+                     milestone: LinearMilestoneChange = .keep) async throws -> LinearClient.IssueResult {
         var args: J = ["team": teamID, "title": title, "priority": priority]
         if !description.isEmpty { args["description"] = description }
         if let projectID { args["project"] = projectID }
         if let stateID { args["state"] = stateID }
         if let dueDate { args["dueDate"] = dueDate }
+        Self.apply(milestone, to: &args)
         return try await issueResult(call("save_issue", args))
     }
 
     func updateIssue(id: String, stateID: String?, title: String, description: String,
-                     priority: Int, dueDate: String?) async throws -> LinearClient.IssueResult {
+                     priority: Int, dueDate: String?, teamID: String? = nil, projectID: String? = nil,
+                     clearProject: Bool = false,
+                     milestone: LinearMilestoneChange = .keep) async throws -> LinearClient.IssueResult {
         var args: J = ["id": id, "title": title, "description": description, "priority": priority,
                        "dueDate": dueDate ?? NSNull()]
         if let stateID { args["state"] = stateID }
+        if let teamID { args["team"] = teamID }
+        if let projectID { args["project"] = projectID } else if clearProject { args["project"] = NSNull() }
+        Self.apply(milestone, to: &args)
         return try await issueResult(call("save_issue", args), fallbackID: id)
+    }
+
+    // MARK: Milestones
+    // The tool names and argument shapes below are from memory of Linear's MCP server and UNVERIFIED against it.
+    // Each is isolated in one small function so a wrong guess is a one-line fix.
+
+    /// UNVERIFIED: `save_issue`'s `milestone` argument (a milestone id or name; null to clear).
+    static func apply(_ change: LinearMilestoneChange, to args: inout J) {
+        switch change {
+        case .keep: break
+        case .set(let id): args["milestone"] = id
+        case .clear: args["milestone"] = NSNull()
+        }
+    }
+
+    /// UNVERIFIED: tool `list_milestones {project}`.
+    func listMilestonesReply(projectID: String) async throws -> Any {
+        try await call("list_milestones", ["project": projectID])
+    }
+
+    /// UNVERIFIED: tool `save_milestone {project, name, description}` creates.
+    func createMilestoneReply(projectID: String, name: String, description: String?) async throws -> Any {
+        var args: J = ["project": projectID, "name": name]
+        if let description { args["description"] = description }
+        return try await call("save_milestone", args)
+    }
+
+    /// UNVERIFIED: tool `save_milestone {project, id, name, description}` updates.
+    func updateMilestoneReply(id: String, name: String, description: String?) async throws -> Any {
+        var args: J = ["id": id, "name": name]
+        if let description { args["description"] = description }
+        return try await call("save_milestone", args)
+    }
+
+    /// UNVERIFIED: `save_issue {id, milestone}`.
+    func setIssueMilestoneCall(id: String, milestoneID: String?) async throws {
+        _ = try await call("save_issue", ["id": id, "milestone": milestoneID.map { $0 as Any } ?? NSNull()])
+    }
+
+    func projectMilestones(projectID: String) async throws -> (url: String?, milestones: [LinearMilestone]) {
+        let reply = try await listMilestonesReply(projectID: projectID)
+        var url = (reply as? J)?["url"] as? String
+        if url == nil {
+            // The milestone list carries no project URL: ask for it (best effort).
+            let p = try? await call("get_project", ["query": projectID]) as? J
+            url = p?["url"] as? String
+        }
+        return (url, Self.milestones(reply))
+    }
+
+    func createMilestone(projectID: String, name: String, description: String?) async throws -> LinearMilestone {
+        let reply = try await createMilestoneReply(projectID: projectID, name: name, description: description)
+        if let m = Self.milestone(reply) { return m }
+        // Reply didn't say which one it made: find it by name.
+        if let m = try await projectMilestones(projectID: projectID).milestones.first(where: { $0.name == name }) { return m }
+        throw LinearError(message: "Linear did not create the milestone.")
+    }
+
+    func updateMilestone(id: String, name: String, description: String?) async throws -> LinearMilestone {
+        let reply = try await updateMilestoneReply(id: id, name: name, description: description)
+        return Self.milestone(reply) ?? LinearMilestone(id: id, name: name, description: description, updatedAt: nil)
+    }
+
+    func setIssueMilestone(id: String, milestoneID: String?) async throws {
+        try await setIssueMilestoneCall(id: id, milestoneID: milestoneID)
+    }
+
+    /// Milestones from a bare list or a `{milestones: [...]}` object.
+    static func milestones(_ reply: Any) -> [LinearMilestone] {
+        let rows = reply as? [J] ?? (reply as? J)?["milestones"] as? [J] ?? (reply as? J)?["projectMilestones"] as? [J] ?? []
+        return rows.compactMap(milestone)
+    }
+
+    /// One milestone, bare or wrapped as `{milestone: {...}}`.
+    static func milestone(_ reply: Any) -> LinearMilestone? {
+        guard let r0 = reply as? J else { return nil }
+        let r = r0["milestone"] as? J ?? r0["projectMilestone"] as? J ?? r0
+        guard let id = r["id"] as? String ?? r["uuid"] as? String, let name = r["name"] as? String else { return nil }
+        return LinearMilestone(id: id, name: name, description: r["description"] as? String, updatedAt: r["updatedAt"] as? String)
+    }
+
+    /// The milestone id an issue reply reports, only when it is a UUID (a name alone can't be matched to a Mission).
+    static func milestoneID(_ r: J) -> String? {
+        for key in ["projectMilestone", "milestone", "projectMilestoneId", "milestoneId"] {
+            if let s = r[key] as? String, UUID(uuidString: s) != nil { return s }
+            if let o = r[key] as? J, let id = o["id"] as? String ?? o["uuid"] as? String, UUID(uuidString: id) != nil { return id }
+        }
+        return nil
     }
 
     func issueTeamStates(issueID: String) async throws -> [LinearState] {
@@ -315,19 +413,34 @@ struct LinearMCPClient {
             ?? states.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id ?? ""
     }
 
-    static func issue(_ r: J, states: [LinearState]) -> LinearIssue? {
+    /// The assignee: a name, or an object with a `name` (and maybe `isMe`). `viewer` is the signed-in user's name,
+    /// which tells whether it's them when the reply doesn't say.
+    static func assignee(_ value: Any?, viewer: String?) -> LinearIssue.Assignee? {
+        if let name = value as? String, !name.isEmpty {
+            return .init(name: name, isMe: viewer.map { $0 == name }, avatarUrl: nil)
+        }
+        guard let object = value as? J, let name = object["name"] as? String, !name.isEmpty else { return nil }
+        return .init(name: name, isMe: (object["isMe"] as? Bool) ?? viewer.map { $0 == name },
+                     avatarUrl: object["avatarUrl"] as? String)
+    }
+
+    static func issue(_ r: J, states: [LinearState], viewer: String? = nil) -> LinearIssue? {
         guard let id = uuid(r), let identifier = r["id"] as? String, let title = r["title"] as? String else { return nil }
         let parent = (r["parentId"] as? String).map { LinearIssue.Parent(id: $0, identifier: $0) }
+        let milestone = milestoneID(r)
         return LinearIssue(id: id, identifier: identifier, title: title, description: r["description"] as? String,
                            priority: priority(r["priority"]), url: r["url"] as? String ?? "",
                            updatedAt: r["updatedAt"] as? String ?? "", dueDate: r["dueDate"] as? String, sortOrder: nil,
                            archivedAt: r["archivedAt"] as? String, state: .init(id: stateID(r, in: states)),
                            project: (r["projectId"] as? String).map { .init(id: $0) }, labels: labels(r["labels"]),
-                           parent: parent)
+                           parent: parent, assignee: assignee(r["assignee"], viewer: viewer),
+                           projectMilestone: milestone.map { .init(id: $0) },
+                           milestoneUnreported: milestone == nil ? true : nil)
     }
 
-    static func detail(_ r: J, states: [LinearState], comments: LinearIssueDetail.Comments?) -> LinearIssueDetail? {
-        guard let base = issue(r, states: states), let teamID = r["teamId"] as? String else { return nil }
+    static func detail(_ r: J, states: [LinearState], comments: LinearIssueDetail.Comments?,
+                       viewer: String? = nil) -> LinearIssueDetail? {
+        guard let base = issue(r, states: states, viewer: viewer), let teamID = r["teamId"] as? String else { return nil }
         let state = states.first { $0.id == base.state.id }
         let key = base.identifier.split(separator: "-").dropLast().joined(separator: "-")
         return LinearIssueDetail(
@@ -336,7 +449,8 @@ struct LinearMCPClient {
             state: .init(id: base.state.id, name: state?.name ?? r["status"] as? String ?? "",
                          type: state?.type ?? r["statusType"] as? String ?? ""),
             team: .init(id: teamID, key: key, name: r["team"] as? String ?? key),
-            project: base.project, labels: base.labels, dueDate: base.dueDate, parent: base.parent, comments: comments)
+            project: base.project, labels: base.labels, dueDate: base.dueDate, parent: base.parent, comments: comments,
+            assignee: base.assignee)
     }
 
     /// The created or updated issue, read back if the reply leaves out its id, URL or update time.

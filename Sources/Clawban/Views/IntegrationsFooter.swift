@@ -96,11 +96,11 @@ struct IntegrationsFooter: View {
                 HStack(spacing: 7) {
                     // Only for trouble; the popover's rows show a dot for every state.
                     if summary.level.needsAttention { IntegrationDot(level: summary.level) }
-                    Text(summary.text).font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(summary.text).uiFont(.caption).lineLimit(2).multilineTextAlignment(.leading)
                         .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
+                        .uiFont(size: 9, weight: .semibold).foregroundStyle(Theme.sidebarMuted)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
@@ -184,7 +184,7 @@ private struct IntegrationsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Integrations").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("Integrations").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).padding(.top, 11).padding(.bottom, 7)
             ForEach(statuses) { status in
                 Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -200,8 +200,8 @@ private struct IntegrationsPopover: View {
         return HStack(alignment: .top, spacing: 9) {
             IntegrationDot(level: status.level).padding(.top, 4.5)
             VStack(alignment: .leading, spacing: 2) {
-                Text(status.kind.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-                Text(error ?? status.detail).font(.system(size: 11))
+                Text(status.kind.name).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
+                Text(error ?? status.detail).uiFont(size: 11)
                     .foregroundStyle(error == nil ? Theme.textDim : Theme.red)
                     .lineLimit(5).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -216,7 +216,7 @@ private struct IntegrationsPopover: View {
             }
             if status.action != .setUp {
                 Button { settings(status.kind) } label: {
-                    Image(systemName: "gearshape").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    Image(systemName: "gearshape").uiFont(size: 12).foregroundStyle(Theme.textDim)
                         .frame(width: 22, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

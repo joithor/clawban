@@ -110,6 +110,55 @@ final class ThreadTitleTests: XCTestCase {
         XCTAssertEqual(t3.starts.map(\.model), [boards, given])
     }
 
+    // MARK: Taken branches
+
+    func testStartAgentTakesTheNextBranchNameWhenItsOwnIsTaken() async throws {
+        let (store, monitor, t3, _, board) = setUp(token: true)
+        monitor.isGitRepo = { _ in true }
+        var card = try XCTUnwrap(store.addCard(title: "FRN-8765: Editing a recurring shift with a break",
+                                               boardID: board.id, columnID: board.columns[0].id))
+        card.linear = CardLinear(issueID: "x", identifier: "FRN-8765", url: "")
+        store.updateCard(card)
+        let own = "clawban/frn-8765-frn-8765-editing-a-recurring-shift-with-"
+        let base = String(own.dropLast())
+        t3.takenBranches = [own, base + "-2"]
+        await monitor.startAgent(cardID: card.id)
+        XCTAssertEqual(t3.starts.map(\.branch), [own, base + "-2", base + "-3"])
+        XCTAssertEqual(Set(t3.starts.map(\.prompt)).count, 1)
+        XCTAssertEqual(store.card(card.id)?.agent?.threadID, "t-1")
+        XCTAssertNil(monitor.lastError)
+    }
+
+    func testStartAgentDoesNotRetryOtherErrors() async throws {
+        let (store, monitor, _, _, board) = setUp(token: true)
+        monitor.isGitRepo = { _ in true }
+        let calls = Counter()
+        monitor.startThread = { _ in
+            calls.add()
+            throw T3Error(message: "Project \"web-app\" not found.")
+        }
+        let card = try XCTUnwrap(store.addCard(title: "Do it", boardID: board.id, columnID: board.columns[0].id))
+        await monitor.startAgent(cardID: card.id)
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertNil(store.card(card.id)?.agent)
+        XCTAssertEqual(monitor.lastError, "Project \"web-app\" not found.")
+    }
+
+    func testStartAgentGivesUpWhenEveryBranchNameIsTaken() async throws {
+        let (store, monitor, _, _, board) = setUp(token: true)
+        monitor.isGitRepo = { _ in true }
+        let calls = Counter()
+        monitor.startThread = { r in
+            calls.add()
+            throw FakeT3.branchTaken(r.branch ?? "")
+        }
+        let card = try XCTUnwrap(store.addCard(title: "Do it", boardID: board.id, columnID: board.columns[0].id))
+        await monitor.startAgent(cardID: card.id)
+        XCTAssertEqual(calls.count, AgentMonitor.maxBranchAttempts)
+        XCTAssertNil(store.card(card.id)?.agent)
+        XCTAssertNotNil(monitor.lastError)
+    }
+
     func testNewSessionWithTokenWaitsForGeneratedTitleAndRenamesOnce() async throws {
         let (store, monitor, t3, clock, board) = setUp(token: true)
         let card = try XCTUnwrap(store.addQuickTask(prompt: "fix the login bug\nmore detail", boardID: board.id,
@@ -274,6 +323,7 @@ private final class FakeT3: @unchecked Sendable {
     private var _status: AgentStatus = .running
     private var _failRenames = false
     private var _hasToken = true
+    private var _takenBranches: Set<String> = []
 
     var starts: [AgentMonitor.StartRequest] { lock.withLock { _starts } }
     var retitles: [(String, AgentMonitor.TitleUpdate)] { lock.withLock { _retitles } }
@@ -281,10 +331,18 @@ private final class FakeT3: @unchecked Sendable {
     var status: AgentStatus { get { lock.withLock { _status } } set { lock.withLock { _status = newValue } } }
     var failRenames: Bool { get { lock.withLock { _failRenames } } set { lock.withLock { _failRenames = newValue } } }
     var hasToken: Bool { get { lock.withLock { _hasToken } } set { lock.withLock { _hasToken = newValue } } }
+    var takenBranches: Set<String> { get { lock.withLock { _takenBranches } } set { lock.withLock { _takenBranches = newValue } } }
+
+    /// T3's own words when a thread's branch exists.
+    static func branchTaken(_ branch: String) -> T3Error {
+        T3Error(message: "T3 Code: Branch \"\(branch)\" already exists in project \"web-app\". No thread was created. "
+                + "Pass a branch name that does not exist yet, or omit branch to get a generated name.")
+    }
 
     func start(_ r: AgentMonitor.StartRequest) throws -> (id: String, link: String?) {
-        lock.withLock {
+        try lock.withLock {
             _starts.append(r)
+            if let b = r.branch, _takenBranches.contains(b) { throw Self.branchTaken(b) }
             // T3 titles an untitled thread from the prompt's first line.
             if _title == nil { _title = r.title ?? AppStore.quickTaskTitle(r.prompt) }
         }
@@ -304,6 +362,13 @@ private final class FakeT3: @unchecked Sendable {
             if case .set(let t) = update { _title = t }
         }
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func add() { lock.withLock { _count += 1 } }
 }
 
 private final class Clock: @unchecked Sendable {

@@ -19,7 +19,7 @@ struct CardTitle: View {
         Group {
             if editing != nil { editor } else { label }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .uiFont(size: 13, weight: .semibold)
         .foregroundStyle(color)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .topTrailing) {
@@ -28,13 +28,7 @@ struct CardTitle: View {
     }
 
     private var label: some View {
-        Group {
-            if let l = card.linearIssue {
-                Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
-            } else {
-                Text(card.title)
-            }
-        }
+        Text(card.title)
         .lineLimit(3)
         .fixedSize(horizontal: false, vertical: true)
     }

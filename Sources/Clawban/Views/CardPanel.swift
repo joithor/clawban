@@ -4,10 +4,10 @@ import SwiftUI
 @MainActor
 @Observable
 final class CardPanelLayout {
-    /// Global frames reported by BoardView: the board canvas, and the safe frame below the stats bar.
+    /// Global frames reported by BoardView: the board canvas, and the safe frame below the next bar.
     var canvas: CGRect = .zero
     var safe: CGRect = .zero
-    /// The visible board area the panel docks to: never under the stats bar, banners or mate panel.
+    /// The visible board area the panel docks to: never under the next bar, banners or mate panel.
     var area: CGRect {
         let r = canvas.intersection(safe)
         return r.isNull ? .zero : r
@@ -93,7 +93,7 @@ extension NSImage {
 struct MenuChevron: View {
     var body: some View {
         Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 8, weight: .bold))
+            .uiFont(size: 8, weight: .bold)
             .foregroundStyle(Theme.textFaint)
     }
 }

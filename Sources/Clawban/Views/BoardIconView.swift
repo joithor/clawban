@@ -28,7 +28,7 @@ struct BoardIconPreview: View {
             } else {
                 switch icon {
                 case .emoji(let e)?:
-                    Text(e).font(.system(size: size * 0.9)).lineLimit(1).fixedSize()
+                    Text(e).uiFont(size: size * 0.9).lineLimit(1).fixedSize()
                 case .image(let name)?:
                     if let img = BoardIconCache.shared.image(name, in: directory) {
                         AnimatedImageView(image: img)

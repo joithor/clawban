@@ -73,7 +73,7 @@ struct AgentPill: View {
                 Image(systemName: agent.symbol(awaitingUser: awaitingUser))
             }
         }
-            .font(.caption2.weight(.semibold))
+            .uiFont(.caption2) { $0.weight(.semibold) }
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)

@@ -50,14 +50,14 @@ enum AgentHold {
     }
 }
 
-/// Spinner + what the agent is still doing, with the reason on hover.
+/// The agent's claw + what the agent is still doing, with the reason on hover.
 struct AgentHoldLine: View {
     var reason: AgentHold.Reason
     var startedAt: Date
 
     var body: some View {
         HStack(spacing: 6) {
-            Spinner(color: Theme.blue, size: 10)
+            AgentClaw(working: reason.running, color: reason.running ? Theme.working : Theme.textDim)
             if reason.running {
                 // Ticks once a minute, on the minute since the start: a per-second tick re-rendered and re-laid
                 // out every card's canvas each second.
@@ -68,7 +68,7 @@ struct AgentHoldLine: View {
                 Text(verbatim: reason.text).lineLimit(1)
             }
         }
-        .foregroundStyle(Theme.blue)
+        .foregroundStyle(reason.running ? Theme.working : Theme.textDim)
         .contentShape(Rectangle())
         .help(reason.help)
     }

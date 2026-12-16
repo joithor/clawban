@@ -19,7 +19,7 @@ struct DueResyncSheet: View {
             content
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -42,11 +42,11 @@ struct DueResyncSheet: View {
     private var content: some View {
         if loading {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking Linear…").foregroundStyle(Theme.textDim) }
-                .font(.system(size: 12))
+                .uiFont(size: 12)
                 .frame(maxWidth: .infinity, minHeight: 60)
         } else if missing.isEmpty && error == nil {
             Label("Up to date. Every ticket due is on this board.", systemImage: "checkmark.circle.fill")
-                .font(.system(size: 12.5)).foregroundStyle(Theme.green)
+                .uiFont(size: 12.5).foregroundStyle(Theme.green)
                 .frame(maxWidth: .infinity, minHeight: 60)
         } else {
             ScrollView {
@@ -56,9 +56,9 @@ struct DueResyncSheet: View {
                                              set: { on in if on { picked.insert(item.id) } else { picked.remove(item.id) } })) {
                             HStack(spacing: 6) {
                                 Text(item.issue.identifier)
-                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .uiFont(size: 11, weight: .semibold, design: .monospaced)
                                     .foregroundStyle(Theme.textFaint)
-                                Text(item.issue.title).lineLimit(1).font(.system(size: 12.5))
+                                Text(item.issue.title).lineLimit(1).uiFont(size: 12.5)
                                 Spacer(minLength: 4)
                                 if item.wasRemoved { Chip(text: "removed", symbol: "trash") }
                             }

@@ -25,7 +25,7 @@ struct PanelWidth: Equatable {
     var maxFraction: CGFloat = 1
 
     static let card = PanelWidth(key: "cardPanelWidth", min: 340, max: 900, ideal: 400, maxFraction: 0.75)
-    static let mate = PanelWidth(key: "masterPanelWidth", min: 300, max: 900, ideal: 380, maxFraction: 0.6)
+    static let mate = PanelWidth(key: "masterPanelWidth", min: 300, max: 4000, ideal: 380, maxFraction: 0.75)
     /// The split view enforces these itself; only the saved width needs clamping.
     static let sidebar = PanelWidth(key: "sidebarWidth", min: 200, max: 420, ideal: 230)
 

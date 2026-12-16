@@ -185,8 +185,13 @@ struct MateNotifications {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
         case .needsInput(let m):
-            let whereStr = runtime == .rex ? "answer in Rex" : "answer in T3"
-            return "agent needs your input" + quoted(m) + ". This is the user's to \(whereStr): do not answer it or message the agent; tell the user it is waiting"
+            if runtime == .rex {
+                return "agent needs your input" + quoted(m) + ". This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting"
+            }
+            return "agent needs your input" + quoted(m) + ". If it asked the user a question, ask them it here with your "
+                + "question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they "
+                + "answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a "
+                + "secret is theirs alone: tell them to use the card's Answer button in Clawban"
         case .answered(let reply):
             return "the user answered the agent's question" + (reply.map { " — \"\(oneLine($0, limit: 600))\"" } ?? "")
                 + ". The agent has it; just note it, don't repeat it to the agent"
@@ -304,7 +309,7 @@ struct MateNotifications {
         text.prefix(1).lowercased() + text.dropFirst()
     }
 
-    static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback, never to answer an agent's question to the user. "
+    static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user goes to the user (your question tool), and their answer back with clawban_answer_agent: never answer it yourself. "
         + "Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
 
     /// How a mate should work, repeated in every `clawban_board_status` so mates started before it was added follow it too.

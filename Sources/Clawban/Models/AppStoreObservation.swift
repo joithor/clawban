@@ -10,7 +10,7 @@ final class StoreSignal {
     func bump() { version &+= 1 }
 }
 
-/// What the board chrome (sidebar row, stats bar, toolbar) needs from a board's cards. Every field is assigned only
+/// What the board chrome (sidebar row, next bar, toolbar) needs from a board's cards. Every field is assigned only
 /// when its value changed, so a card's agent updating re-evaluates only the views whose summary value moved.
 @Observable
 final class BoardSummary {
@@ -150,6 +150,7 @@ extension AppStore {
         var layoutDirty = Set<UUID>()
         var summaryDirty = Set<UUID>()
         var cardSetChanged = false
+        var relocated: [(old: Card, new: Card)] = []
 
         func noteCard(old: Card?, new: Card?) {
             guard old != new, let id = (new ?? old)?.id else { return }
@@ -158,10 +159,11 @@ extension AppStore {
             if let b = new?.boardID { summaryDirty.insert(b) }
             if let old, let new {
                 if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
-                    || old.pendingArchive != new.pendingArchive {
+                    || old.pendingArchive != new.pendingArchive || old.missionID != new.missionID {
                     layoutDirty.insert(old.boardID)
                     layoutDirty.insert(new.boardID)
                 }
+                if old.columnID != new.columnID { relocated.append((old, new)) }
             } else {
                 cardSetChanged = true
                 layoutDirty.insert((old ?? new)!.boardID)
@@ -211,6 +213,21 @@ extension AppStore {
 
         refreshSummaries(of: summaryDirty, in: new)
         refreshAggregates()
+        tellMoveObservers(relocated)
+    }
+
+    /// Tells the boards on either end of each move (see `cardMoveObservers`).
+    private func tellMoveObservers(_ changes: [(old: Card, new: Card)]) {
+        guard !changes.isEmpty else { return }
+        for (boardID, observer) in cardMoveObservers {
+            let here = changes.filter { $0.old.boardID == boardID || $0.new.boardID == boardID }
+            guard !here.isEmpty else { continue }
+            observer(here.map { old, new in
+                CardRelocation(old: old, new: new, following: Set(storage.cards.lazy.filter {
+                    $0.boardID == old.boardID && $0.columnID == old.columnID && $0.sortOrder >= old.sortOrder
+                }.map(\.id)))
+            })
+        }
     }
 
     /// Rebuilds the summaries of `boardIDs` (those that exist) from `data`.
@@ -235,7 +252,7 @@ extension AppStore {
         for (old, new) in changes where old != new {
             cardSignals[new.id]?.bump()
             if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
-                || old.pendingArchive != new.pendingArchive {
+                || old.pendingArchive != new.pendingArchive || old.missionID != new.missionID {
                 layoutSignals[old.boardID]?.bump()
                 layoutSignals[new.boardID]?.bump()
             }
@@ -245,6 +262,7 @@ extension AppStore {
         guard !boards.isEmpty else { return }
         refreshSummaries(of: boards, in: storage)
         refreshAggregates()
+        tellMoveObservers(changes.filter { $0.old.columnID != $0.new.columnID })
     }
 
     private struct BoardListEntry: Equatable {

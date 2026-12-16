@@ -46,7 +46,7 @@ struct PRReviewButton: View {
             } label: {
                 Text(verbatim: PRLogic.reviewLabel(prs.count))
             }
-            .buttonStyle(CardButtonStyle(prominent: true))
+            .buttonStyle(CardButtonStyle())
             .help(PRLogic.reviewHelp(prs, target: PROpener.currentTarget))
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs) { picking = false }.environment(agents)
@@ -61,7 +61,7 @@ struct CompactIconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11, weight: .semibold))
+            .uiFont(size: 11, weight: .semibold)
             .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
             .padding(.horizontal, 3)
             .padding(.vertical, 1.5)
@@ -87,7 +87,7 @@ struct PRReviewPicker: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("Review which PR?")
-                    .font(.system(size: 13, weight: .semibold))
+                    .uiFont(size: 13, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Spacer()
                 if agents.prs.isRefreshing { Spinner(color: Theme.textDim, size: 10) }
@@ -134,18 +134,18 @@ private struct PRReviewPickerRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         Text(verbatim: PRLogic.numberLabel(ref.number))
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .uiFont(size: 11, weight: .semibold, design: .monospaced)
                             .foregroundStyle(Theme.textDim)
                         if let title = d?.title, !title.isEmpty {
                             Text(title)
-                                .font(.system(size: 12))
+                                .uiFont(size: 12)
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
                     }
                     Text(PRActions.repo(ref))
-                        .font(.system(size: 10.5))
+                        .uiFont(size: 10.5)
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                 }
@@ -155,7 +155,7 @@ private struct PRReviewPickerRow: View {
                     ChecksDot(checks: d.checks)
                 }
                 Image(systemName: "arrow.up.forward")
-                    .font(.system(size: 10, weight: .semibold))
+                    .uiFont(size: 10, weight: .semibold)
                     .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
             }
             .padding(.horizontal, 8)

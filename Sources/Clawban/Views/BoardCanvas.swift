@@ -52,6 +52,8 @@ struct BoardCanvas: View, Equatable {
     var drag: BoardDragController
     var search: String
     var showDone: Bool
+    /// "Show on board": only this mission's cards (nil: all). Columns stay; their counts follow.
+    var missionFilter: UUID? = nil
     var isActive: Bool
     @Binding var addRequest: UUID?
     var onImport: (UUID) -> Void
@@ -93,12 +95,15 @@ struct BoardCanvas: View, Equatable {
     }
 
     private func visibleCards(_ columnID: UUID) -> [Card] {
-        store.cards(in: board.id, column: columnID).filter(matches)
+        Missions.filter(cards: store.cards(in: board.id, column: columnID), missionID: missionFilter).filter(matches)
     }
 
-    /// A column's card ids: only the board's layout is read, unless a search needs the cards' text.
+    /// A column's card ids: only the board's layout is read (a mission filter included), unless a search needs the
+    /// cards' text.
     private func cardIDs(_ columnID: UUID) -> [UUID] {
-        if search.trimmingCharacters(in: .whitespaces).isEmpty { return store.cardIDs(in: board.id, column: columnID) }
+        if search.trimmingCharacters(in: .whitespaces).isEmpty {
+            return store.cardIDs(in: board.id, column: columnID, mission: missionFilter)
+        }
         return visibleCards(columnID).map(\.id)
     }
 
@@ -116,6 +121,14 @@ struct BoardCanvas: View, Equatable {
             .environment(\.canvasActive, isActive)
             .onChange(of: isActive) { _, now in
                 frozenStore = now ? nil : AppStore(frozenCopyOf: liveStore)
+            }
+            // Only the board on screen shows its cards being carried.
+            .onChange(of: isActive, initial: true) { _, now in
+                let id = board.id
+                liveStore.cardMoveObservers[id] = now ? { [weak drag] moves in
+                    drag?.flights.cardsMoved(moves, boardID: id, dragged: drag?.cardID)
+                } : nil
+                if !now { drag.flights.cancel() }
             }
             // Hidden canvases stay built but invisible, inert and out of the accessibility tree.
             .opacity(isActive ? 1 : 0)
@@ -155,11 +168,16 @@ struct BoardCanvas: View, Equatable {
             .scrollIndicators(.automatic)
             .background { closeCardTarget }
 
+            CardFlightsLayer(flights: drag.flights, board: board).zIndex(9)
+
             if let id = drag.cardID, let card = store.card(id) {
                 CardView(card: card, board: board, floating: true, relations: store.summary(for: board.id).relations[id])
                     .frame(width: drag.cardSize.width)
+                    .modifier(CarriedByClaw(releasing: drag.settling))
                     .scaleEffect(drag.settling ? 1 : 1.045)
-                    .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
+                    .animation(drag.swingAnimation) {
+                        $0.rotationEffect(.degrees(drag.tilt), anchor: CarryingClaw.pivot(cardHeight: drag.cardSize.height))
+                    }
                     .shadow(color: .black.opacity(Theme.shadowOpacity(drag.settling ? 0.25 : 0.6)),
                             radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
                     .offset(x: drag.origin.x, y: drag.origin.y)

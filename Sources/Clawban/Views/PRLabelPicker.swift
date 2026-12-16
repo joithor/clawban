@@ -30,7 +30,7 @@ struct PRLabelPicker: View {
                 textField
                 HStack(alignment: .firstTextBaseline) {
                     Label("Couldn't load labels: \(message)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
+                        .uiFont(.caption).foregroundStyle(.orange)
                     Spacer()
                     Button("Retry") { Task { await load(force: true) } }.controlSize(.small)
                 }
@@ -39,7 +39,7 @@ struct PRLabelPicker: View {
             } else {
                 textField
             }
-            if !helpText.isEmpty { Text(helpText).font(.caption).foregroundStyle(.secondary) }
+            if !helpText.isEmpty { Text(helpText).uiFont(.caption).foregroundStyle(.secondary) }
         }
         .task(id: "\(repoRoot ?? "")|\(ghPath ?? "")") { await load(force: false) }
     }
@@ -98,7 +98,7 @@ struct PRLabelPicker: View {
             HStack(spacing: 6) {
                 if labels == nil {
                     ProgressView().controlSize(.small)
-                    Text("Loading labels…").font(.caption).foregroundStyle(.secondary)
+                    Text("Loading labels…").uiFont(.caption).foregroundStyle(.secondary)
                 }
                 Button { query = ""; showingList = true } label: { Label("Add label", systemImage: "plus") }
                     .controlSize(.small)
@@ -119,12 +119,12 @@ struct PRLabelPicker: View {
             }
             Text(label?.name ?? name).lineLimit(1)
             Button { setSelected(GitHubLabelLogic.toggled(name, in: selected)) } label: {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                Image(systemName: "xmark").uiFont(size: 8, weight: .bold)
             }
             .buttonStyle(.plain)
             .help("Remove \(name)")
         }
-        .font(.caption.weight(.medium))
+        .uiFont(.caption) { $0.weight(.medium) }
         .foregroundStyle(fg)
         .padding(.horizontal, 7).padding(.vertical, 2)
         .background(bg, in: Capsule())
@@ -142,10 +142,10 @@ struct PRLabelPicker: View {
             Divider()
             if all.isEmpty {
                 Text("\(repoName) has no labels. Create them on GitHub.")
-                    .font(.caption).foregroundStyle(.secondary).padding()
+                    .uiFont(.caption).foregroundStyle(.secondary).padding()
                 Spacer(minLength: 0)
             } else if shown.isEmpty {
-                Text("No labels match.").font(.caption).foregroundStyle(.secondary).padding()
+                Text("No labels match.").uiFont(.caption).foregroundStyle(.secondary).padding()
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
@@ -163,13 +163,13 @@ struct PRLabelPicker: View {
         Button { toggle(label) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark")
-                    .font(.caption.weight(.semibold))
+                    .uiFont(.caption) { $0.weight(.semibold) }
                     .opacity(GitHubLabelLogic.isSelected(label.name, in: selected) ? 1 : 0)
                 Circle().fill(Color(hex: label.colorHex) ?? .gray).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label.name)
                     if !label.description.isEmpty {
-                        Text(label.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(label.description).uiFont(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
@@ -209,10 +209,10 @@ struct PRLabelsField: View {
             PRLabelPicker(text: $text, repoRoot: repoRoot, ghPath: gh == .ready ? ghPath : nil, loader: loader,
                           compact: true, compactHelp: "Added once to each PR this card's agent opens. They must exist in the repo.")
             HStack(spacing: 6) {
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                Text(status).uiFont(.caption).foregroundStyle(.secondary)
                 if override != nil {
                     Button("Use board labels") { text = PRLabelLogic.format(boardLabels) }
-                        .buttonStyle(.link).font(.caption)
+                        .buttonStyle(.link).uiFont(.caption)
                 }
             }
         }
