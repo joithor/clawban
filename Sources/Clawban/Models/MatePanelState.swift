@@ -18,6 +18,10 @@ struct MatePanelState: Codable, Equatable {
     var filterMissionID: UUID?
     /// The mate takes the window instead of the board (the board stays the default).
     var fullView = false
+    /// The mission panel above the chat is folded to one line.
+    var missionCollapsed = false
+    /// The canvas the Canvas tab opens on (a mission's "Canvas" button sets it); nil picks the board's preferred one.
+    var canvasID: String?
 
     /// Shows `id`'s chat (nil: the board's chat). A board filter moves with it to the new mission; the Board chat
     /// clears it.
@@ -43,6 +47,8 @@ extension MatePanelState {
         missionID = try c.decodeIfPresent(UUID.self, forKey: .missionID)
         filterMissionID = try c.decodeIfPresent(UUID.self, forKey: .filterMissionID)
         fullView = try c.decodeIfPresent(Bool.self, forKey: .fullView) ?? false
+        missionCollapsed = try c.decodeIfPresent(Bool.self, forKey: .missionCollapsed) ?? false
+        canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
     }
 }
 

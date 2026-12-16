@@ -121,6 +121,47 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(store.board(b.id)?.allMissions.count, 1, "The same goal isn't proposed twice")
     }
 
+    func testPublishingWithAMissionMakesItTheMissionsCanvas() async throws {
+        let (store, b, r) = setup()
+        _ = await r.call(name: "clawban_start_mission", arguments: ["goal": "Saved trails work offline"], context: mate)
+        let m = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        let res = await r.call(name: "clawban_canvas_publish",
+                               arguments: ["title": "Offline plan", "description": "The mission's plan", "html": "<p>plan</p>",
+                                           "mission": "saved trails work offline"], context: mate)
+        XCTAssertFalse(res.isError, res.text)
+        let canvasID = try XCTUnwrap((res.data as? [String: Any])?["id"] as? String)
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.canvasID, canvasID)
+        XCTAssertTrue(res.text.contains("canvas of mission"), res.text)
+        XCTAssertEqual(ToolRouter.missionInfo(store.board(b.id)!.allMissions.first!)["canvas"] as? String, canvasID)
+
+        // An unknown mission links nothing and says so.
+        let other = await r.call(name: "clawban_canvas_publish",
+                                 arguments: ["title": "x", "description": "x", "html": "<p>x</p>", "mission": "nope"], context: mate)
+        XCTAssertFalse(other.isError)
+        XCTAssertTrue(other.text.contains("No mission \"nope\""), other.text)
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.canvasID, canvasID)
+        XCTAssertTrue(Missions.canvasRequest(m).contains("clawban_canvas_publish"))
+    }
+
+    func testMissionCanvasAndFoldedPanelSurviveASaveAndOldDataLoads() throws {
+        var m = Mission(title: "T", goal: "G")
+        m.canvasID = "c-1"
+        let back = try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.canvasID, "c-1")
+        let old = try JSONDecoder().decode(Mission.self, from: Data(#"{"title":"T","goal":"G"}"#.utf8))
+        XCTAssertNil(old.canvasID)
+
+        var state = MatePanelState()
+        state.missionCollapsed = true
+        state.canvasID = "c-1"
+        let saved = try JSONDecoder().decode(MatePanelState.self, from: JSONEncoder().encode(state))
+        XCTAssertTrue(saved.missionCollapsed)
+        XCTAssertEqual(saved.canvasID, "c-1")
+        let older = try JSONDecoder().decode(MatePanelState.self, from: Data(#"{"isOpen":true}"#.utf8))
+        XCTAssertFalse(older.missionCollapsed)
+        XCTAssertNil(older.canvasID)
+    }
+
     func testOnlyTheMateProposes() async {
         let (store, b, r) = setup()
         let res = await r.call(name: "clawban_start_mission", arguments: ["goal": "x", "board": "Trailhead"],

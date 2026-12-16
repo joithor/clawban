@@ -580,6 +580,8 @@ final class ToolRouter {
                   "title": str("A short title, shown on the canvas's tab."),
                   "description": CanvasGuide.descriptionArg,
                   "favorite": CanvasGuide.favoriteArg,
+                  "mission": str("Make this the mission's canvas (mission id or name): its high-level plan. The mission "
+                                 + "panel in the chat links to it."),
                   "html": str("The page: a complete HTML document or just the body's markup, with inline <style> and <script>."),
                   "data": ["type": "object",
                            "description": "Named Grafana queries the page can run with clawban.query(name, {range}). Each: "
@@ -1907,6 +1909,14 @@ final class ToolRouter {
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
             + "The user sees it in the mate panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+        if let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            if let m = Missions.find(raw, in: b.allMissions, live: nil) {
+                store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
+                text += ". It is the canvas of mission \"\(m.title)\""
+            } else {
+                warnings.append("No mission \"\(raw)\", so the canvas isn't linked to one.")
+            }
+        }
         if canvas.isFavorite { text += " (a favorite: one of the board's main canvases)" }
         if canvas.summary == nil {
             warnings.append("This canvas has no description. Publish it again with `description`: one line on what it is for.")
@@ -2252,6 +2262,7 @@ final class ToolRouter {
                                 "autonomy": m.autonomy.rawValue]
         if let milestone = m.milestone { d["milestone"] = milestone }
         if let notes = m.notes { d["notes"] = notes }
+        if let canvas = m.canvasID { d["canvas"] = canvas }
         d["decisions"] = m.decisions.map { ["id": $0.tag, "question": $0.question, "answer": $0.answer] }
         d["agent_defaults"] = m.agentDefaults
         d["waiting_on_user"] = m.questions.map { $0.question }

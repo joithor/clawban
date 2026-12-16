@@ -63,10 +63,14 @@ struct MissionTray: View {
             ScrollView {
                 VStack(spacing: 8) {
                     if let mission, mission.phase != .proposed {
-                        MissionHeader(board: board, mission: mission, inFullView: inFullView)
-                        if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
-                        if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
-                        if mission.phase == .checks { ChecksCard(board: board, mission: mission, send: send) }
+                        let folded = store.matePanel(for: board.id).missionCollapsed
+                        MissionHeader(board: board, mission: mission, inFullView: inFullView, send: send)
+                        if !folded {
+                            if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
+                            if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
+                            if mission.phase == .checks { ChecksCard(board: board, mission: mission, send: send) }
+                        }
+                        // Decisions wait on the user, so they show even when the mission is folded.
                         ForEach(mission.questions) { q in
                             DecisionCard(board: board, mission: mission, question: q, send: send)
                         }
@@ -160,68 +164,145 @@ private struct ProposalCard: View {
     }
 }
 
-/// The selected mission, pinned: its phase, goal, progress, the user's numbered decisions and what the mate assumed.
+/// The selected mission, pinned: one line (phase, title, progress, its canvas) that folds the mission's cards away.
+/// Unfolded it adds the goal and a Details disclosure (decisions, assumptions, how it runs, Linear). The big picture
+/// lives on the mission's canvas.
 private struct MissionHeader: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
     var inFullView = false
-    @State private var showDecisions = false
+    var send: (String) -> Void
+    @State private var showDetails = false
 
     var body: some View {
-        let progress = Missions.progress(of: mission, cards: store.cards(in: board.id), board: board)
+        let cards = store.cards(in: board.id)
+        let progress = Missions.progress(of: mission, cards: cards, board: board)
+        let folded = store.matePanel(for: board.id).missionCollapsed
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(mission.title).uiFont(size: 13.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
-                Spacer()
-                if progress.total > 0 {
-                    Text("\(progress.done) of \(progress.total) cards done").uiFont(size: 11).foregroundStyle(Theme.textDim)
-                }
-                ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView)
-            }
-            HStack(spacing: 4) {
-                ForEach(MissionPhase.steps, id: \.self) { phase in
-                    Text(phase.label).uiFont(size: 10, weight: .medium)
-                        .foregroundStyle(phase == mission.shownPhase ? Theme.accentForeground : Theme.textFaint)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(phase == mission.shownPhase ? Theme.accent : Theme.cardHover))
-                }
-            }
-            Text(mission.goal).uiFont(size: 12).foregroundStyle(Theme.textDim)
-            Text("\(mission.autonomy.label)" + (mission.milestone.map { "  ·  \($0)" } ?? ""))
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-            MissionLinearRow(board: board, mission: mission)
-            if !mission.decisions.isEmpty || !mission.agentDefaults.isEmpty {
-                Button { withAnimation(Theme.snappy) { showDecisions.toggle() } } label: {
-                    Label("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s"), \(mission.agentDefaults.count) assumed",
-                          systemImage: showDecisions ? "chevron.down" : "chevron.right")
-                        .uiFont(size: 11, weight: .medium)
-                }
-                .buttonStyle(.plain).foregroundStyle(Theme.textDim)
-                if showDecisions {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(mission.decisions) { d in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                                Text(d.answer).uiFont(size: 12).foregroundStyle(Theme.text)
-                            }
-                            .help(d.question)
-                        }
-                        if !mission.agentDefaults.isEmpty {
-                            Text("ASSUMED, NOT DECIDED").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
-                                .padding(.top, 2)
-                            ForEach(mission.agentDefaults, id: \.self) { d in
-                                Text("•  \(d)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
-                            }
+            HStack(spacing: 7) {
+                Button { withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.missionCollapsed.toggle() } } } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: folded ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textFaint).frame(width: 10)
+                        Text(mission.shownPhase.label).uiFont(size: 10, weight: .semibold)
+                            .foregroundStyle(Theme.accentForeground)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent))
+                        Text(mission.title).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                            .lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                        if progress.total > 0 {
+                            Text("\(progress.done)/\(progress.total)").uiFont(size: 11, weight: .medium)
+                                .foregroundStyle(Theme.textDim).monospacedDigit()
+                                .help("\(progress.done) of \(progress.total) cards done")
                         }
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(folded ? "Show the mission" : "Fold the mission away")
+                Spacer(minLength: 4)
+                if folded { foldedAction(cards: cards).fixedSize() }
+                canvasButton(iconOnly: folded).fixedSize()
+                ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView, compact: true)
+            }
+            if !folded {
+                Text(mission.goal).uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(2)
+                    .help(mission.goal)
+                Button { withAnimation(Theme.snappy) { showDetails.toggle() } } label: {
+                    Label(detailsLabel, systemImage: showDetails ? "chevron.down" : "chevron.right")
+                        .uiFont(size: 11, weight: .medium)
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.textFaint)
+                if showDetails { details }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.cardBorder))
+    }
+
+    private var detailsLabel: String {
+        var parts = ["Details"]
+        if !mission.decisions.isEmpty { parts.append("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s")") }
+        if !mission.agentDefaults.isEmpty { parts.append("\(mission.agentDefaults.count) assumed") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var canvas: MateCanvas? {
+        mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
+    }
+
+    /// The mission's canvas, or a way to ask the mate for one.
+    @ViewBuilder private func canvasButton(iconOnly: Bool) -> some View {
+        if let canvas {
+            Button { openCanvas(canvas.id) } label: {
+                Label("Canvas", systemImage: "rectangle.on.rectangle")
+                    .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .help("Open \"\(canvas.title)\": the mission's plan at a glance")
+        } else {
+            Button { send(Missions.canvasRequest(mission)) } label: {
+                Label("Make canvas", systemImage: "rectangle.badge.plus")
+                    .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
+            }
+            .buttonStyle(.plain)
+            .help("Ask the mate to draw this mission's plan on a canvas")
+        }
+    }
+
+    private func openCanvas(_ id: String) {
+        withAnimation(Theme.snappy) {
+            store.updateMatePanel(for: board.id) { state in
+                state.canvasID = id
+                state.tab = .canvas
+                if state.fullView { state.fullView = false; state.isOpen = true }
+            }
+        }
+    }
+
+    /// Folded, the one thing the mission needs from the user stays in reach.
+    @ViewBuilder private func foldedAction(cards: [Card]) -> some View {
+        if mission.phase == .approve {
+            Button("Review plan") { withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.missionCollapsed = false } } }
+                .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
+        } else if mission.phase == .build, !mission.isReplanning,
+                  let i = Missions.continuable(mission, cards: cards, board: board), mission.stages[i].continuedAt == nil {
+            Button("Continue \(Mission.stageTag(i))") {
+                if let message = store.continueMission(mission.id, boardID: board.id) { send(message) }
+            }
+            .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(mission.autonomy.label + (mission.milestone.map { "  ·  \($0)" } ?? "") + "  ·  merging stays your call")
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            MissionLinearRow(board: board, mission: mission)
+            ForEach(mission.decisions) { d in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
+                    Text(d.answer).uiFont(size: 12).foregroundStyle(Theme.text)
+                }
+                .help(d.question)
+            }
+            if !mission.agentDefaults.isEmpty {
+                Text("ASSUMED, NOT DECIDED").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    .padding(.top, 2)
+                ForEach(mission.agentDefaults, id: \.self) { d in
+                    Text("•  \(d)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                 }
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.cardBorder))
     }
 }
 
@@ -279,6 +360,8 @@ private struct ShowOnBoardToggle: View {
     var board: Board
     var mission: Mission
     var inFullView: Bool
+    /// Icon only, for the mission's one-line header.
+    var compact = false
 
     var body: some View {
         let on = store.matePanel(for: board.id).filterMissionID == mission.id
@@ -296,6 +379,7 @@ private struct ShowOnBoardToggle: View {
         } label: {
             Label(on && !inFullView ? "Showing on board" : "Show on board",
                   systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                .labelStyle(CompactLabelStyle(iconOnly: compact))
                 .uiFont(size: 10.5, weight: .medium)
                 .foregroundStyle(on ? Theme.green : Theme.textDim)
                 .padding(.horizontal, 7).padding(.vertical, 2)
@@ -459,11 +543,11 @@ private struct StageProofBadge: View {
 
     var body: some View {
         Button { showing.toggle() } label: {
-            Label(stage.proofFromPR ? "proof · from PR" : "proof", systemImage: "checkmark")
+            Label("proof", systemImage: "checkmark")
                 .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
         }
         .buttonStyle(.plain)
-        .help(stage.proof ?? "")
+        .help((stage.proofFromPR ? "From the PR description. " : "Recorded by the mate. ") + (stage.proof ?? ""))
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the mate"))
@@ -493,11 +577,6 @@ private struct BuildCard: View {
         let statuses = Missions.statuses(of: mission, cards: cards, board: board)
         let next = Missions.continuable(mission, cards: cards, board: board)
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Building").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
-                Spacer()
-                Text(mission.autonomy.label).uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
-            }
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
                     row(i, st, statuses[i], pr: Missions.pullRequest(of: Missions.card(for: st, in: cards)))
@@ -509,9 +588,8 @@ private struct BuildCard: View {
             } else if let i = next {
                 continueRow(i, previous: statuses[i - 1])
             }
-            Text("Merging stays your call.").uiFont(size: 11).foregroundStyle(Theme.textFaint)
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
@@ -661,5 +739,17 @@ private struct ChecksCard: View {
     private func finish() {
         guard let m = store.finishAnyway(mission.id, boardID: board.id) else { return }
         send(Missions.finishedAnywayMessage(m))
+    }
+}
+
+/// A label that can drop its title (icon only) and keep it as the accessibility label.
+private struct CompactLabelStyle: LabelStyle {
+    var iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            configuration.icon
+        } else {
+            HStack(spacing: 4) { configuration.icon; configuration.title }
+        }
     }
 }
