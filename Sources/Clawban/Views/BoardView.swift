@@ -1061,10 +1061,34 @@ struct CardMenu: View {
     var card: Card
     var board: Board
 
+    /// "Move to Board": see `AppStore.movedToBoard` for what happens to the card's Linear ticket.
+    private func moveToBoard(_ target: Board) {
+        do {
+            try withAnimation(Theme.springy) { try store.moveCard(card.id, toBoard: target.id) }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Can't move \u{201C}\(card.title)\u{201D} to \(target.name)"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+    }
+
     var body: some View {
         Menu("Move to") {
             ForEach(board.columns.filter { $0.id != card.columnID }) { col in
                 Button(col.name) { withAnimation(Theme.springy) { store.moveCard(card.id, toColumn: col.id, byUser: true) } }
+            }
+        }
+        let otherBoards = store.allBoardIDs.compactMap(store.board).filter {
+            $0.id != board.id && $0.dueToday == nil && !$0.isCompleted
+        }
+        if !otherBoards.isEmpty {
+            Menu("Move to Board") {
+                ForEach(otherBoards) { target in
+                    Button(target.name, systemImage: target.isLinear ? "arrow.triangle.2.circlepath" : "square.grid.3x1.below.line.grid.1x2") {
+                        moveToBoard(target)
+                    }
+                }
             }
         }
         Menu("Priority") {

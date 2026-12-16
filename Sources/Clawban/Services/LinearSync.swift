@@ -255,9 +255,13 @@ final class LinearSync {
             let result: LinearClient.IssueResult
             do {
                 if let issueID = card.linear?.issueID {
+                    // A card moved here from another Linear board takes its issue along: team and project too.
+                    let moved = card.rehome
                     result = try await client.updateIssue(
                         id: issueID, stateID: stateID, title: card.title, description: card.notes,
-                        priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+                        priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate),
+                        teamID: moved == nil ? nil : link.teamID, projectID: moved == nil ? nil : link.projectID,
+                        clearProject: moved?.clearProject == true)
                 } else {
                     result = try await client.createIssue(
                         teamID: link.teamID, projectID: link.projectID, stateID: stateID, title: card.title,
@@ -274,6 +278,14 @@ final class LinearSync {
                     guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
                     data.cards[i].dirty = false
                     data.cards[i].linear?.remoteUpdatedAt = nil
+                    // A move to this board that Linear refused: the issue is still where it was, so the card goes back.
+                    if let moved = data.cards[i].rehome {
+                        data.cards[i].rehome = nil
+                        if data.boards.contains(where: { $0.id == moved.fromBoardID }) {
+                            data.cards[i].boardID = moved.fromBoardID
+                            data.cards[i].columnID = moved.fromColumnID
+                        }
+                    }
                 }
                 continue
             }
@@ -283,6 +295,7 @@ final class LinearSync {
                 data.cards[i].linear = CardLinear(issueID: result.id, identifier: result.identifier,
                                                   url: result.url, remoteUpdatedAt: LinearDates.parse(result.updatedAt),
                                                   pinnedStateID: pinned)
+                data.cards[i].rehome = nil
                 // An edit made while the request was in flight stays dirty for the next pass.
                 if data.cards[i].updatedAt == editedAt { data.cards[i].dirty = false }
             }
@@ -317,7 +330,8 @@ final class LinearSync {
                         data.cards[i].parentCardID = nil
                     }
                     var c = data.cards[i]
-                    if c.dirty || c.pendingArchive { continue }
+                    // A card that lives on another board (moved there, its issue not re-homed yet) isn't this board's to update.
+                    if c.dirty || c.pendingArchive || c.boardID != boardID { continue }
                     if let known = c.linear?.remoteUpdatedAt, let remoteDate, remoteDate <= known { continue }
                     c.title = issue.title
                     c.notes = issue.description ?? ""

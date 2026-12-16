@@ -1154,6 +1154,56 @@ final class AppStore {
         return c
     }
 
+    /// "Move to Board": `card` moved from board `from` to board `to` (placement and what stays as in `moved`), and its
+    /// Linear side follows:
+    /// - To a Linear board, a card with an issue (synced, or only referenced) takes the issue along: it becomes a
+    ///   synced card and the next push moves the issue to the board's team and project (`Card.rehome`). A card without
+    ///   one gets a new ticket there: the next push creates it, in the board's team and project.
+    /// - To a personal board, a synced card keeps its issue as a reference (`importedFrom`) and stops syncing; the
+    ///   issue itself stays where it is in Linear.
+    /// Refuses a card whose issue another card already syncs, and a card that is being deleted.
+    nonisolated static func movedToBoard(_ card: Card, from: Board, to: Board, cards: [Card]) throws -> Card {
+        guard card.boardID == from.id, from.id != to.id else { return card }
+        let issue = card.linear ?? card.importedFrom
+        if let issue, to.isLinear,
+           let other = cards.first(where: { $0.id != card.id && $0.linear?.issueID == issue.issueID }) {
+            throw LinearError(message: "\(issue.identifier) already syncs on another board (card \"\(other.title)\").")
+        }
+        var base = card
+        base.linear = nil
+        var c = try moved(base, from: from, to: to, cards: cards)
+        c.parentCardID = nil
+        guard to.isLinear else {
+            c.importedFrom = issue
+            c.rehome = nil
+            return c
+        }
+        c.localOnly = nil
+        c.dirty = true
+        guard let issue else { return c }
+        c.linear = issue
+        c.importedFrom = nil
+        // The issue changes team when the boards' teams differ; then the old project can't stay unless the new board has one.
+        let teamChanges = from.linear.map { $0.teamID != to.linear?.teamID } ?? false
+        c.rehome = CardRehome(fromBoardID: card.rehome?.fromBoardID ?? from.id,
+                              fromColumnID: card.rehome?.fromColumnID ?? card.columnID,
+                              clearProject: teamChanges && to.linear?.projectID == nil)
+        return c
+    }
+
+    /// Moves a card to another board (see `movedToBoard`). Throws a user-facing message when it can't.
+    func moveCard(_ cardID: UUID, toBoard targetID: UUID) throws {
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else {
+            throw LinearError(message: "That card no longer exists.")
+        }
+        guard let from = board(live.cards[i].boardID), let to = board(targetID) else {
+            throw LinearError(message: "That board no longer exists.")
+        }
+        guard from.id != to.id else { return }
+        live.cards[i] = try Self.movedToBoard(live.cards[i], from: from, to: to, cards: live.cards)
+        touched(to, syncing: live.cards[i].dirty)
+    }
+
     /// Remember the New T3 Session / Import T3 Session "Create Linear ticket" choice for a Linear board.
     func setCreateTicketForSessions(_ on: Bool, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].isLinear,

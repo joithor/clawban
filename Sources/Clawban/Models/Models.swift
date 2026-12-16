@@ -415,6 +415,15 @@ struct CardLinear: Codable, Hashable {
     var pinnedStateID: String?
 }
 
+/// A card moved to a Linear board whose issue still has to follow: the next push sends the board's team and project
+/// with the update. Remembers where the card came from, so a move Linear refuses can be undone.
+struct CardRehome: Codable, Hashable {
+    var fromBoardID: UUID
+    var fromColumnID: UUID
+    /// The issue changes team and the new board has no project: the old project (another team's) goes.
+    var clearProject: Bool
+}
+
 /// Thread status values from T3 Code.
 enum AgentStatus: String, Codable {
     case idle, preparing, queued, starting, running, waiting, completed
@@ -601,12 +610,15 @@ struct Card: Codable, Identifiable, Hashable {
     /// A parent card on the same board, for cards whose parent isn't a Linear issue. Set by `clawban_update_card`
     /// (never on cards synced with Linear, whose parent comes from Linear). Optional so older store files decode.
     var parentCardID: UUID?
+    /// Set when the card moved to another Linear board with its issue: the issue follows on the next push.
+    /// Optional so older store files decode.
+    var rehome: CardRehome?
 
     /// The mate used to be called the master: store files keep the old key.
     enum CodingKeys: String, CodingKey {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
         case importedFrom, agent, t3, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
-        case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID
+        case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID, rehome
         case mateHandsOff = "masterHandsOff"
     }
 
