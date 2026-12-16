@@ -4,9 +4,9 @@ Status: proposal. Nothing here is built yet. This doc captures the design and
 the mockups so we can agree on it before writing code. The mockups are drawn on
 top of real screenshots of the app, so they use the real layout and colors.
 
-Videos: [missions-quick.mp4](missions/missions-quick.mp4) (27 s) and the older
-[missions-explainer.mp4](missions/missions-explainer.mp4). Both predate the
-plan-first flow below.
+Videos: [missions-quick.mp4](missions/missions-quick.mp4) (28 s, the plan-first
+flow) and the older [missions-explainer.mp4](missions/missions-explainer.mp4),
+which predates it.
 
 ## The problem
 
@@ -82,8 +82,16 @@ build a big plan, grill it, then build autonomously. A mission has four phases.
 
 ![Approve: the review verdict, the stages, the closing checks](missions/mate-approve.png)
 
-**Autonomy** is asked once, up front: *pause after each stage* (the default) or
-*run to the end*. Merging, and anything outward-facing, is always your call.
+**Autonomy** is asked once, up front, as in Joi's `specToProvenPR`: *pause after
+each stage* (a checkpoint per PR, the default) or *run to the end* (the
+autonomous contract). Merging, and anything outward-facing, is always your call.
+
+**When the build finds something new.** Tanner asked how you stay in the loop as
+things are uncovered. Beyond the per-stage checkpoint, a finding that shows the
+plan is wrong (not a style or error-path issue) stops the card and sends the
+mission back to Plan: the mate asks you the new decision in the thread, and the
+mission shows "Plan" again until you answer. Blocking questions never run on a
+guessed default, even under "run to the end".
 
 A mission can start from a Linear project or milestone. Its decisions, plan and
 notes sync to a Linear document so teammates can read them (see open questions).
