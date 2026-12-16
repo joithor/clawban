@@ -272,6 +272,7 @@ struct CardDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .help(card.linear == nil ? "Open the ticket. Not synced: edits here stay on this board." : "Open the ticket")
+                AssigneeChip(assignee: l.assignee)
             }
         }
     }

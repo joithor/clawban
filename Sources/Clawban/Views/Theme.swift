@@ -140,6 +140,58 @@ struct Chip: View {
     }
 }
 
+/// A Linear user's avatar, or their initials until it loads (or when they have none).
+struct AssigneeAvatar: View {
+    var assignee: CardAssignee
+    var size: CGFloat = 16
+
+    var body: some View {
+        Group {
+            if let url = assignee.avatarURL.flatMap(URL.init(string:)) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { initials }
+                }
+            } else {
+                initials
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var initials: some View {
+        let letters = assignee.name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
+        return ZStack {
+            Circle().fill(Theme.indigo.opacity(0.22))
+            Text(letters.uppercased()).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(Theme.indigo)
+        }
+    }
+}
+
+/// Who a Linear card is assigned to, or "Unassigned".
+struct AssigneeChip: View {
+    var assignee: CardAssignee?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let assignee {
+                AssigneeAvatar(assignee: assignee, size: 15)
+                Text(assignee.isYou ? "\(assignee.name) (you)" : assignee.name)
+            } else {
+                Image(systemName: "person.crop.circle.dashed").font(.system(size: 12))
+                Text("Unassigned")
+            }
+        }
+        .font(.system(size: 11, weight: .medium))
+        .lineLimit(1)
+        .foregroundStyle(assignee == nil ? Theme.textFaint : Theme.textDim)
+        .padding(.leading, assignee == nil ? 6 : 3).padding(.trailing, 6).padding(.vertical, 2)
+        .background(Theme.ink.opacity(Theme.isDark ? 0.04 : 0.05), in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink.opacity(Theme.isDark ? 0.10 : 0.14), lineWidth: 0.5))
+        .help(assignee.map { "Assigned to \($0.name) in Linear" } ?? "No one is assigned in Linear")
+    }
+}
+
 // MARK: Buttons
 
 struct CardButtonStyle: ButtonStyle {

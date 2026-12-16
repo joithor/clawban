@@ -833,6 +833,15 @@ struct CardView: View, Equatable {
                     .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
                           + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
             }
+            if let l = card.linearIssue {
+                if let a = l.assignee {
+                    AssigneeAvatar(assignee: a, size: 16)
+                        .help(a.isYou ? "Assigned to you in Linear" : "Assigned to \(a.name) in Linear")
+                } else {
+                    Image(systemName: "person.crop.circle.dashed").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+                        .help("Unassigned in Linear")
+                }
+            }
             if let l = card.linearIssue, URL(string: l.url) != nil {
                 Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
                     Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)

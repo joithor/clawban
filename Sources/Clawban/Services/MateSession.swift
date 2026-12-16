@@ -38,6 +38,7 @@ enum MateSession {
         - `clawban_start_agent` {card, instructions?}: start a T3 agent on a card in its own worktree.
         - `clawban_send_to_agent` {card, message}: message the agent working on a card (give feedback, steer it). Never to answer its questions to the user.
         - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.
+        Anywhere a `card` is asked for, a GitHub PR URL (`https://github.com/o/r/pull/12`, or `o/r#12`) or branch URL finds the card whose agent opened it.
         - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
         - `clawban_settle_thread` {card, settled?}: settle a finished card's T3 thread (files it away as done in T3); settled: false unsettles.
         - `clawban_set_pr_labels` {board, labels}: the GitHub labels added to every PR the board's agents open.
@@ -65,7 +66,10 @@ enum MateSession {
         """
         if let l = board.linear {
             p += "\n2. The board mirrors Linear (\(l.projectName ?? l.teamName), team \(l.teamKey)). Cards you add or edit "
-                + "sync to Linear automatically; keep titles and notes good enough to read as Linear issues."
+                + "sync to Linear automatically; keep titles and notes good enough to read as Linear issues. Each synced "
+                + "card's `linear.assignee` is who the issue is assigned to in Linear (`is_you: true` is the user). Use it when "
+                + "the user talks about who owns work, e.g. \"my cards\" or \"what's Sam working on\". Assignment is changed "
+                + "in Linear, not through Clawban."
         } else {
             p += "\n2. This is a local board (not synced to Linear)."
         }

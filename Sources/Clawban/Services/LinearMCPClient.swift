@@ -90,7 +90,7 @@ struct LinearMCPClient {
     // MARK: Reads
 
     static let issueFields = ["uuid", "title", "description", "priority", "url", "updatedAt", "dueDate", "archivedAt",
-                              "status", "statusType", "labels", "projectId", "parentId", "team", "teamId"]
+                              "status", "statusType", "labels", "projectId", "parentId", "assignee", "team", "teamId"]
 
     func viewerName() async throws -> String {
         let reply = try await call("whoami", [:]) as? J
@@ -165,9 +165,10 @@ struct LinearMCPClient {
         var args: J = ["team": key ?? teamID, "includeSubTeams": false, "limit": 250, "includeArchived": false,
                        "fields": Self.issueFields]
         if let projectID { args["project"] = projectID }
+        let viewer = try? await viewerName()
         return try await pages("list_issues", args, key: "issues", maxPages: 8)
             .filter { ($0["teamId"] as? String) == teamID }
-            .compactMap { Self.issue($0, states: states) }
+            .compactMap { Self.issue($0, states: states, viewer: viewer) }
     }
 
     /// Open issues assigned to the signed-in user that are due on `day`, or on or before it with `includeOverdue`.
@@ -185,10 +186,11 @@ struct LinearMCPClient {
         var statesByTeam: [String: [LinearState]] = [:]
         var out: [LinearIssueDetail] = []
         var seen = Set<String>()
+        let viewer = try? await viewerName()
         for r in due {
             guard let teamID = r["teamId"] as? String, let id = Self.uuid(r), seen.insert(id).inserted else { continue }
             if statesByTeam[teamID] == nil { statesByTeam[teamID] = try await states(teamID: teamID) }
-            if let d = Self.detail(r, states: statesByTeam[teamID] ?? [], comments: nil) { out.append(d) }
+            if let d = Self.detail(r, states: statesByTeam[teamID] ?? [], comments: nil, viewer: viewer) { out.append(d) }
         }
         return out
     }
@@ -199,6 +201,7 @@ struct LinearMCPClient {
             throw LinearError(message: "Linear has no issue \(idOrIdentifier).")
         }
         let states = try await states(teamID: teamID)
+        let viewer = try? await viewerName()
         var notes: LinearIssueDetail.Comments?
         if comments {
             let rows = try await pages("list_comments", ["issueId": idOrIdentifier, "limit": 50], key: "comments", maxPages: 1)
@@ -208,7 +211,7 @@ struct LinearMCPClient {
                              user: ((c["author"] as? J)?["name"] as? String).map { .init(name: $0) })
             })
         }
-        guard let d = Self.detail(r, states: states, comments: notes) else {
+        guard let d = Self.detail(r, states: states, comments: notes, viewer: viewer) else {
             throw LinearError(message: "Linear has no issue \(idOrIdentifier).")
         }
         return d
@@ -410,7 +413,18 @@ struct LinearMCPClient {
             ?? states.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id ?? ""
     }
 
-    static func issue(_ r: J, states: [LinearState]) -> LinearIssue? {
+    /// The assignee: a name, or an object with a `name` (and maybe `isMe`). `viewer` is the signed-in user's name,
+    /// which tells whether it's them when the reply doesn't say.
+    static func assignee(_ value: Any?, viewer: String?) -> LinearIssue.Assignee? {
+        if let name = value as? String, !name.isEmpty {
+            return .init(name: name, isMe: viewer.map { $0 == name }, avatarUrl: nil)
+        }
+        guard let object = value as? J, let name = object["name"] as? String, !name.isEmpty else { return nil }
+        return .init(name: name, isMe: (object["isMe"] as? Bool) ?? viewer.map { $0 == name },
+                     avatarUrl: object["avatarUrl"] as? String)
+    }
+
+    static func issue(_ r: J, states: [LinearState], viewer: String? = nil) -> LinearIssue? {
         guard let id = uuid(r), let identifier = r["id"] as? String, let title = r["title"] as? String else { return nil }
         let parent = (r["parentId"] as? String).map { LinearIssue.Parent(id: $0, identifier: $0) }
         let milestone = milestoneID(r)
@@ -419,12 +433,14 @@ struct LinearMCPClient {
                            updatedAt: r["updatedAt"] as? String ?? "", dueDate: r["dueDate"] as? String, sortOrder: nil,
                            archivedAt: r["archivedAt"] as? String, state: .init(id: stateID(r, in: states)),
                            project: (r["projectId"] as? String).map { .init(id: $0) }, labels: labels(r["labels"]),
-                           parent: parent, projectMilestone: milestone.map { .init(id: $0) },
+                           parent: parent, assignee: assignee(r["assignee"], viewer: viewer),
+                           projectMilestone: milestone.map { .init(id: $0) },
                            milestoneUnreported: milestone == nil ? true : nil)
     }
 
-    static func detail(_ r: J, states: [LinearState], comments: LinearIssueDetail.Comments?) -> LinearIssueDetail? {
-        guard let base = issue(r, states: states), let teamID = r["teamId"] as? String else { return nil }
+    static func detail(_ r: J, states: [LinearState], comments: LinearIssueDetail.Comments?,
+                       viewer: String? = nil) -> LinearIssueDetail? {
+        guard let base = issue(r, states: states, viewer: viewer), let teamID = r["teamId"] as? String else { return nil }
         let state = states.first { $0.id == base.state.id }
         let key = base.identifier.split(separator: "-").dropLast().joined(separator: "-")
         return LinearIssueDetail(
@@ -433,7 +449,8 @@ struct LinearMCPClient {
             state: .init(id: base.state.id, name: state?.name ?? r["status"] as? String ?? "",
                          type: state?.type ?? r["statusType"] as? String ?? ""),
             team: .init(id: teamID, key: key, name: r["team"] as? String ?? key),
-            project: base.project, labels: base.labels, dueDate: base.dueDate, parent: base.parent, comments: comments)
+            project: base.project, labels: base.labels, dueDate: base.dueDate, parent: base.parent, comments: comments,
+            assignee: base.assignee)
     }
 
     /// The created or updated issue, read back if the reply leaves out its id, URL or update time.

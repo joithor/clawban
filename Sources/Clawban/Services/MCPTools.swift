@@ -801,6 +801,15 @@ final class ToolRouter {
         return d
     }
 
+    /// A card's Linear issue as the mate reads it. `assignee` is who the issue is assigned to in Linear, and
+    /// `is_you` says whether that's the user; "unassigned" when Linear has no assignee.
+    static func linearInfo(_ l: CardLinear) -> [String: Any] {
+        var d: [String: Any] = ["identifier": l.identifier, "url": l.url]
+        if let a = l.assignee { d["assignee"] = ["name": a.name, "is_you": a.isYou] as [String: Any] }
+        else { d["assignee"] = "unassigned" }
+        return d
+    }
+
     static let parentNote = "This card is a parent: the work happens on its subtasks and its column follows them. "
         + "Don't start an agent on it (start them on the subtasks); the mate moves it as they progress."
 
@@ -810,11 +819,11 @@ final class ToolRouter {
             "priority": c.priority == .none ? "none" : c.priority.label.lowercased(),
             "link": DeepLink.card(c.id).string,
         ]
-        if let l = c.linear { d["linear"] = ["identifier": l.identifier, "url": l.url] }
+        if let l = c.linear { d["linear"] = Self.linearInfo(l) }
         else if board.isLinear && c.isLocalOnly { d["local_only"] = true }
         else if board.isLinear { d["linear"] = "pending sync" }
         if c.linear == nil, let l = c.importedFrom {
-            d["imported_from"] = ["identifier": l.identifier, "url": l.url, "syncs": false] as [String: Any]
+            d["imported_from"] = Self.linearInfo(l).merging(["syncs": false]) { $1 }
         }
         if !c.labels.isEmpty { d["labels"] = c.labels }
         // Only when the card's PR labels differ from the board's.

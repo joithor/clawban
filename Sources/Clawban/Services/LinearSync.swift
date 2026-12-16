@@ -482,6 +482,9 @@ final class LinearSync {
                         data.cards[i].parentIdentifier = issue.parent?.identifier
                         data.cards[i].parentCardID = nil
                     }
+                    // Likewise the assignee: it follows Linear, so the mate sees a reassignment even on a card with edits.
+                    let assignee = CardAssignee(issue.assignee)
+                    if data.cards[i].linear?.assignee != assignee { data.cards[i].linear?.assignee = assignee }
                     var c = data.cards[i]
                     // A card that lives on another board (moved there, its issue not re-homed yet) isn't this board's to update.
                     if c.dirty || c.pendingArchive || c.boardID != boardID { continue }
@@ -533,7 +536,8 @@ final class LinearSync {
                         dueDate: LinearDates.fromDay(issue.dueDate), labels: labels,
                         sortOrder: issue.sortOrder ?? 0, updatedAt: remoteDate ?? .now,
                         linear: CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
-                                           remoteUpdatedAt: remoteDate, milestoneID: issue.projectMilestone?.id),
+                                           remoteUpdatedAt: remoteDate, assignee: CardAssignee(issue.assignee),
+                                           milestoneID: issue.projectMilestone?.id),
                         parentIdentifier: issue.parent?.identifier)
                     // A new issue in a synced mission's milestone joins that mission.
                     if let ms = issue.projectMilestone?.id { card.missionID = missionForMilestone[ms] }
