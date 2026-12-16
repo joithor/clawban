@@ -1,0 +1,231 @@
+# Missions (design)
+
+Status: proposal. Nothing here is built yet. This doc captures the design and
+the mockups so we can agree on it before writing code. The mockups are drawn on
+top of real screenshots of the app, so they use the real layout and colors.
+
+Videos: [missions-quick.mp4](missions/missions-quick.mp4) (28 s, the plan-first
+flow) and the older [missions-explainer.mp4](missions/missions-explainer.mp4),
+which predates it.
+
+## The problem
+
+A board has one mate thread, and one thread has one context window. A big job
+such as the security audit fills it, and the mate starts to lose track. A mate
+that can't hold a big job can't follow it up either: nothing owns the
+follow-up, so it depends on the mate remembering.
+
+## The idea: a mission is a slice of the board
+
+The mate belongs to a board, so a mission belongs to a board too. A mission is
+a goal plus a set of that board's cards. It is done when its cards are done.
+There is no separate checklist: the board's real progress is the mission's
+progress.
+
+A mission has:
+
+- **Phase**: Plan, Approve, Build or Closing checks.
+- **Goal**: one sentence.
+- **Cards**: the board's cards that make up the work. The mate can add cards to
+  the board for the mission as it goes. A card belongs to at most one mission.
+- **Waiting on**: what the mission is blocked on (a PR review, an answer from
+  you). Clawban watches this and wakes the mate when it changes.
+- **Decisions**: numbered (D1, D2, ...), each tagged *owner decision* (your
+  words) or *agent default*. The mate reads them first, every time. Untagged
+  assumptions go to open questions, never into the plan.
+- **Closing checks**: the performance and bug sweeps that must pass before the
+  mission is done.
+- **Autonomy**: how much the mate may do without asking.
+- **A thread in the mate chat**: where you talk to the mate about this mission,
+  and where its updates and questions show up.
+- **A canvas for notes**: each mission is linked to its own Clawban canvas,
+  the same kind boards link today. The mate keeps its working notes there as it
+  goes (goal, waiting on, decisions, what it tried, activity log), and you can
+  read or edit it. You see it as the mission's header and its Details; the mate
+  resumes from it after a switch.
+
+## Linear: milestones are missions
+
+A board already links to a Linear project, and Linear milestones live inside
+projects. So a Linear milestone maps to a mission, and the milestone's issues
+are the mission's cards. The milestone's owner shows on the mission, because not
+every milestone is engineering work. Boards without Linear still get missions,
+made by the mate from the board's own cards.
+
+## How a mission runs: plan first, then build
+
+This copies the workflow Joi built and uses day to day (`system-design`,
+`autoplan`, `specToProvenPR` in
+[jthorare/agentic-workflow](https://github.com/jthorare/agentic-workflow)):
+build a big plan, grill it, then build autonomously. A mission has four phases.
+
+1. **Plan.** You talk to the board's mate. When a job is big, it offers a
+   mission (`clawban_start_mission`, shown as a confirm card). Nothing is built.
+   The mate asks one decision at a time, with background, a concrete example
+   and options, and records each answer in your words as **D1, D2, ...**. Every
+   number or rule it has to assume is tagged **agent default** and listed as an
+   open question until you decide it. No cards exist yet.
+2. **Approve.** Five reviews run on the plan in parallel (product,
+   architecture, design, developer experience, security) and merge into one
+   verdict (PASS, NEEDS_WORK, BLOCKED) that names where the lenses disagree.
+   You approve the plan. **Only then are the cards created**, one per stage.
+3. **Build.** One PR per card. Each card's agent proves the change in the
+   running app before it opens its PR; green tests alone don't count. The
+   mission stops at each stage or runs on, per its autonomy setting, and always
+   stops for you to merge.
+4. **Closing checks.** A performance sweep and a bug sweep. They are checks,
+   not PRs. The mission is done when its cards are done **and** both pass.
+
+![The mate proposes a mission](missions/mate-proposes.png)
+
+![Planning: one decision at a time, agent defaults kept apart](missions/mate-plan.png)
+
+![Approve: the review verdict, the stages, the closing checks](missions/mate-approve.png)
+
+**Autonomy** is asked once, up front, as in Joi's `specToProvenPR`: *pause after
+each stage* (a checkpoint per PR, the default) or *run to the end* (the
+autonomous contract). Merging, and anything outward-facing, is always your call.
+
+**When the build finds something new.** Tanner asked how you stay in the loop as
+things are uncovered. Beyond the per-stage checkpoint, a finding that shows the
+plan is wrong (not a style or error-path issue) stops the card and sends the
+mission back to Plan: the mate asks you the new decision in the thread, and the
+mission shows "Plan" again until you answer. Blocking questions never run on a
+guessed default, even under "run to the end".
+
+A mission can start from a Linear project or milestone. Its decisions, plan and
+notes sync to a Linear document so teammates can read them (see open questions).
+
+## Missions live in the mate chat
+
+The mate chat is where you spend most of your time, so that is where missions
+live. Each mission is a thread in the board's mate chat, next to the general
+"Board" thread. There is no separate mission page to go to.
+
+A mission's thread has:
+
+- **A pinned header**: the goal, the mission's cards as status chips, how many
+  are done, the Linear milestone and its owner, the autonomy setting, and Pause
+  and Details. Details opens the decisions and the full activity log.
+- **Updates as quiet rows**: a card moving column, a PR merging, an agent
+  failing. They come from the same polling Clawban already does.
+- **Questions as cards you answer in place**: a question names the card it
+  blocks and offers the likely answers as buttons, plus Reply. Your answer
+  unblocks the mate and is saved as a decision if it is one.
+- **A composer tied to the mission**, so whatever you type goes to that mission.
+
+### What a click opens
+
+Clicking a mission, in the sidebar or as a tab, opens the mate on that
+mission's thread. It does not open an agent. Agents stay per card: each card's
+agent is its own T3 thread, which the mate starts and retries. You reach a
+card's agent from the card, or from "Open in T3" on an update row in the
+thread.
+
+### Full view
+
+The mate gets a full-window view (⌘B toggles back to the board):
+
+- **Left**: the mate's threads: Board chat, then each mission with its
+  progress, and an "asks" badge on any mission waiting on you. Finished missions
+  stay listed, greyed out.
+- **Middle**: the selected mission's thread.
+- **Right**: the mission's cards, drawn as the real board cards, grouped by
+  column. "Filter board" jumps to the board filtered to them.
+
+![Full view: the mate chat, with missions as threads](missions/mate-home.png)
+
+### Docked beside the board
+
+With the board open, the mate panel has a tab per mission at the top. Picking
+a mission's tab also filters the board to that mission's cards: the rest fade
+back, and the status row says how many of the mission's cards are done. The
+board's sidebar lists the same missions, and clicking one opens its tab.
+
+![Docked: a mission tab, with the board filtered to its cards](missions/mate-docked.png)
+
+## Switching
+
+One mission is live per board, and the board's one mate works on it. Picking a
+mission's thread or tab is the switch, and the switch is a change of focus: the mate writes the live mission's state to its canvas,
+then picks up the next mission from that mission's canvas. Events a paused
+mission waits on are held and replayed when you switch back to it.
+
+![Switching missions](missions/switching.png)
+
+## Decisions made
+
+- **A mission is a slice of its board**: a goal and a set of the board's cards.
+  Done when its cards are done.
+- **Linear milestones map to missions**, with their issues as the cards.
+- **Plan first, then build** (from Joi's workflow): decisions, then an
+  approved plan, then cards. The mate starts missions, with a confirm card.
+- **Missions live in the mate chat.** Each mission is a thread with a pinned
+  header, its questions answered in place. The board and the canvas are views
+  of the same mission, not separate places you have to go.
+- **One mate per board, clean switching.** One mission is live per board. No
+  parallel threads.
+- **Ask first by default**: pause after each stage. Merging and anything outward-facing is always the
+  user's call, whatever the autonomy setting is.
+
+## Inbox
+
+A mission's questions appear in its thread first, and the thread gets an "asks"
+badge. They also go to the inbox the app already has, with the mission named on
+each item; answering in either place answers both. A finished mission files an item there too, with a link to
+its canvas.
+
+## Wake-ups
+
+Clawban already polls PRs and watches threads, so the wake-up reuses that: when
+a card of the live mission changes column, its PR merges or gets a review, or a
+milestone moves, Clawban sends the mate an update, the way `clawban_watch_pr`
+does today.
+
+## Risks
+
+- A mate running unattended can do the wrong thing for hours. The default stays
+  on "ask first", and every action the mate takes on its own is logged on the
+  canvas.
+- Resuming from a canvas is only as good as the canvas. The mate has to write
+  state as it goes, not only when it pauses.
+- Held events can pile up on a long-paused mission. Cap them and say so on the
+  mission when they overflow.
+- A mate that proposes missions too eagerly is noise. "Not now" should teach it
+  to back off for that board.
+
+## Suggested first version
+
+1. Mission model per board: goal, phase, decisions (tagged), cards, autonomy.
+2. `clawban_start_mission` and the confirm card; the planning thread with
+   decision cards answered in place.
+3. Approve step: the five-lens review, then creating the cards.
+4. Mission threads in the mate chat: tabs when docked, a pinned header with
+   the phase, updates as rows.
+5. The mate's full view, and filtering the board to one mission.
+6. The canvas behind each thread, written by the mate, and the switch.
+7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
+8. Closing checks, then Linear project and milestone mapping and sync.
+
+Not in the first version: mission templates, mate-to-mate handoffs between
+boards, parallel live missions. Later, from Joi's workflow: a check that two
+cards that aren't ordered don't write the same files (so a mission's cards can
+run in parallel), and a token and time budget per card.
+
+## Open questions
+
+- Should a card be able to belong to two missions? This doc says no.
+- When a Linear milestone gains an issue, does the card join the mission on its
+  own, or does the mate ask?
+- What happens to a mission's cards when the mission is cancelled?
+- Should the full view be the default when you open a board that has missions,
+  or should the board stay the default?
+- Where should the mission live for teammates: a Linear project (Joi), a
+  milestone (Tanner), or either? The plan and decisions would sync there so it
+  works for more than one person.
+- **Should missions be mates that talk to each other on a message board?** Each
+  mission would have its own mate (and context), and mates would post to a
+  shared board to hand off or ask each other. It fixes context limits and
+  allows parallel missions, but it breaks "one mate per board, one mission
+  live", and it needs rules for who may ask whom and what a human sees. This
+  doc keeps one mate per board for the first version and revisits this after.
